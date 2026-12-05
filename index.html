@@ -154,7 +154,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
     <select id="imgMode" aria-label="الصور"><option value="describe">الصور: يوصفها لك</option><option value="skip">الصور: يتخطاها</option></select>
     <div class="note hide" id="cNote">فوق 1.5x يقرأ بصوت جوالك، لأن صوت Claude ما يسرع أكثر من كذا.</div>
     <div class="note" id="engNote"></div>
-    <label>صوت الجهاز يقرأ <select id="grp"><option value="0">جملة جملة</option><option value="400">مقاطع قصيرة</option><option value="900" selected>مقاطع طويلة (توقف أقل)</option><option value="2000">فقرات كاملة (أقل توقف)</option></select></label>
+    <label>صوت الجهاز يقرأ <select id="grp"><option value="900">مقاطع طويلة</option><option value="2000" selected>فقرات كاملة (أقل توقف)</option></select></label>
     <div class="note">اختيار الشخصية (من الـ 57 صوت) يكون من داخل تطبيق VoxSherpa نفسه، لأن Chrome على الجوال ما يعطي المواقع قائمة أصوات المحرك.</div>
     <button type="button" id="vTest">جرّب صوت الجهاز</button>
     <div class="note" id="vInfo" style="text-align:start;white-space:pre-line"></div>
@@ -543,7 +543,7 @@ function fillVoices(){const b=byId(curId);
   const slow=localStorage.getItem('vr.kslow')==='1';$('voice').value=b&&b.voice&&has(b.voice)?b.voice:(kOpts&&!slow?'k:af_heart':(mine[0]?mine[0].name:''));rateLimits()}
 if(SS)SS.onvoiceschanged=()=>{if(!tts)fillVoices()};
 $('voice').onchange=()=>{const was=playing;if(was)stop();kClear();const b=byId(curId);if(b){b.voice=$('voice').value;save()}if(was)play()};
-try{$('grp').value=localStorage.getItem('vr.grp')||'900'}catch(e){}$('grp').onchange=()=>{try{localStorage.setItem('vr.grp',$('grp').value)}catch(e){}if(playing)dSpeak()};
+try{const g=localStorage.getItem('vr.grp');$('grp').value=g==='900'?'900':'2000'}catch(e){}$('grp').onchange=()=>{try{localStorage.setItem('vr.grp',$('grp').value)}catch(e){}if(playing)dSpeak()};
 $('imgMode').value=SOLO?'skip':(localStorage.getItem('vr.img')||'describe');if(SOLO)$('imgMode').classList.add('hide');
 $('imgMode').onchange=()=>{try{localStorage.setItem('vr.img',$('imgMode').value)}catch(e){}};
 
