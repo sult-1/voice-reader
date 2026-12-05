@@ -378,7 +378,8 @@ const KV=[['af_heart','Heart (أمريكية)'],['af_bella','Bella (أمريكي
 const KSRC=`import {KokoroTTS} from "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm";
 let tts=null,q=[],busy=false;const dead=new Set();
 async function load(gpu){const files={};const prog=p=>{if(p.status==='progress'&&p.file){files[p.file]=[p.loaded||0,p.total||0];let a=0,b=0;for(const k in files){a+=files[k][0];b+=files[k][1]}self.postMessage({type:'progress',loaded:a,total:b})}};
-  if(gpu){try{tts=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'fp32',device:'webgpu',progress_callback:prog});self.postMessage({type:'ready',device:'webgpu'});return}catch(e){}}
+  let ad=null;try{ad=self.navigator.gpu?await self.navigator.gpu.requestAdapter():null}catch(e){}
+  if(gpu&&ad){try{tts=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'fp32',device:'webgpu',progress_callback:prog});self.postMessage({type:'ready',device:'webgpu'});return}catch(e){}}
   tts=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'q8',device:'wasm',progress_callback:prog});self.postMessage({type:'ready',device:'wasm'})}
 async function pump(){if(busy)return;busy=true;while(q.length){const m=q.shift();if(dead.has(m.id)){dead.delete(m.id);continue}
   try{const a=await tts.generate(m.text,{voice:m.voice});self.postMessage({type:'audio',id:m.id,pcm:a.audio,sr:a.sampling_rate},[a.audio.buffer])}catch(e){self.postMessage({type:'audio',id:m.id,err:String(e)})}}busy=false}
@@ -395,11 +396,11 @@ function kLoad(){if(kLoading)return kLoading;window.__kl=true;
   return kLoading=new Promise((res,rej)=>{try{kw=new Worker(URL.createObjectURL(new Blob([KSRC],{type:'text/javascript'})),{type:'module'})}catch(e){kLoading=null;return rej(e)}
     kw.onmessage=e=>{const m=e.data;
       if(m.type==='progress'&&m.total){$('stxt').textContent=`أحمّل الصوت الطبيعي أول مرة: ${Math.round(m.loaded/m.total*100)}٪ (${Math.round(m.total/1048576)}MB)`}
-      else if(m.type==='ready'){kReady=true;window.__kl=false;setStatus();kw.postMessage({type:'go'});res()}
+      else if(m.type==='ready'){kReady=true;window.__kl=false;setStatus();if(m.device==='wasm')setTimeout(()=>flash('جهازك ما يدعم تسريع الصوت الطبيعي، فبيكون بطيء. لو تقطّع اختر صوت الجهاز من القائمة'),50);kw.postMessage({type:'go'});res()}
       else if(m.type==='fail'){kLoading=null;window.__kl=false;rej(new Error(m.err))}
       else if(m.type==='audio'){const f=kWait.get(m.id);kWait.delete(m.id);if(f)f(m.err?null:URL.createObjectURL(wav(m.pcm,m.sr)))}};
     kw.onerror=e=>{kLoading=null;rej(e)};
-    kw.postMessage({type:'load',gpu:false})})}
+    kw.postMessage({type:'load',gpu:true})})}
 function kGen(i){if(kq.has(i))return kq.get(i);
   const p=(async()=>{const s=await lineFor(i);if(!s)return null;const id=++kSeq;kq.get(i).id=id;
     return new Promise(res=>{kWait.set(id,res);kw.postMessage({type:'gen',id,text:s,voice:kVoice()})})})();
