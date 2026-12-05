@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>قارئي الصوتي</title>
+<meta name="theme-color" content="#8c1c3a">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&family=Noto+Naskh+Arabic:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: quiet, personal, a reading lamp at night; no ads, no noise.
+   IDEA: a bookshelf with five cloth-bound slots and a ribbon bookmark that never falls out.
+   PICTURE: the open page itself, the sentence being read lit like a highlighter.
+   COLOUR and TYPE: white paper, deep bookcloth red accent, warm highlighter; Plex Sans Arabic UI, Noto Naskh for reading.
+   LAYOUT: shelf of 5 on top, open page below, a fixed player bar at the bottom edge. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121316);--ink:light-dark(#1b1a1f,#ecebef);--mute:light-dark(#686570,#a19ea8);--paper:light-dark(#f4f1ec,#1c1e22);--line:light-dark(#e2ded6,#2e3137);--acc:light-dark(#8c1c3a,#ff8ea6);--accbg:light-dark(#f8e3e9,#3b1922);--hl:light-dark(#fde7a0,#5b4714);--ok:light-dark(#2d6a3e,#7fd39a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "IBM Plex Sans Arabic",system-ui,sans-serif;overflow-x:clip}
+.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 16px;padding:14px max(4vw,16px);border-bottom:1px solid var(--line)}
+h1{font-size:22px;margin:0;line-height:1.2}
+.status{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:6px}
+.status i{width:8px;height:8px;border-radius:50%;background:var(--ok);display:inline-block}
+.status.warn i{background:#d08a00}
+.wrap{max-width:1240px;margin:0 auto;padding:16px max(4vw,16px) 170px}
+.shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,170px),1fr));gap:10px}
+.slot{background:var(--paper);border:2px solid transparent;border-radius:12px;padding:12px;cursor:pointer;display:flex;flex-direction:column;gap:6px;text-align:start;font:inherit;color:inherit;min-height:112px;position:relative}
+.slot.on{border-color:var(--acc)}
+.slot b{font-size:15px;line-height:1.35;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.slot small{color:var(--mute);font-size:13px}
+.slot .kind{font-size:12px;color:var(--acc);font-weight:600}
+.bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:auto}.bar i{display:block;height:100%;background:var(--acc)}
+.slot.add{border:2px dashed var(--line);background:none;align-items:center;justify-content:center;color:var(--acc);font-weight:700}
+.slot.free{border:2px dashed var(--line);background:none;align-items:center;justify-content:center;color:var(--mute);cursor:default}
+.reader{margin-top:22px}
+.rhead{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
+.rhead h2{font-size:clamp(24px,3.2vw,36px);margin:0;line-height:1.1;text-wrap:balance}
+.meta{color:var(--mute);font-size:14px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.page{font-family:"Noto Naskh Arabic","IBM Plex Sans Arabic",Georgia,serif;font-size:21px;line-height:2.05;background:var(--paper);border-radius:14px;padding:clamp(16px,3vw,40px);margin-top:12px;height:min(60vh,620px);overflow-y:auto;white-space:normal}
+.page span{cursor:pointer;border-radius:4px;padding:2px 0;transition:background .25s}
+.page span.cur{background:var(--hl);box-shadow:0 0 0 3px var(--hl)}
+.page span:hover{text-decoration:underline dotted var(--mute)}
+.pnav{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px;justify-content:center;font-size:15px}
+.pnav input{width:90px;text-align:center}
+.empty{background:var(--paper);border-radius:14px;padding:clamp(20px,4vw,48px);margin-top:12px;text-align:center}
+.empty h3{font-size:24px;margin:0 0 6px}
+.empty p{color:var(--mute);margin:0 auto 16px;max-width:52ch}
+.controls{position:fixed;inset:auto 0 0 0;background:var(--bg);border-top:1px solid var(--line);padding:10px max(3vw,10px) calc(10px + env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:center;z-index:5;box-shadow:0 -6px 24px rgb(0 0 0/.06)}
+.grp{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:center}
+button,.btn{font:inherit;font-size:15px;min-height:44px;min-width:44px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+button:disabled{opacity:.45;cursor:default}
+.primary{background:var(--acc);color:var(--bg);border-color:var(--acc);font-weight:600}
+.play{background:var(--acc);color:var(--bg);border:0;width:60px;height:60px;border-radius:50%}
+.play svg,.ico svg{width:24px;height:24px;fill:currentColor}
+.speeds button{padding:0 9px;font-variant-numeric:tabular-nums}
+.speeds button[aria-pressed=true]{background:var(--accbg);border-color:var(--acc);color:var(--acc);font-weight:700}
+input[type=range]{width:120px;accent-color:var(--acc)}
+select,input[type=number],input[type=text],textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:6px 10px}
+select{max-width:230px}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.modal{position:fixed;inset:0;background:rgb(0 0 0/.5);display:none;place-items:center;padding:16px;z-index:10}.modal.show{display:grid}
+.card{background:var(--bg);border-radius:16px;padding:20px;max-width:600px;width:100%;max-height:92vh;overflow:auto;display:flex;flex-direction:column;gap:12px}
+.card h3{margin:0;font-size:22px}
+.card label{font-weight:600;font-size:15px;display:flex;flex-direction:column;gap:4px}
+.card textarea{min-height:150px;resize:vertical}
+.hint{font-size:13px;color:var(--mute);font-weight:400}
+.drop{border:2px dashed var(--line);border-radius:12px;padding:16px;text-align:center}
+.drop.over{border-color:var(--acc);background:var(--accbg)}
+.err{color:#c0392b;font-size:14px;min-height:1em}
+.row{display:flex;gap:8px;justify-content:flex-start;flex-wrap:wrap}
+.full{background:var(--accbg);border-radius:10px;padding:10px}
+.full label{flex-direction:row;align-items:center;font-weight:400;gap:8px;min-height:36px}
+.hide{display:none!important}
+.page figure{margin:14px 0;padding:10px;border-radius:10px;background:var(--bg);cursor:pointer;text-align:center;border:1px solid var(--line)}
+.page figure img{max-width:100%;max-height:55vh;border-radius:6px;display:block;margin:0 auto}
+.page figure.cur{box-shadow:0 0 0 4px var(--hl)}
+.page figcaption{font-family:"IBM Plex Sans Arabic",system-ui,sans-serif;font-size:15px;line-height:1.7;color:var(--ink);margin-top:8px;text-align:start}
+.page figcaption button{min-height:36px;font-size:14px}
+.ph{padding:28px;color:var(--mute);font-family:"IBM Plex Sans Arabic",system-ui,sans-serif;font-size:15px}
+.speeds button:disabled{text-decoration:line-through}
+.note{font-size:12px;color:var(--mute);width:100%;text-align:center;margin-top:-4px}
+@media(max-width:600px){.wrap{padding-bottom:270px}.page{font-size:19px;height:52vh}.play{width:54px;height:54px}input[type=range]{width:90px}select{max-width:160px}}
+@media(prefers-reduced-motion:reduce){.page span{transition:none}}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>قارئي الصوتي</h1>
+  <div class="status" id="status"><i></i><span id="stxt">جاهز</span></div>
+</header>
+
+<main class="wrap">
+  <section class="shelf" id="shelf" aria-label="الرف: خمسة أماكن"></section>
+
+  <section class="reader" id="reader">
+    <div class="rhead">
+      <div>
+        <h2 id="rtitle">اختر شيء من الرف</h2>
+        <div class="meta" id="rmeta"></div>
+      </div>
+      <div class="tools">
+        <button id="btnReup" class="hide">رفع الملف من جديد</button>
+        <button id="btnDel" class="hide">إزالة من الرف</button>
+      </div>
+    </div>
+    <div class="page hide" id="page" aria-live="off"></div>
+    <div class="pnav hide" id="pnav">
+      <button id="pPrev">الصفحة السابقة</button>
+      <span>صفحة <input type="number" id="pNum" min="1" inputmode="numeric" aria-label="رقم الصفحة"> من <b id="pTot"></b></span>
+      <button id="pNext">الصفحة التالية</button>
+    </div>
+    <div class="empty" id="empty">
+      <h3>رفك فاضي</h3>
+      <p>أضف حتى خمسة أشياء: نص تلصقه، ملف PDF، Word، EPUB أو TXT. كل واحد يحفظ مكانك لحاله بعد كل جملة، ويتزامن بين جوالك وكمبيوترك.</p>
+      <button class="primary" id="emptyAdd">أضف أول شيء</button>
+    </div>
+  </section>
+</main>
+
+<div class="controls" role="region" aria-label="التشغيل">
+  <div class="grp">
+    <button class="ico" id="bNext" aria-label="الجملة التالية" title="الجملة التالية"><svg viewBox="0 0 24 24"><path d="M18 6h-2v12h2zM14 12 4 6v12z"/></svg></button>
+    <button class="play" id="bPlay" aria-label="تشغيل"><svg viewBox="0 0 24 24" id="playIco"><path d="M7 5v14l12-7z"/></svg></button>
+    <button class="ico" id="bPrev" aria-label="الجملة السابقة" title="الجملة السابقة"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zM10 12l10-6v12z"/></svg></button>
+  </div>
+  <div class="grp speeds" id="speeds" aria-label="السرعة"></div>
+  <div class="grp">
+    <input type="range" id="rate" min="0.5" max="3" step="0.05" aria-label="سرعة دقيقة">
+    <b id="rateLbl" style="min-width:3.2em;font-variant-numeric:tabular-nums">1x</b>
+  </div>
+  <div class="grp"><select id="voice" aria-label="الصوت"></select>
+    <select id="imgMode" aria-label="الصور"><option value="describe">الصور: يوصفها لك</option><option value="skip">الصور: يتخطاها</option></select></div>
+  <div class="note hide" id="cNote">فوق 1.5x يقرأ بصوت جوالك، لأن صوت Claude ما يسرع أكثر من كذا.</div>
+</div>
+
+<div class="modal" id="mAdd" role="dialog" aria-modal="true" aria-labelledby="mAddT">
+  <form class="card" id="fAdd">
+    <h3 id="mAddT">أضف للرف</h3>
+    <label>العنوان <span class="hint">اختياري، يتعبّى من اسم الملف أو أول النص</span><input type="text" id="aTitle" autocomplete="off"></label>
+    <div class="drop" id="drop">
+      <label style="align-items:center">ارفع ملف
+        <span class="hint">PDF، Word (.docx)، EPUB، TXT، Markdown أو HTML</span>
+        <input type="file" id="aFile" accept=".pdf,.txt,.md,.markdown,.html,.htm,.docx,.epub,.srt,.csv,text/plain,application/pdf">
+      </label>
+    </div>
+    <label>أو الصق نص <textarea id="aText" placeholder="الصق أي نص هنا…"></textarea></label>
+    <div class="full hide" id="aFull">
+      <b>الرف ممتلئ (5 من 5). اختر وش تبي تستبدل:</b>
+      <div id="aRep"></div>
+    </div>
+    <div class="err" id="aErr" role="alert"></div>
+    <div class="row">
+      <button type="submit" class="primary" id="aOk">أضف وابدأ</button>
+      <button type="button" id="aCancel">إلغاء</button>
+    </div>
+  </form>
+</div>
+<input type="file" id="reFile" class="hide" accept=".pdf,.txt,.md,.markdown,.html,.htm,.docx,.epub,.srt,.csv,text/plain,application/pdf">
+
+<script>
+{
+const MAX=5,CPP=1800,CDN='https://cdnjs.cloudflare.com/ajax/libs/',PDFV=CDN+'pdf.js/3.11.174/';
+const OBJ=String.fromCharCode(65532),BAD=String.fromCharCode(65533),MB20=20*1024*1024;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const SS=window.speechSynthesis,SOLO=typeof window.claude==='undefined';
+const CV=[['buttery','دافئ'],['airy','خفيف'],['glassy','صافي'],['rounded','عميق']];
+
+/* ---------- storage: localStorage for positions (every sentence), IndexedDB for texts, account db + assets across devices ---------- */
+let books=[];
+try{books=JSON.parse(localStorage.getItem('vr.meta')||'[]')}catch(e){books=[]}
+const byId=id=>books.find(b=>b.id===id);
+let curId=null;try{curId=localStorage.getItem('vr.cur')}catch(e){}
+let lsOk=true;
+function persistMeta(){try{localStorage.setItem('vr.meta',JSON.stringify(books));lsOk=true}catch(e){lsOk=false}}
+const idb=new Promise((res,rej)=>{try{const r=indexedDB.open('voice-reader',1);r.onupgradeneeded=()=>r.result.createObjectStore('t');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}catch(e){rej(e)}});
+const tx=(mode,fn)=>idb.then(d=>new Promise((res,rej)=>{const q=fn(d.transaction('t',mode).objectStore('t'));q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)}));
+const iget=k=>tx('readonly',s=>s.get(k)),iput=(k,v)=>tx('readwrite',s=>s.put(v,k)),idel=k=>tx('readwrite',s=>s.delete(k));
+const memTexts={};
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+
+let col=null,dirty=new Set(),flushT=null,chain=Promise.resolve(),tts=null,assetsNs=null;
+const pick=b=>({id:b.id,title:b.title,kind:b.kind,len:b.len,pages:b.pages,pos:b.pos,page:b.page,rate:b.rate,voice:b.voice||'',lang:b.lang,fp:b.fp,updated:b.updated,added:b.added,asset:b.asset||'',assetKind:b.assetKind||'',assetIds:b.assetIds||[],fname:b.fname||''});
+function queueRemote(id,now){dirty.add(id);clearTimeout(flushT);flushT=setTimeout(flush,now?0:2500)}
+function flush(){if(!col)return;const ids=[...dirty];dirty.clear();for(const id of ids){const b=byId(id);if(!b)continue;const data=pick(b);chain=chain.then(()=>col.doc(id).set(data)).then(()=>setStatus(),()=>{dirty.add(id);setStatus('warn')})}}
+function remoteDel(id){if(col)chain=chain.then(()=>col.doc(id).delete()).catch(()=>{})}
+let lastSave=0;
+function setStatus(w){const s=$('status'),t=$('stxt');const b=byId(curId);
+  const where=col?'على هذا الجهاز وفي حسابك':'على هذا الجهاز';if(window.__kl&&w!=='warn')return;
+  if(w==='warn'||!lsOk){s.className='status warn';t.textContent=lsOk?'محفوظ على هذا الجهاز، المزامنة متأخرة':'تعذّر الحفظ في المتصفح';return}
+  s.className='status';t.textContent=b&&(lastSave||b.updated)?`محفوظ ${where} · صفحة ${b.page||1}`:`الحفظ تلقائي ${where}`}
+
+(async()=>{try{
+  const [db,us]=await Promise.all([claude.use('db'),claude.use('user')]);if(!db||!us)return;
+  const uid=await us.id();if(!uid)return;
+  col=db.collection('data/users/'+uid);
+  const r=await col.get();const list=((r&&(r.docs||r))||[]).map(d=>typeof d.data==='function'?d.data():(d.data||d)).filter(v=>v&&v.id);
+  let changed=false;
+  for(const v of list){const l=byId(v.id);
+    if(!l){if(books.length<MAX){books.push({...v,remoteOnly:true});changed=true}}
+    else if((v.updated||0)>(l.updated||0)){Object.assign(l,v);changed=true;if(v.id===curId&&!playing&&chunks.length){cur=idxAt(l.pos);render()}}}
+  for(const b of books)if(!list.some(v=>v.id===b.id))dirty.add(b.id);
+  if(changed){persistMeta();drawShelf();if(!text&&(curId||books[0]))openBook(curId&&byId(curId)?curId:books[0].id)}
+  flush();setStatus();
+}catch(e){col=null;setStatus()}})();
+(async()=>{try{tts=await claude.use('tts');if(tts){tts.onLine(onCLine);tts.onState(onCState);fillVoices()}}catch(e){tts=null}})();
+(async()=>{try{assetsNs=await claude.use('assets')}catch(e){assetsNs=null}})();
+
+/* ---------- text processing ---------- */
+function chunk(t){const out=[],n=t.length,END='.!?؟…',TAIL='.!?؟…"»”)\']';let i=0;
+  while(i<n){while(i<n&&/\s/.test(t[i]))i++;if(i>=n)break;
+    if(t[i]===OBJ){const k=t.indexOf(OBJ,i+1);if(k>i){out.push([i,k+1]);i=k+1;continue}}
+    let j=i,e=-1,soft=-1;
+    while(j<n&&j-i<260){const c=t[j];
+      if(c==='\n'||c===OBJ){e=j;break}
+      if(END.includes(c)){let k=j+1;while(k<n&&TAIL.includes(t[k]))k++;if(k>=n||/\s/.test(t[k])){e=k;break}j=k;continue}
+      if(',،؛;:'.includes(c)&&j-i>60)soft=j+1;j++}
+    if(e<0){if(j>=n)e=n;else if(soft>0)e=soft;else{const sp=t.lastIndexOf(' ',j);e=sp>i+40?sp:j}}
+    if(e<=i)e=i+1;
+    out.push([i,e]);i=e}
+  return out}
+const isAr=t=>{const s=t.slice(0,4000);return (s.match(/[؀-ۿ]/g)||[]).length>(s.match(/[A-Za-z]/g)||[]).length};
+function fp(t){let h=5381;const s=t.slice(0,6000);for(let i=0;i<s.length;i++)h=(h*33^s.charCodeAt(i))>>>0;return t.length+':'+h.toString(36)}
+function clean(t){return t.replace(/\r\n?/g,'\n').replace(/­/g,'').replace(/[ \t ]+/g,' ').replace(/ *\n */g,'\n').replace(/\n{3,}/g,'\n\n').trim()}
+function autoPages(t){const p=[0];let x=CPP;while(x<t.length){let s=t.indexOf(' ',x);if(s<0)break;p.push(s+1);x=s+CPP}return p}
+function loadScript(src){return new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('تعذّر تحميل أداة قراءة الملف، تأكد من الاتصال'));document.head.append(s)})}
+const MIME={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',svg:'image/svg+xml',bmp:'image/bmp'};
+const mimeOf=p=>MIME[(p.split('?')[0].split('.').pop()||'').toLowerCase()]||'image/png';
+function joinPath(base,rel){const out=[];for(const p of (base+rel).split('/')){if(p==='..')out.pop();else if(p&&p!=='.')out.push(p)}return out.join('/')}
+function dataBlob(u){const m=/^data:([^;,]+)?(;base64)?,(.*)$/s.exec(u);if(!m)return null;const raw=m[2]?atob(m[3]):decodeURIComponent(m[3]);const a=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)a[i]=raw.charCodeAt(i);return new Blob([a],{type:m[1]||'image/png'})}
+async function htmlText(h,getImg,imgs){const d=new DOMParser().parseFromString(h,'text/html');d.querySelectorAll('script,style').forEach(x=>x.remove());
+  for(const im of [...d.querySelectorAll('img,image')]){const src=im.getAttribute('src')||im.getAttribute('href')||im.getAttribute('xlink:href');let b=null;
+    try{b=src&&getImg?await getImg(src):null}catch(e){}
+    if(b&&b.size>1000){const k='i'+Object.keys(imgs).length;imgs[k]=b;im.replaceWith('\n'+OBJ+k+OBJ+'\n')}else im.remove()}
+  d.querySelectorAll('p,div,h1,h2,h3,h4,h5,h6,li,br,tr,blockquote,figure').forEach(x=>x.append('\n'));return d.body?d.body.textContent.split(OBJ).map((x,i)=>i%2?x:x.replace(/\n/g,'\n')).join(OBJ):''}
+async function ensurePdf(){if(!window.pdfjsLib){await loadScript(PDFV+'pdf.min.js');await loadScript(PDFV+'pdf.worker.min.js')}pdfjsLib.GlobalWorkerOptions.workerSrc=PDFV+'pdf.worker.min.js'}
+async function readFile(f,prog){
+  const name=f.name.toLowerCase(),ext=name.split('.').pop();
+  if(ext==='pdf'){await ensurePdf();
+    const doc=await pdfjsLib.getDocument({data:new Uint8Array(await f.arrayBuffer()),isEvalSupported:false}).promise;
+    const O=pdfjsLib.OPS,IMG=new Set([O.paintImageXObject,O.paintInlineImageXObject,O.paintImageXObjectRepeat,O.paintJpegXObject].filter(x=>x!==undefined));
+    const txt=[],has=[];
+    for(let p=1;p<=doc.numPages;p++){prog(`أستخرج النص والصور: صفحة ${p} من ${doc.numPages}`);
+      const pg=await doc.getPage(p);const c=await pg.getTextContent();
+      txt.push(c.items.map(it=>it.str).join(' ').replace(/\s+/g,' ').replace(/(\w)- (\w)/g,'$1$2').trim());
+      let im=false;try{const ol=await pg.getOperatorList();im=ol.fnArray.some(x=>IMG.has(x))}catch(e){}has.push(im)}
+    const nImg=has.filter(Boolean).length,decor=doc.numPages>10&&nImg>0.6*doc.numPages;
+    let t='';const pages=[];
+    txt.forEach((s,k)=>{pages.push(t.length);t+=s;if(has[k]&&!decor)t+='\n'+OBJ+'p'+(k+1)+OBJ;t+='\n\n'});
+    if(txt.join('').replace(/\s/g,'').length<20*Math.min(doc.numPages,5))throw new Error('هذا PDF مصوّر (صور بدون نص)، ما أقدر أقراه حالياً');
+    return {text:t.trimEnd(),pages,kind:'PDF',imgs:{},src:f}}
+  if(ext==='docx'){
+    if(!window.mammoth)await loadScript(CDN+'mammoth/1.8.0/mammoth.browser.min.js');
+    const r=await mammoth.convertToHtml({arrayBuffer:await f.arrayBuffer()});const imgs={};
+    const t=await htmlText(r.value,async src=>src.startsWith('data:')?dataBlob(src):null,imgs);return {text:clean(t),kind:'Word',imgs}}
+  if(ext==='epub'){
+    if(!window.JSZip)await loadScript(CDN+'jszip/3.10.1/jszip.min.js');
+    const z=await JSZip.loadAsync(await f.arrayBuffer());
+    const cont=await z.file('META-INF/container.xml').async('string');
+    const opfPath=new DOMParser().parseFromString(cont,'application/xml').querySelector('rootfile').getAttribute('full-path');
+    const base=opfPath.includes('/')?opfPath.slice(0,opfPath.lastIndexOf('/')+1):'';
+    const opf=new DOMParser().parseFromString(await z.file(opfPath).async('string'),'application/xml');
+    const man={};opf.querySelectorAll('manifest item').forEach(i=>man[i.getAttribute('id')]=i.getAttribute('href'));
+    const ids=[...opf.querySelectorAll('spine itemref')].map(i=>i.getAttribute('idref'));let t='';const imgs={};
+    for(let k=0;k<ids.length;k++){prog(`أقرأ الفصل ${k+1} من ${ids.length}`);const path=joinPath(base,decodeURIComponent(man[ids[k]]||''));const fz=z.file(path);if(!fz)continue;
+      const dir=path.includes('/')?path.slice(0,path.lastIndexOf('/')+1):'';
+      t+=await htmlText(await fz.async('string'),async src=>{const ip=joinPath(dir,decodeURIComponent(src.split('#')[0]));const iz=z.file(ip);return iz?new Blob([await iz.async('uint8array')],{type:mimeOf(ip)}):null},imgs)+'\n\n'}
+    return {text:clean(t),kind:'EPUB',imgs}}
+  const buf=await f.arrayBuffer();let s=new TextDecoder('utf-8').decode(buf);
+  if(s.split(BAD).length>20){try{s=new TextDecoder('windows-1256').decode(buf)}catch(e){}}
+  s=s.split(OBJ).join(' ');
+  if(ext==='html'||ext==='htm')s=await htmlText(s,null,{});
+  return {text:clean(s),kind:ext==='md'||ext==='markdown'?'Markdown':ext.toUpperCase(),imgs:{}}}
+
+/* ---------- cross-device copy of the file itself ---------- */
+async function backup(b,r){if(!assetsNs||b.asset)return;const ids=[];
+  try{if(r.src&&r.src.size<=MB20){const u=await assetsNs.upload(new Blob([r.src],{type:'application/pdf'}));ids.push(u.id);b.asset=u.id;b.assetKind='pdf';b.fname=r.src.name||'book.pdf'}
+    else{const imgIds={};let n=0;for(const [k,bl] of Object.entries(r.imgs||{})){if(n++>=80||bl.size>MB20)continue;const u=await assetsNs.upload(bl);ids.push(u.id);imgIds[k]=u.id}
+      const js=new Blob([JSON.stringify({v:1,text:r.text,pages:r.pages,imgIds})],{type:'application/json'});if(js.size>MB20)throw 0;
+      const u=await assetsNs.upload(js);ids.push(u.id);b.asset=u.id;b.assetKind='json'}
+    b.assetIds=ids;persistMeta();queueRemote(b.id,true);if(b.id===curId)showMeta()}
+  catch(e){for(const id of ids)assetsNs.delete(id).catch(()=>{})}}
+async function restore(b,prog){const res=await fetch('/_blob/'+b.asset);if(!res.ok)throw new Error('x');
+  if(b.assetKind==='pdf'){const f=new File([await res.blob()],b.fname||'book.pdf',{type:'application/pdf'});const r=await readFile(f,prog);return {text:r.text,pages:r.pages,imgs:{},src:f,desc:{}}}
+  const j=await res.json();const imgs={};for(const [k,id] of Object.entries(j.imgIds||{})){try{const q=await fetch('/_blob/'+id);if(q.ok)imgs[k]=await q.blob()}catch(e){}}
+  return {text:j.text,pages:j.pages,imgs,desc:{}}}
+function dropAssets(b){if(assetsNs)for(const id of (b.assetIds||[]))assetsNs.delete(id).catch(()=>{})}
+
+/* ---------- reader state ---------- */
+let text=null,rec=null,pageStarts=[0],chunks=[],cur=0,shown=-1,playing=false,token=0,lastStart=0,errs=0,voices=[],waiting=false,urls=[];
+function idxAt(off){let lo=0,hi=chunks.length-1,a=0;while(lo<=hi){const m=(lo+hi)>>1;if(chunks[m][0]<=off){a=m;lo=m+1}else hi=m-1}return a}
+function pageOf(off){let lo=0,hi=pageStarts.length-1,a=0;while(lo<=hi){const m=(lo+hi)>>1;if(pageStarts[m]<=off){a=m;lo=m+1}else hi=m-1}return a}
+const pct=b=>b.len?Math.min(100,Math.round(b.pos/b.len*100)):0;
+const isImg=i=>chunks[i]&&text[chunks[i][0]]===OBJ;
+const keyOf=i=>text.slice(chunks[i][0]+1,chunks[i][1]-1);
+
+function drawShelf(){
+  let h=books.map(b=>`<button class="slot${b.id===curId?' on':''}" data-id="${esc(b.id)}"><span class="kind">${esc(b.kind||'نص')}</span><b>${esc(b.title)}</b><small>صفحة ${b.page||1} من ${b.pages||1} · ${pct(b)}٪</small><span class="bar"><i style="width:${pct(b)}%"></i></span></button>`).join('');
+  if(books.length<MAX)h+=`<button class="slot add" id="addSlot">+ أضف (${books.length} من ${MAX})</button>`;
+  $('shelf').innerHTML=h;$('empty').classList.toggle('hide',books.length>0)}
+$('shelf').addEventListener('click',e=>{const s=e.target.closest('.slot');if(!s)return;if(s.id==='addSlot')return openAdd();if(s.dataset.id&&(s.dataset.id!==curId||!text))openBook(s.dataset.id)});
+
+async function openBook(id){
+  stop();kClear();AU.removeAttribute('src');const b=byId(id);if(!b)return;curId=id;try{localStorage.setItem('vr.cur',id)}catch(e){}
+  text=null;rec=null;chunks=[];shown=-1;
+  $('rtitle').textContent=b.title;$('btnDel').classList.remove('hide');$('btnDel').textContent='إزالة من الرف';$('btnReup').classList.add('hide');
+  $('page').classList.add('hide');$('pnav').classList.add('hide');drawShelf();
+  let r=memTexts[id];if(!r){try{r=await iget(id)}catch(e){r=null}}
+  if(!r&&b.asset){$('rmeta').textContent='أجيب الملف من حسابك…';try{r=await restore(b,m=>{if(curId===id)$('rmeta').textContent=m});await storeText(id,r)}catch(e){r=null}}
+  if(curId!==id)return;
+  if(!r){$('btnReup').classList.remove('hide');$('rmeta').textContent=`تقدمك محفوظ: صفحة ${b.page||1}. الملف نفسه مو على هذا الجهاز، ارفعه وتكمل من مكانك.`;setStatus();return}
+  delete b.remoteOnly;rec=r;rec.imgs=rec.imgs||{};rec.desc=rec.desc||{};
+  text=r.text;pageStarts=r.pages&&r.pages.length?r.pages:autoPages(text);chunks=chunk(text);
+  cur=idxAt(Math.min(b.pos||0,text.length));
+  $('page').dir=b.lang==='ar'?'rtl':'ltr';
+  fillVoices();$('rate').value=b.rate||1;rateLimits();
+  $('page').classList.remove('hide');$('pnav').classList.remove('hide');$('pTot').textContent=pageStarts.length;
+  render(true);if(!b.asset)backup(b,r)}
+
+function showMeta(){const b=byId(curId);if(!b||!text)return;$('rmeta').textContent=`${b.kind||'نص'} · صفحة ${shown+1} من ${pageStarts.length} · ${pct(b)}٪`+(b.asset?' · متاح على أجهزتك':'')}
+function render(force){
+  if(!text)return;const p=pageOf(chunks[cur][0]);
+  if(p!==shown||force){shown=p;const end=pageStarts[p+1]??text.length;let i=idxAt(pageStarts[p]),h='';
+    if(chunks[i][0]<pageStarts[p]&&i<chunks.length-1&&chunks[i][1]<=pageStarts[p])i++;
+    for(;i<chunks.length&&chunks[i][0]<end;i++){const c=chunks[i],gap=chunks[i+1]?text.slice(c[1],chunks[i+1][0]):'';
+      if(isImg(i)){const k=keyOf(i),d=rec.desc[k];
+        h+=`<figure data-i="${i}" data-k="${esc(k)}"><div class="ph">${k[0]==='p'?'أجهّز صورة الصفحة '+esc(k.slice(1))+'…':'صورة'}</div><figcaption>${d?esc(d):(SOLO?'':'<button class="dsc" type="button">اوصف لي الصورة</button>')}</figcaption></figure>`}
+      else h+=`<span data-i="${i}">${esc(text.slice(c[0],c[1]))}</span>`+(gap.includes('\n')?'<br><br>':' ')}
+    urls.forEach(u=>URL.revokeObjectURL(u));urls=[];
+    $('page').innerHTML=h;$('pNum').value=p+1;
+    $('page').querySelectorAll('figure').forEach(fg=>imgBlob(fg.dataset.k).then(bl=>{if(!fg.isConnected)return;const ph=fg.querySelector('.ph');
+      if(!bl){ph.textContent='الصورة غير متوفرة على هذا الجهاز';return}const u=URL.createObjectURL(bl);urls.push(u);const im=new Image();im.src=u;im.alt='صورة من الكتاب';ph.replaceWith(im)}).catch(()=>{}))}
+  const o=$('page').querySelector('.cur');if(o)o.classList.remove('cur');
+  const s=$('page').querySelector(`[data-i="${cur}"]`);
+  if(s){s.classList.add('cur');const pg=$('page');const top=s.offsetTop-pg.offsetTop;if(top<pg.scrollTop+40||top>pg.scrollTop+pg.clientHeight-80)pg.scrollTo({top:top-pg.clientHeight/3,behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}
+  showMeta()}
+
+function save(now){const b=byId(curId);if(!b||!chunks[cur])return;
+  b.pos=chunks[cur][0];b.page=pageOf(b.pos)+1;b.updated=Date.now();lastSave=b.updated;
+  persistMeta();queueRemote(b.id,now);setStatus();
+  const sl=document.querySelector(`.slot[data-id="${CSS.escape(b.id)}"]`);if(sl){sl.querySelector('small').textContent=`صفحة ${b.page} من ${b.pages} · ${pct(b)}٪`;sl.querySelector('.bar i').style.width=pct(b)+'%'}}
+function go(i){if(!chunks.length)return;if(Math.abs(i-cur)>1)AU.removeAttribute('src');cur=Math.max(0,Math.min(chunks.length-1,i));render();save();if(playing)restart()}
+$('page').addEventListener('click',async e=>{const d=e.target.closest('.dsc');
+  if(d){const fg=d.closest('figure');d.disabled=true;d.textContent='أشوف الصورة…';const t=await describe(fg.dataset.k);if(!t&&d.isConnected){d.disabled=false;d.textContent='ما قدرت أوصفها، جرّب مرة ثانية'}return}
+  const s=e.target.closest('[data-i]');if(s)go(+s.dataset.i)});
+
+/* ---------- images ---------- */
+let pdfDoc=null,pdfFor=null;const busy={};
+async function imgBlob(k){const r=rec,id=curId;if(!r)return null;if(r.imgs[k])return r.imgs[k];
+  if(k[0]!=='p'||!r.src)return null;await ensurePdf();
+  if(pdfFor!==id){pdfDoc=await pdfjsLib.getDocument({data:new Uint8Array(await r.src.arrayBuffer()),isEvalSupported:false}).promise;pdfFor=id}
+  const pg=await pdfDoc.getPage(+k.slice(1));const vp=pg.getViewport({scale:Math.min(2,1400/pg.getViewport({scale:1}).width)});
+  const c=document.createElement('canvas');c.width=vp.width;c.height=vp.height;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);
+  await pg.render({canvasContext:g,viewport:vp}).promise;const bl=await new Promise(res=>c.toBlob(res,'image/jpeg',.85));if(rec===r)r.imgs[k]=bl;return bl}
+function describe(k){const r=rec,id=curId;if(!r)return Promise.resolve(null);if(r.desc[k])return Promise.resolve(r.desc[k]);if(busy[k])return busy[k];
+  return busy[k]=(async()=>{try{const sm=await claude.use('sample');if(!sm)return null;
+      const bl=await imgBlob(k);if(!bl)return null;const b=byId(id),ar=b&&b.lang==='ar',page=k[0]==='p';
+      const at=text.indexOf(OBJ+k+OBJ),ctx=text.slice(Math.max(0,at-900),at).split(OBJ).join(' ');
+      const q=ar?`أنت تساعد شخص يستمع لكتاب بالصوت ولا يشوف الصفحة. ${page?'هذه صورة صفحة كاملة من الكتاب: صف فقط الصور والرسوم والجداول اللي فيها، وتجاهل النص العادي لأنه انقرا له.':'هذه صورة من الكتاب.'} صفها بالعربية الفصحى البسيطة في جملتين إلى أربع: وش تبيّن، ووش علاقتها بالكلام اللي قبلها. إذا فيها رسم بياني أو جدول اذكر أهم الأرقام. إذا فيها كلام مكتوب اقرأه. اكتب الوصف فقط بدون مقدمة.\n\nالنص اللي قبلها:\n"""${ctx}"""`
+        :`You help someone who is listening to a book and cannot see the page. ${page?'This is an image of a whole page: describe only its pictures, diagrams and tables, and skip the ordinary text, which was already read aloud.':'This is an image from the book.'} Describe it in 2 to 4 plain sentences: what it shows and how it relates to the text before it. For a chart or table, give the key numbers. Read out any words in it. Write only the description.\n\nText before it:\n"""${ctx}"""`;
+      const res=await sm(q,{images:[bl],modelTier:'quick'});const d=(res&&res.text||'').trim();if(!d)return null;
+      r.desc[k]=d;if(rec===r){const fg=$('page').querySelector(`figure[data-k="${CSS.escape(k)}"] figcaption`);if(fg)fg.textContent=d}
+      if(!memTexts[id])iput(id,r).catch(()=>{});return d}
+    catch(e){if(e&&e.code==='rate_limited')flash('وصف الصور مشغول، بيكمل بدونه');if(e&&e.code==='not_granted')$('imgMode').value='skip';return null}
+    finally{delete busy[k]}})()}
+async function lineFor(i){if(!isImg(i))return text.slice(chunks[i][0],chunks[i][1]);if($('imgMode').value==='skip')return null;
+  const b=byId(curId),d=await describe(keyOf(i));return d?((b&&b.lang==='ar'?'صورة: ':'Image: ')+d):null}
+
+/* ---------- speech: Claude voice (natural, up to 1.5x) or device voice (up to 3x) ---------- */
+const isClaude=()=>!!tts&&+$('rate').value<=1.5;
+const cVoice=()=>($('voice').value.startsWith('claude:')?$('voice').value.slice(7):'')||'buttery';
+let engNow='';
+const cRate=()=>Math.min(1.5,Math.max(0.7,+$('rate').value));
+
+/* ---------- Kokoro: natural English voice running inside the browser ---------- */
+const KV=[['af_heart','Heart (أمريكية)'],['af_bella','Bella (أمريكية)'],['am_michael','Michael (أمريكي)'],['am_fenrir','Fenrir (أمريكي)'],['bf_emma','Emma (بريطانية)'],['bm_george','George (بريطاني)']];
+const KSRC=`import {KokoroTTS} from "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm";
+let tts=null,q=[],busy=false;const dead=new Set();
+async function load(gpu){const files={};const prog=p=>{if(p.status==='progress'&&p.file){files[p.file]=[p.loaded||0,p.total||0];let a=0,b=0;for(const k in files){a+=files[k][0];b+=files[k][1]}self.postMessage({type:'progress',loaded:a,total:b})}};
+  if(gpu){try{tts=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'fp32',device:'webgpu',progress_callback:prog});self.postMessage({type:'ready',device:'webgpu'});return}catch(e){}}
+  tts=await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'q8',device:'wasm',progress_callback:prog});self.postMessage({type:'ready',device:'wasm'})}
+async function pump(){if(busy)return;busy=true;while(q.length){const m=q.shift();if(dead.has(m.id)){dead.delete(m.id);continue}
+  try{const a=await tts.generate(m.text,{voice:m.voice});self.postMessage({type:'audio',id:m.id,pcm:a.audio,sr:a.sampling_rate},[a.audio.buffer])}catch(e){self.postMessage({type:'audio',id:m.id,err:String(e)})}}busy=false}
+self.onmessage=async e=>{const m=e.data;
+  if(m.type==='load'){try{await load(m.gpu)}catch(err){self.postMessage({type:'fail',err:String(err)})}}
+  else if(m.type==='gen'){q.push(m);if(tts)pump()}
+  else if(m.type==='cancel'){for(const id of m.ids)dead.add(id)}
+  else if(m.type==='go'){pump()}};`;
+let kw=null,kReady=false,kLoading=null,kSeq=0;const kWait=new Map(),kq=new Map();
+function wav(pcm,sr){const b=new ArrayBuffer(44+pcm.length*2),v=new DataView(b);const w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};
+  w(0,'RIFF');v.setUint32(4,36+pcm.length*2,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,pcm.length*2,true);
+  for(let i=0;i<pcm.length;i++){const x=Math.max(-1,Math.min(1,pcm[i]));v.setInt16(44+i*2,x<0?x*32768:x*32767,true)}return new Blob([b],{type:'audio/wav'})}
+function kLoad(){if(kLoading)return kLoading;window.__kl=true;
+  return kLoading=new Promise((res,rej)=>{try{kw=new Worker(URL.createObjectURL(new Blob([KSRC],{type:'text/javascript'})),{type:'module'})}catch(e){kLoading=null;return rej(e)}
+    kw.onmessage=e=>{const m=e.data;
+      if(m.type==='progress'&&m.total){$('stxt').textContent=`أحمّل الصوت الطبيعي أول مرة: ${Math.round(m.loaded/m.total*100)}٪ (${Math.round(m.total/1048576)}MB)`}
+      else if(m.type==='ready'){kReady=true;window.__kl=false;setStatus();kw.postMessage({type:'go'});res()}
+      else if(m.type==='fail'){kLoading=null;window.__kl=false;rej(new Error(m.err))}
+      else if(m.type==='audio'){const f=kWait.get(m.id);kWait.delete(m.id);if(f)f(m.err?null:URL.createObjectURL(wav(m.pcm,m.sr)))}};
+    kw.onerror=e=>{kLoading=null;rej(e)};
+    kw.postMessage({type:'load',gpu:!!navigator.gpu})})}
+function kGen(i){if(kq.has(i))return kq.get(i);
+  const p=(async()=>{const s=await lineFor(i);if(!s)return null;const id=++kSeq;kq.get(i).id=id;
+    return new Promise(res=>{kWait.set(id,res);kw.postMessage({type:'gen',id,text:s,voice:kVoice()})})})();
+  p.id=0;kq.set(i,p);return p}
+function kTrim(keepFrom,keepTo){const drop=[];for(const [i,p] of kq){if(i<keepFrom||i>keepTo){kq.delete(i);if(p.id&&kWait.has(p.id)){kWait.delete(p.id);drop.push(p.id)}p.then(u=>u&&URL.revokeObjectURL(u))}}if(drop.length&&kw)kw.postMessage({type:'cancel',ids:drop})}
+function kClear(){kTrim(1,0)}
+const AU=new Audio();AU.preservesPitch=true;AU.mozPreservesPitch=true;AU.webkitPreservesPitch=true;
+const isK=()=>$('voice').value.startsWith('k:');
+const kVoice=()=>$('voice').value.slice(2)||'af_heart';
+async function kSpeak(){const my=++token;AU.pause();
+  if(!kReady){waiting=true;try{await kLoad()}catch(e){waiting=false;if(my===token){stop();flash('ما قدرت أحمّل الصوت الطبيعي. تأكد من الإنترنت وجرّب مرة ثانية')}return}if(my!==token)return}
+  kTrim(cur-1,cur+4);waiting=true;
+  if(!kq.has(cur)&&!AU.src)$('stxt').textContent='أجهّز الصوت…';
+  const url=await kGen(cur);if(my!==token)return;waiting=false;
+  for(let j=1;j<=3;j++)if(cur+j<chunks.length)kGen(cur+j);
+  if(!url){if(cur>=chunks.length-1){finish();return}cur++;render();save();return kSpeak()}
+  AU.src=url;AU.playbackRate=+$('rate').value;AU.preservesPitch=true;lastStart=Date.now();
+  AU.onended=()=>{if(my!==token||!playing)return;if(cur>=chunks.length-1){finish();return}cur++;render();save();kSpeak()};
+  try{await AU.play();setStatus()}catch(e){if(my===token){stop();flash('اضغط تشغيل مرة ثانية')}}}
+
+function finish(){setPlay(false);token++;flash('خلصت القراءة');wake(false)}
+function restart(){if(isK()){try{SS&&SS.cancel()}catch(e){}engNow='k';return kSpeak()}AU.pause();const c=isClaude();if(engNow&&engNow!==(c?'c':'d')){selfStop=Date.now();try{tts&&tts.stop()}catch(e){}try{SS&&SS.cancel()}catch(e){}}engNow=c?'c':'d';c?cStart():dSpeak()}
+
+async function dSpeak(){
+  const my=++token;try{SS&&SS.cancel()}catch(e){}
+  if(!SS){flash('متصفحك ما يدعم أصوات الجهاز');return setPlay(false)}
+  let s=null;waiting=true;
+  while(cur<chunks.length){s=await lineFor(cur);if(my!==token){waiting=false;return}if(s)break;if(cur>=chunks.length-1)break;cur++;render();save()}
+  waiting=false;if(!s){finish();return}
+  const b=byId(curId);const u=new SpeechSynthesisUtterance(s);
+  const v=(!tts&&voices.find(x=>x.name===$('voice').value))||bestDevice(b.lang);if(v){u.voice=v;u.lang=v.lang}else u.lang=b.lang==='ar'?'ar-SA':'en-US';
+  u.rate=+$('rate').value;lastStart=Date.now();
+  u.onend=()=>{if(my!==token||!playing)return;errs=0;if(cur>=chunks.length-1){finish();return}cur++;render();save();dSpeak()};
+  u.onerror=e=>{if(my!==token||!playing||e.error==='interrupted'||e.error==='canceled')return;
+    if(++errs>3){stop();flash(tts?'جهازك ما قدر يقرأ بهالسرعة، نزّلها لـ 1.5x وتشتغل بصوت Claude':'الصوت توقف، جرّب مرة ثانية');return}setTimeout(()=>{if(my===token&&playing)dSpeak()},300)};
+  setTimeout(()=>{if(my===token)SS.speak(u)},30)}
+setInterval(()=>{if(playing&&!isK()&&!isClaude()&&!waiting&&SS&&!SS.speaking&&!SS.pending&&Date.now()-lastStart>4000)dSpeak()},2000);
+
+let qEnd=0,feeding=false,selfStop=0;
+async function batch(from,n,my){const lines=[];let i=from;const v=cVoice();
+  while(i<chunks.length&&lines.length<n){const s=await lineFor(i);if(my!==token)return null;if(s)lines.push({text:s.slice(0,1900),id:String(i),voice:v});i++}
+  return {lines,next:i}}
+async function cStart(){const my=++token;selfStop=Date.now();try{tts.stop()}catch(e){}
+  const r=await batch(cur,5,my);if(!r)return;if(!r.lines.length){finish();return}
+  qEnd=r.next;feeding=false;try{tts.setRate(cRate())}catch(e){}
+  tts.speak(r.lines,{voice:cVoice(),rate:cRate()}).catch(e=>cErr(e,my))}
+async function feed(my){feeding=true;const r=await batch(qEnd,5,my);feeding=false;if(!r||my!==token||!playing)return;qEnd=r.next;
+  if(r.lines.length)tts.add(r.lines).catch(e=>cErr(e,my))}
+function onCLine({id}){if(!playing||!isClaude())return;const i=+id;if(!Number.isFinite(i)||!chunks[i])return;
+  if(i!==cur){cur=i;render();save()}if(!feeding&&qEnd<chunks.length&&qEnd-cur<=3)feed(token)}
+function onCState({state,reason}){if(!playing||!isClaude()||state!=='idle')return;if(reason!=='completed'&&Date.now()-selfStop<1500)return;
+  if(reason==='completed'){if(feeding)return;if(qEnd>=chunks.length){finish();return}cur=qEnd;render();save();cStart()}
+  else if(reason==='viewer_stopped'||reason==='time_limit')stop()}
+function cErr(e,my){if(my!==token||!playing)return;const c=e&&e.code;
+  if(c==='not_granted'){tts=null;fillVoices();flash('صوت Claude مقفل، رجعت لصوت الجهاز');restart()}
+  else if(c==='rate_limited'){stop();flash('صوت Claude مشغول الحين. جرّب بعد دقيقة أو اختر صوت الجهاز')}
+  else if(c==='busy'){stop();flash('الصوت مشغول بشيء ثاني')}}
+
+function setPlay(on){playing=on;$('bPlay').setAttribute('aria-label',on?'إيقاف مؤقت':'تشغيل');
+  $('playIco').innerHTML=on?'<path d="M7 5h4v14H7zM13 5h4v14h-4z"/>':'<path d="M7 5v14l12-7z"/>'}
+function play(){if(!chunks.length){if(!books.length)openAdd();return}setPlay(true);errs=0;wake(true);restart()}
+function stop(){if(playing)save(true);setPlay(false);token++;AU.pause();selfStop=Date.now();try{tts&&tts.stop()}catch(e){}try{SS&&SS.cancel()}catch(e){}waiting=false;wake(false)}
+$('bPlay').onclick=()=>playing?stop():play();
+$('bNext').onclick=()=>go(cur+1);$('bPrev').onclick=()=>go(cur-1);
+let wl=null;async function wake(on){try{if(on&&!wl&&navigator.wakeLock){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>{wl=null})}else if(!on&&wl){const w=wl;wl=null;await w.release()}}catch(e){}}
+
+const PRESETS=[1,1.25,1.5,2,2.5,3];
+$('speeds').innerHTML=PRESETS.map(r=>`<button data-r="${r}" aria-pressed="false">${r}x</button>`).join('');
+$('speeds').onclick=e=>{const x=e.target.closest('[data-r]');if(x&&!x.disabled){$('rate').value=x.dataset.r;rateChanged()}};
+function showRate(){const r=+$('rate').value;$('cNote').classList.toggle('hide',!(tts&&r>1.5));$('rateLbl').textContent=(Math.round(r*100)/100)+'x';$('speeds').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',+x.dataset.r===r))}
+function rateLimits(){const r=$('rate');r.min=0.7;r.max=3;const want=byId(curId)?.rate;if(want)r.value=Math.max(0.7,Math.min(3,want));showRate()}
+function rateChanged(){showRate();const b=byId(curId);if(b){b.rate=+$('rate').value;save()}if(isK()){AU.playbackRate=+$('rate').value}else if(playing){const c=isClaude();if(c&&engNow==='c'){try{tts.setRate(cRate())}catch(e){}}else restart()}}
+$('rate').oninput=showRate;$('rate').onchange=rateChanged;$('rate').value=1;showRate();
+
+function score(v){return(/natural|neural|online|enhanced|premium/i.test(v.name)?4:0)+(/google/i.test(v.name)?2:0)+(v.localService?0:1)}
+function bestDevice(lang){voices=SS?SS.getVoices():[];return voices.filter(v=>v.lang.toLowerCase().replace('_','-').startsWith(lang||'ar')).sort((a,c)=>score(c)-score(a))[0]||null}
+function fillVoices(){const b=byId(curId);
+  if(tts){$('voice').innerHTML=CV.map(([k,n])=>`<option value="claude:${k}">صوت Claude: ${n}</option>`).join('');$('voice').value=b&&b.voice&&b.voice.startsWith('claude:')?b.voice:'claude:buttery';return rateLimits()}
+  voices=SS?SS.getVoices():[];const lang=b?b.lang:'ar';
+  const mine=voices.filter(v=>v.lang.toLowerCase().replace('_','-').startsWith(lang)).sort((a,c)=>score(c)-score(a));
+  const opt=v=>`<option value="${esc(v.name)}">${esc(v.name.replace(/Microsoft |Google /,''))} (${esc(v.lang)})</option>`;
+  const kOpts=lang==='en'?`<optgroup label="صوت طبيعي (Kokoro)">${KV.map(([k,n])=>`<option value="k:${k}">${n}</option>`).join('')}</optgroup>`:'';
+  const dOpts=mine.length?mine.map(opt).join(''):'<option value="">صوت الجهاز</option>';
+  $('voice').innerHTML=kOpts+(kOpts?`<optgroup label="صوت الجهاز">${dOpts}</optgroup>`:dOpts);
+  const has=n=>[...$('voice').options].some(o=>o.value===n);
+  $('voice').value=b&&b.voice&&has(b.voice)?b.voice:(kOpts?'k:af_heart':(mine[0]?mine[0].name:''));rateLimits()}
+if(SS)SS.onvoiceschanged=()=>{if(!tts)fillVoices()};
+$('voice').onchange=()=>{const was=playing;if(was)stop();kClear();const b=byId(curId);if(b){b.voice=$('voice').value;save()}if(was)play()};
+$('imgMode').value=SOLO?'skip':(localStorage.getItem('vr.img')||'describe');if(SOLO)$('imgMode').classList.add('hide');
+$('imgMode').onchange=()=>{try{localStorage.setItem('vr.img',$('imgMode').value)}catch(e){}};
+
+/* ---------- page nav ---------- */
+function goPage(p){if(!text)return;p=Math.max(0,Math.min(pageStarts.length-1,p));let i=idxAt(pageStarts[p]);if(chunks[i][0]<pageStarts[p]&&i<chunks.length-1)i++;go(i)}
+$('pPrev').onclick=()=>goPage(shown-1);$('pNext').onclick=()=>goPage(shown+1);
+$('pNum').onchange=()=>goPage((+$('pNum').value||1)-1);
+
+/* ---------- add / replace / remove ---------- */
+function openAdd(){$('fAdd').reset();$('aErr').textContent='';const full=books.length>=MAX;$('aFull').classList.toggle('hide',!full);
+  $('aRep').innerHTML=full?books.map((b,i)=>`<label><input type="radio" name="rep" value="${esc(b.id)}"${i===0?' checked':''}> ${esc(b.title)} <span class="hint">(${pct(b)}٪)</span></label>`).join(''):'';
+  $('mAdd').classList.add('show');$('aText').focus()}
+$('emptyAdd').onclick=openAdd;$('aCancel').onclick=()=>$('mAdd').classList.remove('show');
+$('mAdd').addEventListener('click',e=>{if(e.target.id==='mAdd')$('mAdd').classList.remove('show')});
+const dr=$('drop');['dragover','dragenter'].forEach(t=>dr.addEventListener(t,e=>{e.preventDefault();dr.classList.add('over')}));
+['dragleave','drop'].forEach(t=>dr.addEventListener(t,()=>dr.classList.remove('over')));
+dr.addEventListener('drop',e=>{e.preventDefault();if(e.dataTransfer.files[0]){const d=new DataTransfer();d.items.add(e.dataTransfer.files[0]);$('aFile').files=d.files}});
+
+async function storeText(id,r){memTexts[id]=r;try{await iput(id,r);delete memTexts[id]}catch(e){flash('المتصفح ما سمح بحفظ الملف على الجهاز')}}
+
+$('fAdd').onsubmit=async e=>{e.preventDefault();const err=$('aErr'),ok=$('aOk');err.textContent='';
+  const f=$('aFile').files[0],pasted=$('aText').value;let title=$('aTitle').value.trim();
+  if(!f&&!pasted.trim()){err.textContent='ارفع ملف أو الصق نص';return}
+  ok.disabled=true;const lbl=ok.textContent;
+  try{let r;if(f){r=await readFile(f,m=>ok.textContent=m);title=title||f.name.replace(/\.[^.]+$/,'')}else r={text:clean(pasted.split(OBJ).join(' ')),kind:'نص ملصوق',imgs:{}};
+    if(r.text.length<2)throw new Error('ما لقيت نص أقدر أقراه');
+    r.pages=r.pages||autoPages(r.text);r.desc={};const fpv=fp(r.text);
+    const twin=books.find(b=>b.fp===fpv);
+    if(twin){await storeText(twin.id,r);delete twin.remoteOnly;persistMeta();$('mAdd').classList.remove('show');openBook(twin.id);flash('هذا موجود في رفك، رجعتك لمكانك فيه');return}
+    if(books.length>=MAX){const rep=($('fAdd').querySelector('input[name=rep]:checked')||{}).value;if(!rep)throw new Error('اختر وش تستبدل');removeBook(rep)}
+    title=title||r.text.slice(0,50).replace(/\s+/g,' ').split(OBJ).join('')+'…';
+    const id='b'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+    await storeText(id,r);
+    books.push({id,title,kind:r.kind,len:r.text.length,pages:r.pages.length,pos:0,page:1,rate:+$('rate').value||1,voice:'',lang:isAr(r.text)?'ar':'en',fp:fpv,updated:Date.now(),added:Date.now()});
+    persistMeta();queueRemote(id,true);$('mAdd').classList.remove('show');openBook(id)
+  }catch(x){err.textContent=x.message||'صار خطأ في قراءة الملف'}finally{ok.disabled=false;ok.textContent=lbl}};
+
+function removeBook(id){const b=byId(id);if(id===curId){stop();curId=null;text=null;rec=null;chunks=[];$('page').classList.add('hide');$('pnav').classList.add('hide');$('btnDel').classList.add('hide');$('btnReup').classList.add('hide');$('rtitle').textContent='اختر شيء من الرف';$('rmeta').textContent=''}
+  if(b)dropAssets(b);books=books.filter(x=>x.id!==id);persistMeta();idel(id).catch(()=>{});remoteDel(id);drawShelf()}
+let delArm=0;
+$('btnDel').onclick=()=>{if(Date.now()-delArm<4000){removeBook(curId);delArm=0;return}delArm=Date.now();$('btnDel').textContent='متأكد؟ اضغط مرة ثانية';setTimeout(()=>{if($('btnDel'))$('btnDel').textContent='إزالة من الرف'},4000)};
+$('btnReup').onclick=()=>$('reFile').click();
+$('reFile').onchange=async()=>{const f=$('reFile').files[0],id=curId;if(!f||!id)return;$('rmeta').textContent='أقرأ الملف…';
+  try{const r=await readFile(f,m=>$('rmeta').textContent=m);r.pages=r.pages||autoPages(r.text);r.desc={};await storeText(id,r);openBook(id)}catch(x){$('rmeta').textContent=x.message}$('reFile').value=''};
+
+/* ---------- misc ---------- */
+let flT;function flash(m){$('stxt').textContent=m;clearTimeout(flT);flT=setTimeout(()=>setStatus(),5000)}
+document.addEventListener('visibilitychange',()=>{if(document.hidden){save(true);flush()}else if(playing)wake(true)});
+addEventListener('pagehide',()=>{save(true);flush()});
+document.addEventListener('keydown',e=>{if(/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)||$('mAdd').classList.contains('show'))return;
+  if(e.code==='Space'){e.preventDefault();playing?stop():play()}
+  else if(e.key==='ArrowLeft')go(cur+1);else if(e.key==='ArrowRight')go(cur-1)});
+
+drawShelf();setStatus();fillVoices();
+setTimeout(()=>{if(!tts&&!SS){const d=document.createElement('div');d.style.cssText='background:var(--accbg);color:var(--ink);padding:12px 16px;text-align:center;font-weight:600';d.textContent=SOLO?'هذا المتصفح ما يدعم القراءة الصوتية. افتح الموقع في Chrome.':'هذا المتصفح ما فيه أي صوت للقراءة. افتح الرابط في متصفح Chrome بدل تطبيق Claude.';document.body.prepend(d)}},SOLO?1500:11000);
+if(curId&&byId(curId))openBook(curId);else if(books[0])openBook(books[0].id);
+}
+</script>
+</script>
+</body>
+</html>
