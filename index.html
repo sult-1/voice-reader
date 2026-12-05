@@ -484,7 +484,7 @@ async function fSpeak(){const my=++token;
 let convStop=false;
 $('convStop').onclick=()=>{convStop=true;$('convTxt').textContent='أوقف بعد الجملة الحالية…'};
 $('btnConv').onclick=async()=>{const id=curId,b=byId(id);if(!b||!text||!rec)return;stop();
-  const SR=24000,KB=32,FB=96,FS=576,voice=isK()?kVoice():'af_heart',T=text,C=chunks,P=pageStarts,r0=rec;
+  const SR=22050,KB=32,voice=isK()?kVoice():'af_heart',T=text,C=chunks,P=pageStarts,r0=rec;
   convStop=false;$('mConv').classList.add('show');$('convTxt').textContent='أحمّل الصوت الطبيعي…';$('convEta').textContent='';wake(true);
   try{
     if(!kReady)await kLoad();
@@ -495,14 +495,14 @@ $('btnConv').onclick=async()=>{const id=curId,b=byId(id);if(!b||!text||!rec)retu
     if(sv&&sv.voice===voice&&sv.len===T.length){parts=sv.parts;pairs=sv.pairs;partStart=sv.partStart;i=sv.next}
     let enc=new lamejs.Mp3Encoder(1,SR,KB),bufs=[],fed=0,sinceSave=0;const t0=performance.now(),i0=i;
     const cut=async next=>{const d=enc.flush();if(d.length)bufs.push(new Uint8Array(d));const bl=new Blob(bufs,{type:'audio/mpeg'});
-      parts.push(bl);partStart+=bl.size/FB*FS/SR;bufs=[];fed=0;sinceSave=0;enc=new lamejs.Mp3Encoder(1,SR,KB);
+      parts.push(bl);partStart+=bl.size*8/(KB*1000);bufs=[];fed=0;sinceSave=0;enc=new lamejs.Mp3Encoder(1,SR,KB);
       await iput('conv:'+id,{voice,len:T.length,parts,pairs,partStart,next})};
     for(;i<C.length;i++){
       if(convStop){if(sinceSave)await cut(i);break}
       if(T[C[i][0]]===OBJ)continue;
       const res=await eng.run(T.slice(C[i][0],C[i][1]),voice);if(!res)continue;
       pairs.push([C[i][0],+(partStart+fed/SR+0.05).toFixed(3)]);
-      const pcm=res.pcm,n=pcm.length,s16=new Int16Array(n);for(let k=0;k<n;k++){const x=Math.max(-1,Math.min(1,pcm[k]));s16[k]=x<0?x*32768:x*32767}
+      const src=res.pcm,q=(res.sr||24000)/SR,n=Math.floor(src.length/q),s16=new Int16Array(n);for(let k=0;k<n;k++){const y=k*q,j=y|0,f=y-j;let x=src[j]*(1-f)+(j+1<src.length?src[j+1]:0)*f;x=x>1?1:x<-1?-1:(x||0);s16[k]=x<0?x*32768:x*32767}
       for(let k=0;k<n;k+=1152){const d=enc.encodeBuffer(s16.subarray(k,k+1152));if(d.length)bufs.push(new Uint8Array(d))}
       fed+=n;sinceSave++;
       if(sinceSave>=150)await cut(i+1);
@@ -518,7 +518,7 @@ $('btnConv').onclick=async()=>{const id=curId,b=byId(id);if(!b||!text||!rec)retu
     const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=b.title.replace(/[\\/:*?"<>|]+/g,' ').slice(0,80)+'.vrbook';document.body.append(a);a.click();a.remove();
     r0.audio=new Blob(parts,{type:'audio/mpeg'});r0.pairs=pairs;await storeText(id,r0);idel('conv:'+id).catch(()=>{});
     b.kind='كتاب صوتي';persistMeta();drawShelf();
-    $('convTxt').textContent=`خلص! نزل الملف (${Math.round(file.size/1048576)}MB). انقله لجوالك وافتحه من "أضف".`;$('convEta').textContent='';$('convStop').textContent='تم';$('convStop').onclick=()=>{$('mConv').classList.remove('show');$('convStop').textContent='وقّف وكمّل بعدين';$('convStop').onclick=()=>{convStop=true}};
+    $('convTxt').textContent=`خلص! نزل الملف (${(file.size/1048576).toFixed(1)}MB). انقله لجوالك وافتحه من "أضف".`;$('convEta').textContent='';$('convStop').textContent='تم';$('convStop').onclick=()=>{$('mConv').classList.remove('show');$('convStop').textContent='وقّف وكمّل بعدين';$('convStop').onclick=()=>{convStop=true}};
     wake(false);if(curId===id)openBook(id)}
   catch(e){wake(false);$('convTxt').textContent='صار خطأ: '+(e&&e.message||e)}};
 
