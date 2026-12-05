@@ -439,14 +439,19 @@ function kAwait(i){const j=kWant(i);if(j.st==='done')return Promise.resolve(j.ur
 async function kPump(){if(kRunning||!eng)return;kRunning=true;
   try{for(;;){let best=null;for(const j of kq.values())if(j.st==='q'&&(!best||j.i<best.i))best=j;if(!best)break;
     best.st='run';const g=best.gid;let url=null;const s=await lineFor(best.i);
-    if(s){const t0=performance.now();const r=await eng.run(s,kVoice()).catch(()=>null);if(r){url=URL.createObjectURL(wav(r.pcm,r.sr));kTime+=(performance.now()-t0)/1000;kAudio+=r.pcm.length/r.sr;showEng()}}
+    if(s){const t0=performance.now();const r=await eng.run(s,kVoice()).catch(()=>null);if(r){url=URL.createObjectURL(wav(r.pcm,r.sr));kTime+=(performance.now()-t0)/1000;kAudio+=r.pcm.length/r.sr;kN++;showEng();if(kN>=3&&kAudio/kTime<1.2)kTooSlow()}}
     if(g!==kGid||kq.get(best.i)!==best){if(url)URL.revokeObjectURL(url);continue}
     best.st='done';best.url=url;best.w.splice(0).forEach(f=>f(url))}}
   finally{kRunning=false}}
 const AU=new Audio();AU.preservesPitch=true;AU.mozPreservesPitch=true;AU.webkitPreservesPitch=true;
 const isK=()=>$('voice').value.startsWith('k:');
 const kVoice=()=>$('voice').value.slice(2)||'af_heart';
-let kStarted=false;
+let kStarted=false,kN=0,kSlowDone=false;
+function kTooSlow(){if(kSlowDone)return;kSlowDone=true;const b=byId(curId),dv=bestDevice('en');
+  try{localStorage.setItem('vr.kslow','1')}catch(e){}
+  const was=playing;if(was)stop();kClear();
+  $('voice').value=dv?dv.name:'';if(b){b.voice=$('voice').value;save()}
+  flash('جهازك أبطأ من إنه يشغّل الصوت الطبيعي، فحوّلت لصوت الجوال');if(was)play()}
 async function kSpeak(){const my=++token;AU.pause();
   if(!kReady){waiting=true;$('stxt').textContent='أجهّز الصوت…';try{await kLoad()}catch(e){waiting=false;if(my===token){stop();flash('ما قدرت أحمّل الصوت الطبيعي. تأكد من الإنترنت وجرّب مرة ثانية')}return}if(my!==token)return}
   kFill();kPump();const j=kq.get(cur);let url;
@@ -528,7 +533,7 @@ function fillVoices(){const b=byId(curId);
   const dOpts=mine.length?mine.map(opt).join(''):'<option value="">صوت الجهاز</option>';
   $('voice').innerHTML=kOpts+(kOpts?`<optgroup label="صوت الجهاز">${dOpts}</optgroup>`:dOpts);
   const has=n=>[...$('voice').options].some(o=>o.value===n);
-  $('voice').value=b&&b.voice&&has(b.voice)?b.voice:(kOpts?'k:af_heart':(mine[0]?mine[0].name:''));rateLimits()}
+  const slow=localStorage.getItem('vr.kslow')==='1';$('voice').value=b&&b.voice&&has(b.voice)?b.voice:(kOpts&&!slow?'k:af_heart':(mine[0]?mine[0].name:''));rateLimits()}
 if(SS)SS.onvoiceschanged=()=>{if(!tts)fillVoices()};
 $('voice').onchange=()=>{const was=playing;if(was)stop();kClear();const b=byId(curId);if(b){b.voice=$('voice').value;save()}if(was)play()};
 $('imgMode').value=SOLO?'skip':(localStorage.getItem('vr.img')||'describe');if(SOLO)$('imgMode').classList.add('hide');
