@@ -154,6 +154,8 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
     <select id="imgMode" aria-label="الصور"><option value="describe">الصور: يوصفها لك</option><option value="skip">الصور: يتخطاها</option></select>
     <div class="note hide" id="cNote">فوق 1.5x يقرأ بصوت جوالك، لأن صوت Claude ما يسرع أكثر من كذا.</div>
     <div class="note" id="engNote"></div>
+    <label>صوت الجهاز يقرأ <select id="grp"><option value="0">جملة جملة</option><option value="400">مقاطع قصيرة</option><option value="900" selected>مقاطع طويلة (توقف أقل)</option><option value="2000">فقرات كاملة (أقل توقف)</option></select></label>
+    <div class="note">اختيار الشخصية (من الـ 57 صوت) يكون من داخل تطبيق VoxSherpa نفسه، لأن Chrome على الجوال ما يعطي المواقع قائمة أصوات المحرك.</div>
     <button type="button" id="vTest">جرّب صوت الجهاز</button>
     <div class="note" id="vInfo" style="text-align:start;white-space:pre-line"></div>
     <button class="primary" id="sheetOk" type="button">تم</button>
@@ -314,7 +316,7 @@ async function restore(b,prog){const res=await fetch('/_blob/'+b.asset);if(!res.
 function dropAssets(b){if(assetsNs)for(const id of (b.assetIds||[]))assetsNs.delete(id).catch(()=>{})}
 
 /* ---------- reader state ---------- */
-let text=null,rec=null,pageStarts=[0],chunks=[],cur=0,shown=-1,playing=false,token=0,lastStart=0,errs=0,voices=[],waiting=false,urls=[];
+let grpEnd=0,text=null,rec=null,pageStarts=[0],chunks=[],cur=0,shown=-1,playing=false,token=0,lastStart=0,errs=0,voices=[],waiting=false,urls=[];
 function idxAt(off){let lo=0,hi=chunks.length-1,a=0;while(lo<=hi){const m=(lo+hi)>>1;if(chunks[m][0]<=off){a=m;lo=m+1}else hi=m-1}return a}
 function pageOf(off){let lo=0,hi=pageStarts.length-1,a=0;while(lo<=hi){const m=(lo+hi)>>1;if(pageStarts[m]<=off){a=m;lo=m+1}else hi=m-1}return a}
 const pct=b=>b.len?Math.min(100,Math.round(b.pos/b.len*100)):0;
@@ -357,7 +359,8 @@ function render(force){
     $('page').innerHTML=h;$('pNum').value=p+1;
     $('page').querySelectorAll('figure').forEach(fg=>imgBlob(fg.dataset.k).then(bl=>{if(!fg.isConnected)return;const ph=fg.querySelector('.ph');
       if(!bl){ph.textContent='الصورة غير متوفرة على هذا الجهاز';return}const u=URL.createObjectURL(bl);urls.push(u);const im=new Image();im.src=u;im.alt='صورة من الكتاب';ph.replaceWith(im)}).catch(()=>{}))}
-  const o=$('page').querySelector('.cur');if(o)o.classList.remove('cur');
+  $('page').querySelectorAll('.cur').forEach(o=>o.classList.remove('cur'));
+  if(playing&&!isK()&&!isClaude())for(let k=cur+1;k<grpEnd;k++){const x=$('page').querySelector(`[data-i="${k}"]`);if(x)x.classList.add('cur')}
   const s=$('page').querySelector(`[data-i="${cur}"]`);
   if(s){s.classList.add('cur');const pg=$('page');const top=s.offsetTop-pg.offsetTop;if(top<pg.scrollTop+40||top>pg.scrollTop+pg.clientHeight-80)pg.scrollTo({top:top-pg.clientHeight/3,behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'})}
   showMeta()}
@@ -366,7 +369,7 @@ function save(now){const b=byId(curId);if(!b||!chunks[cur])return;
   b.pos=chunks[cur][0];b.page=pageOf(b.pos)+1;b.updated=Date.now();lastSave=b.updated;
   persistMeta();queueRemote(b.id,now);setStatus();
   const sl=document.querySelector(`.slot[data-id="${CSS.escape(b.id)}"]`);if(sl){sl.querySelector('small').textContent=`صفحة ${b.page} من ${b.pages} · ${pct(b)}٪`;sl.querySelector('.bar i').style.width=pct(b)+'%'}$('progBar').style.width=pct(b)+'%'}
-function go(i){if(!chunks.length)return;if(Math.abs(i-cur)>1)AU.removeAttribute('src');setTimeout(()=>{if(isK()&&kReady){kFill();kPump()}},0);cur=Math.max(0,Math.min(chunks.length-1,i));render();save();if(playing)restart()}
+function go(i){if(!chunks.length)return;grpEnd=0;if(Math.abs(i-cur)>1)AU.removeAttribute('src');setTimeout(()=>{if(isK()&&kReady){kFill();kPump()}},0);cur=Math.max(0,Math.min(chunks.length-1,i));render();save();if(playing)restart()}
 $('page').addEventListener('click',async e=>{const d=e.target.closest('.dsc');
   if(d){const fg=d.closest('figure');d.disabled=true;d.textContent='أشوف الصورة…';const t=await describe(fg.dataset.k);if(!t&&d.isConnected){d.disabled=false;d.textContent='ما قدرت أوصفها، جرّب مرة ثانية'}return}
   const s=e.target.closest('[data-i]');if(s)go(+s.dataset.i)});
@@ -476,14 +479,15 @@ async function dSpeak(){
   let s=null;waiting=true;
   while(cur<chunks.length){s=await lineFor(cur);if(my!==token){waiting=false;return}if(s)break;if(cur>=chunks.length-1)break;cur++;render();save()}
   waiting=false;if(!s){finish();return}
+  const G=+($('grp').value||0);let e=cur+1;while(G&&e<chunks.length&&s.length<G&&!isImg(e)){s+=' '+text.slice(chunks[e][0],chunks[e][1]);e++}grpEnd=e;render();
   const b=byId(curId);const u=new SpeechSynthesisUtterance(s);
   const v=(!tts&&voices.find(x=>x.name===$('voice').value))||bestDevice(b.lang);if(v){u.voice=v;u.lang=v.lang}else u.lang=b.lang==='ar'?'ar-SA':'en-US';
   u.rate=+$('rate').value;lastStart=Date.now();
-  u.onend=()=>{if(my!==token||!playing)return;errs=0;if(cur>=chunks.length-1){finish();return}cur++;render();save();dSpeak()};
+  u.onend=()=>{if(my!==token||!playing)return;errs=0;cur=Math.max(cur,grpEnd-1);if(cur>=chunks.length-1){finish();return}cur++;render();save();dSpeak()};
   u.onerror=e=>{if(my!==token||!playing||e.error==='interrupted'||e.error==='canceled')return;
     if(++errs>3){stop();flash(tts?'جهازك ما قدر يقرأ بهالسرعة، نزّلها لـ 1.5x وتشتغل بصوت Claude':'الصوت توقف، جرّب مرة ثانية');return}setTimeout(()=>{if(my===token&&playing)dSpeak()},300)};
   setTimeout(()=>{if(my===token)SS.speak(u)},30)}
-setInterval(()=>{if(playing&&!isK()&&!isClaude()&&!waiting&&SS&&!SS.speaking&&!SS.pending&&Date.now()-lastStart>4000)dSpeak()},2000);
+setInterval(()=>{if(playing&&!isK()&&!isClaude()&&!waiting&&SS&&!SS.speaking&&!SS.pending&&Date.now()-lastStart>15000)dSpeak()},3000);
 
 let qEnd=0,feeding=false,selfStop=0;
 async function batch(from,n,my){const lines=[];let i=from;const v=cVoice();
@@ -539,6 +543,7 @@ function fillVoices(){const b=byId(curId);
   const slow=localStorage.getItem('vr.kslow')==='1';$('voice').value=b&&b.voice&&has(b.voice)?b.voice:(kOpts&&!slow?'k:af_heart':(mine[0]?mine[0].name:''));rateLimits()}
 if(SS)SS.onvoiceschanged=()=>{if(!tts)fillVoices()};
 $('voice').onchange=()=>{const was=playing;if(was)stop();kClear();const b=byId(curId);if(b){b.voice=$('voice').value;save()}if(was)play()};
+try{$('grp').value=localStorage.getItem('vr.grp')||'900'}catch(e){}$('grp').onchange=()=>{try{localStorage.setItem('vr.grp',$('grp').value)}catch(e){}if(playing)dSpeak()};
 $('imgMode').value=SOLO?'skip':(localStorage.getItem('vr.img')||'describe');if(SOLO)$('imgMode').classList.add('hide');
 $('imgMode').onchange=()=>{try{localStorage.setItem('vr.img',$('imgMode').value)}catch(e){}};
 
