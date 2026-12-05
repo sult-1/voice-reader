@@ -154,6 +154,8 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
     <select id="imgMode" aria-label="الصور"><option value="describe">الصور: يوصفها لك</option><option value="skip">الصور: يتخطاها</option></select>
     <div class="note hide" id="cNote">فوق 1.5x يقرأ بصوت جوالك، لأن صوت Claude ما يسرع أكثر من كذا.</div>
     <div class="note" id="engNote"></div>
+    <button type="button" id="vTest">جرّب صوت الجهاز</button>
+    <div class="note" id="vInfo" style="text-align:start;white-space:pre-line"></div>
     <button class="primary" id="sheetOk" type="button">تم</button>
   </div>
 </div>
@@ -509,7 +511,8 @@ function play(){if(!chunks.length){if(!books.length)openAdd();return}setPlay(tru
 function stop(){if(playing)save(true);setPlay(false);token++;AU.pause();selfStop=Date.now();try{tts&&tts.stop()}catch(e){}try{SS&&SS.cancel()}catch(e){}waiting=false;wake(false)}
 $('bPlay').onclick=()=>playing?stop():play();
 $('bNext').onclick=()=>go(cur+1);$('bPrev').onclick=()=>go(cur-1);
-$('bSet').onclick=()=>$('sheet').classList.add('show');$('sheetOk').onclick=()=>$('sheet').classList.remove('show');
+$('bSet').onclick=()=>{$('sheet').classList.add('show');const vs=SS?SS.getVoices():[];$('vInfo').textContent=`أصوات الجهاز اللي يشوفها Chrome (${vs.length}):\n`+vs.filter(v=>/^en/i.test(v.lang)).slice(0,30).map(v=>`${v.name} · ${v.lang}${v.default?' · الافتراضي':''}`).join('\n')};
+$('vTest').onclick=()=>{if(!SS){$('vInfo').textContent='المتصفح ما يدعم أصوات الجهاز';return}SS.cancel();const u=new SpeechSynthesisUtterance('Hello. This is a test of the voice on this phone, at three times the speed.');u.lang='en-US';const v=voices.find(x=>x.name===$('voice').value);if(v)u.voice=v;u.rate=3;const t0=Date.now();u.onstart=()=>{$('vInfo').textContent+=`\nبدأ بعد ${((Date.now()-t0)/1000).toFixed(1)} ثانية`};u.onerror=e=>{$('vInfo').textContent+='\nخطأ: '+e.error};SS.speak(u)};$('sheetOk').onclick=()=>$('sheet').classList.remove('show');
 $('sheet').addEventListener('click',e=>{if(e.target.id==='sheet')$('sheet').classList.remove('show')});
 $('spdBtn').onclick=()=>{const r=+$('rate').value,n=PRESETS.find(x=>x>r+0.01)||PRESETS[0];$('rate').value=n;rateChanged()};
 let wl=null;async function wake(on){try{if(on&&!wl&&navigator.wakeLock){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>{wl=null})}else if(!on&&wl){const w=wl;wl=null;await w.release()}}catch(e){}}
