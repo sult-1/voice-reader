@@ -399,7 +399,7 @@ function kLoad(){if(kLoading)return kLoading;window.__kl=true;
       else if(m.type==='fail'){kLoading=null;window.__kl=false;rej(new Error(m.err))}
       else if(m.type==='audio'){const f=kWait.get(m.id);kWait.delete(m.id);if(f)f(m.err?null:URL.createObjectURL(wav(m.pcm,m.sr)))}};
     kw.onerror=e=>{kLoading=null;rej(e)};
-    kw.postMessage({type:'load',gpu:!!navigator.gpu})})}
+    kw.postMessage({type:'load',gpu:false})})}
 function kGen(i){if(kq.has(i))return kq.get(i);
   const p=(async()=>{const s=await lineFor(i);if(!s)return null;const id=++kSeq;kq.get(i).id=id;
     return new Promise(res=>{kWait.set(id,res);kw.postMessage({type:'gen',id,text:s,voice:kVoice()})})})();
