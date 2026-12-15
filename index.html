@@ -124,7 +124,7 @@ textarea{min-height:140px;resize:vertical;direction:ltr;text-align:left}
       <h2 id="crTitle" dir="auto"></h2>
       <p id="crInfo" class="muted"></p>
       <p id="crWarn" class="err"></p>
-      <label class="game"><input type="checkbox" id="crGame"> 🎮 وضع اللعب<small>يريّح الجهاز شوي بين كل جملة عشان اللعبة ما تتأثر، والتحويل يبطأ حوالي الربع بس</small></label>
+      <label class="game"><input type="checkbox" id="crGame"> 🎮 وضع اللعب<small>يحوّل على المعالج ويخلي كرت الشاشة كامل للعبة، فما تصير قفزات. أبطأ من العادي، وطفّه لو تبي أسرع شي</small></label>
       <button class="primary big" id="crGo">ابدأ التحويل</button>
       <button id="crBack">اختر كتاب ثاني</button>
     </div>
@@ -318,7 +318,7 @@ function chunk(t){const out=[],n=t.length,END='.!?…',TAIL='.!?…"»”)\']';l
   return out}
 const isAr=t=>{const s=t.slice(0,4000);return (s.match(/[؀-ۿ]/g)||[]).length>(s.match(/[A-Za-z]/g)||[]).length};
 
-/* Kokoro: GPU on this page, CPU worker as a slow fallback */
+/* Kokoro: GPU on this page, CPU worker as a slow fallback. Game mode flips the order: CPU first, so the graphics chip stays with the game. */
 const KURL='https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm',KMODEL='onnx-community/Kokoro-82M-v1.0-ONNX',VOICE='af_heart';
 /* The worker is told how many CPU threads to use; the voice engine reads it from hardwareConcurrency (threads = half of it). */
 const WSRC=th=>`import {KokoroTTS} from "${KURL}";let tts=null;
@@ -327,13 +327,13 @@ self.onmessage=async e=>{const m=e.data;
   if(m.type==='load'){try{const files={};tts=await KokoroTTS.from_pretrained('${KMODEL}',{dtype:'q8',device:'wasm',progress_callback:p=>{if(p.status==='progress'&&p.file){files[p.file]=[p.loaded||0,p.total||0];let a=0,b=0;for(const k in files){a+=files[k][0];b+=files[k][1]}self.postMessage({type:'progress',loaded:a,total:b})}}});
     self.postMessage({type:'ready'})}catch(err){self.postMessage({type:'fail',err:String(err)})}}
   else if(m.type==='gen'){try{const a=await tts.generate(m.text,{voice:m.voice});self.postMessage({type:'audio',id:m.id,pcm:a.audio,sr:a.sampling_rate},[a.audio.buffer])}catch(err){self.postMessage({type:'audio',id:m.id,err:String(err)})}}};`;
-let eng=null,kLoading=null;
+const engs={},engLoad={};
 function progUI(){const files={};return p=>{if(p.status!=='progress'||!p.file)return;files[p.file]=[p.loaded||0,p.total||0];let a=0,b=0;for(const k in files){a+=files[k][0];b+=files[k][1]}
   if(b)$('cuTxt').textContent=`أحمّل الصوت الطبيعي (أول مرة بس): ${ar(Math.round(a/b*100))}٪ من ${ar(Math.round(b/1048576))} ميقا`}}
 async function gpuEngine(){let ad=null;try{ad=navigator.gpu?await navigator.gpu.requestAdapter():null}catch(e){}if(!ad)return null;
   const {KokoroTTS}=await import(KURL);const tts=await KokoroTTS.from_pretrained(KMODEL,{dtype:'fp32',device:'webgpu',progress_callback:progUI()});
   return {dev:'gpu',run:async t=>{const a=await tts.generate(t,{voice:VOICE});return {pcm:a.audio,sr:a.sampling_rate}}}}
-const CORES=navigator.hardwareConcurrency||4,CPU_FULL=Math.min(4,Math.ceil(CORES/2)),cpuThreads=()=>gameMode()?Math.max(1,CPU_FULL-1):CPU_FULL;
+const CORES=navigator.hardwareConcurrency||4,CPU_FULL=Math.min(4,Math.ceil(CORES/2)),cpuThreads=()=>gameMode()?Math.max(1,Math.min(4,CORES-2)):CPU_FULL;
 function cpuEngine(){const th=cpuThreads();return new Promise((res,rej)=>{let w;try{w=new Worker(URL.createObjectURL(new Blob([WSRC(th)],{type:'text/javascript'})),{type:'module'})}catch(e){return rej(e)}
   const wait=new Map();let n=0;const pr=progUI();
   w.onmessage=e=>{const m=e.data;if(m.type==='progress')pr({status:'progress',file:'m',loaded:m.loaded,total:m.total});
@@ -341,7 +341,10 @@ function cpuEngine(){const th=cpuThreads();return new Promise((res,rej)=>{let w;
     else if(m.type==='fail')rej(new Error(m.err));
     else if(m.type==='audio'){const f=wait.get(m.id);wait.delete(m.id);if(f)f(m.err?null:{pcm:m.pcm,sr:m.sr})}};
   w.onerror=rej;w.postMessage({type:'load'})})}
-function kLoad(){if(kLoading)return kLoading;return kLoading=(async()=>{let e=null;try{e=await gpuEngine()}catch(x){e=null}if(!e)e=await cpuEngine();eng=e})().catch(x=>{kLoading=null;throw x})}
+function getEng(k){if(k==='cpu'&&engs.cpu&&engs.cpu.th!==cpuThreads()){engs.cpu.kill();delete engs.cpu}
+  if(engs[k])return Promise.resolve(engs[k]);if(engLoad[k])return engLoad[k];
+  return engLoad[k]=(k==='gpu'?gpuEngine():cpuEngine()).then(e=>{if(!e)throw new Error('no gpu');return engs[k]=e}).finally(()=>{delete engLoad[k]})}
+async function kLoad(){let err;for(const k of gameMode()?['cpu','gpu']:['gpu','cpu']){try{return await getEng(k)}catch(x){err=x}}throw err}
 let hasGpu=null;const gpuCheck=(async()=>{try{hasGpu=!!(navigator.gpu&&await navigator.gpu.requestAdapter())}catch(e){hasGpu=false}})();
 
 /* Game mode: rest between sentences so the graphics chip and CPU get free moments for the game. */
@@ -382,17 +385,16 @@ async function convert(){if(running||!job)return;running=true;convStop=false;$('
   $('cuTitle').textContent=j.title;cShow('cRun');$('cuTxt').textContent='أجهّز الصوت الطبيعي…';$('cuEta').textContent='';wake(true);setBar(j.next/C.length);
   try{
     await iput('job',j);
-    if(eng&&eng.dev==='cpu'&&eng.th!==cpuThreads()){eng.kill();eng=null;kLoading=null}
-    if(!eng)await kLoad();
+    const game=gameMode(),eng=await kLoad();
     if(!window.lamejs)await loadScript(CDN+'lamejs/1.2.1/lame.min.js');
-    if(eng.dev!=='gpu')$('cuEta').textContent='يشتغل على المعالج لأن ما فيه كرت شاشة متاح، فبيكون بطيء.';
+    if(eng.dev!=='gpu'&&!game)$('cuEta').textContent='يشتغل على المعالج لأن ما فيه كرت شاشة متاح، فبيكون بطيء.';
     let enc=new lamejs.Mp3Encoder(1,SR,KB),bufs=[],fed=0,since=0,i=j.next;const t0=performance.now(),i0=i;
     const cut=async next=>{const d=enc.flush();if(d.length)bufs.push(new Uint8Array(d));const bl=new Blob(bufs,{type:'audio/mpeg'});
       j.parts.push(bl);j.partStart+=bl.size*8/(KB*1000);bufs=[];fed=0;since=0;j.next=next;enc=new lamejs.Mp3Encoder(1,SR,KB);await iput('job',j)};
     for(;i<C.length;i++){
       if(convStop){if(since)await cut(i);break}
       const g0=performance.now(),res=await eng.run(T.slice(C[i][0],C[i][1]));
-      if(gameMode())await rest(Math.min(1000,Math.max(15,(performance.now()-g0)*REST)));
+      if(game&&eng.dev==='gpu')await rest(Math.min(1000,Math.max(15,(performance.now()-g0)*REST)));
       if(!res)continue;
       j.pairs.push([C[i][0],+(j.partStart+fed/SR+0.05).toFixed(3)]);
       // lamejs makes silent output when it resamples 24k itself, so resample to 22050 here
