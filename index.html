@@ -36,6 +36,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px soli
 .drop small{display:block;color:var(--mute);font-weight:400;font-size:14px;margin-top:4px}
 .drop.over{background:var(--accbg)}
 .drop input{display:none}
+.game{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;font-weight:700;cursor:pointer;min-height:46px}.game input{width:22px;height:22px;accent-color:var(--acc)}.game small{flex-basis:100%;color:var(--mute);font-weight:400;font-size:14px}
 details summary{cursor:pointer;color:var(--mute);min-height:40px;display:flex;align-items:center}
 textarea,input[type=text]{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;width:100%}
 textarea{min-height:140px;resize:vertical;direction:ltr;text-align:left}
@@ -123,6 +124,7 @@ textarea{min-height:140px;resize:vertical;direction:ltr;text-align:left}
       <h2 id="crTitle" dir="auto"></h2>
       <p id="crInfo" class="muted"></p>
       <p id="crWarn" class="err"></p>
+      <label class="game"><input type="checkbox" id="crGame"> 🎮 وضع اللعب<small>يريّح الجهاز شوي بين كل جملة عشان اللعبة ما تتأثر، والتحويل يبطأ حوالي الربع بس</small></label>
       <button class="primary big" id="crGo">ابدأ التحويل</button>
       <button id="crBack">اختر كتاب ثاني</button>
     </div>
@@ -318,7 +320,9 @@ const isAr=t=>{const s=t.slice(0,4000);return (s.match(/[؀-ۿ]/g)||[]).length>(
 
 /* Kokoro: GPU on this page, CPU worker as a slow fallback */
 const KURL='https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm',KMODEL='onnx-community/Kokoro-82M-v1.0-ONNX',VOICE='af_heart';
-const WSRC=`import {KokoroTTS} from "${KURL}";let tts=null;
+/* The worker is told how many CPU threads to use; the voice engine reads it from hardwareConcurrency (threads = half of it). */
+const WSRC=th=>`import {KokoroTTS} from "${KURL}";let tts=null;
+try{Object.defineProperty(self.navigator,'hardwareConcurrency',{get:()=>${th*2}})}catch(e){}
 self.onmessage=async e=>{const m=e.data;
   if(m.type==='load'){try{const files={};tts=await KokoroTTS.from_pretrained('${KMODEL}',{dtype:'q8',device:'wasm',progress_callback:p=>{if(p.status==='progress'&&p.file){files[p.file]=[p.loaded||0,p.total||0];let a=0,b=0;for(const k in files){a+=files[k][0];b+=files[k][1]}self.postMessage({type:'progress',loaded:a,total:b})}}});
     self.postMessage({type:'ready'})}catch(err){self.postMessage({type:'fail',err:String(err)})}}
@@ -329,16 +333,24 @@ function progUI(){const files={};return p=>{if(p.status!=='progress'||!p.file)re
 async function gpuEngine(){let ad=null;try{ad=navigator.gpu?await navigator.gpu.requestAdapter():null}catch(e){}if(!ad)return null;
   const {KokoroTTS}=await import(KURL);const tts=await KokoroTTS.from_pretrained(KMODEL,{dtype:'fp32',device:'webgpu',progress_callback:progUI()});
   return {dev:'gpu',run:async t=>{const a=await tts.generate(t,{voice:VOICE});return {pcm:a.audio,sr:a.sampling_rate}}}}
-function cpuEngine(){return new Promise((res,rej)=>{let w;try{w=new Worker(URL.createObjectURL(new Blob([WSRC],{type:'text/javascript'})),{type:'module'})}catch(e){return rej(e)}
+const CORES=navigator.hardwareConcurrency||4,CPU_FULL=Math.min(4,Math.ceil(CORES/2)),cpuThreads=()=>gameMode()?Math.max(1,CPU_FULL-1):CPU_FULL;
+function cpuEngine(){const th=cpuThreads();return new Promise((res,rej)=>{let w;try{w=new Worker(URL.createObjectURL(new Blob([WSRC(th)],{type:'text/javascript'})),{type:'module'})}catch(e){return rej(e)}
   const wait=new Map();let n=0;const pr=progUI();
   w.onmessage=e=>{const m=e.data;if(m.type==='progress')pr({status:'progress',file:'m',loaded:m.loaded,total:m.total});
-    else if(m.type==='ready')res({dev:'cpu',run:t=>new Promise(r=>{const id=++n;wait.set(id,r);w.postMessage({type:'gen',id,text:t,voice:VOICE})})});
+    else if(m.type==='ready')res({dev:'cpu',th,kill:()=>w.terminate(),run:t=>new Promise(r=>{const id=++n;wait.set(id,r);w.postMessage({type:'gen',id,text:t,voice:VOICE})})});
     else if(m.type==='fail')rej(new Error(m.err));
     else if(m.type==='audio'){const f=wait.get(m.id);wait.delete(m.id);if(f)f(m.err?null:{pcm:m.pcm,sr:m.sr})}};
   w.onerror=rej;w.postMessage({type:'load'})})}
 function kLoad(){if(kLoading)return kLoading;return kLoading=(async()=>{let e=null;try{e=await gpuEngine()}catch(x){e=null}if(!e)e=await cpuEngine();eng=e})().catch(x=>{kLoading=null;throw x})}
 let hasGpu=null;const gpuCheck=(async()=>{try{hasGpu=!!(navigator.gpu&&await navigator.gpu.requestAdapter())}catch(e){hasGpu=false}})();
 
+/* Game mode: rest between sentences so the graphics chip and CPU get free moments for the game. */
+const gameMode=()=>{try{return localStorage.getItem('vr2.game')!=='0'}catch(e){return true}};
+$('crGame').checked=gameMode();$('crGame').onchange=()=>{try{localStorage.setItem('vr2.game',$('crGame').checked?'1':'0')}catch(e){}};
+let tw=null,twN=0;const twWait=new Map();
+function rest(ms){if(!tw){try{tw=new Worker(URL.createObjectURL(new Blob(['onmessage=e=>setTimeout(()=>postMessage(e.data),e.data.ms)'],{type:'text/javascript'})));tw.onmessage=e=>{const f=twWait.get(e.data.id);twWait.delete(e.data.id);if(f)f()}}catch(e){tw=false}}
+  return new Promise(r=>{if(!tw)return setTimeout(r,ms);const id=++twN;twWait.set(id,r);tw.postMessage({id,ms})})}
+const REST=0.3;
 function cShow(id){['cPick','cReady','cRun','cDone'].forEach(k=>$(k).classList.toggle('hide',k!==id))}
 let job=null,convStop=false,running=false,lastFile=null,lastName='';
 function fpOf(t){let h=5381;const s=t.slice(0,6000);for(let i=0;i<s.length;i++)h=(h*33^s.charCodeAt(i))>>>0;return t.length+':'+h.toString(36)}
@@ -370,6 +382,7 @@ async function convert(){if(running||!job)return;running=true;convStop=false;$('
   $('cuTitle').textContent=j.title;cShow('cRun');$('cuTxt').textContent='أجهّز الصوت الطبيعي…';$('cuEta').textContent='';wake(true);setBar(j.next/C.length);
   try{
     await iput('job',j);
+    if(eng&&eng.dev==='cpu'&&eng.th!==cpuThreads()){eng.kill();eng=null;kLoading=null}
     if(!eng)await kLoad();
     if(!window.lamejs)await loadScript(CDN+'lamejs/1.2.1/lame.min.js');
     if(eng.dev!=='gpu')$('cuEta').textContent='يشتغل على المعالج لأن ما فيه كرت شاشة متاح، فبيكون بطيء.';
@@ -378,7 +391,9 @@ async function convert(){if(running||!job)return;running=true;convStop=false;$('
       j.parts.push(bl);j.partStart+=bl.size*8/(KB*1000);bufs=[];fed=0;since=0;j.next=next;enc=new lamejs.Mp3Encoder(1,SR,KB);await iput('job',j)};
     for(;i<C.length;i++){
       if(convStop){if(since)await cut(i);break}
-      const res=await eng.run(T.slice(C[i][0],C[i][1]));if(!res)continue;
+      const g0=performance.now(),res=await eng.run(T.slice(C[i][0],C[i][1]));
+      if(gameMode())await rest(Math.min(1000,Math.max(15,(performance.now()-g0)*REST)));
+      if(!res)continue;
       j.pairs.push([C[i][0],+(j.partStart+fed/SR+0.05).toFixed(3)]);
       // lamejs makes silent output when it resamples 24k itself, so resample to 22050 here
       const src=res.pcm,q=(res.sr||24000)/SR,n=Math.floor(src.length/q),s16=new Int16Array(n);
