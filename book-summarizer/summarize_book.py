@@ -1,18 +1,20 @@
 """Gemini chat writes the summary, this script adds the book's figures.
 
-  1. In ONE Gemini chat: attach the whole book and paste the prompt from
-     "برومت جيميناي.txt". For every next reply send the one fixed line from
-     the same file.
-  2. Copy each reply with Gemini's copy button and paste it at the end of one
-     text file next to the book, with the book's name:  My Book.txt
-     (to redo a part, just paste the new reply at the end; the newest wins).
-  3. Run:  python summarize_book.py "My Book.pdf"   (or drag the book onto build.bat)
+  1. Drop the book on build.bat (or: python summarize_book.py "My Book.pdf").
+     With no replies yet, it plans the summary: 30% of the book's words, cut
+     into replies of about words_per_reply (config.json) at chapter or
+     section starts, and writes "My Book - برومت.txt" with one ready message
+     per reply, plus an empty "My Book.txt" for the replies.
+  2. In ONE Gemini chat: attach the whole book, send message 1, then each
+     next message. Paste every reply (copy button) at the end of My Book.txt.
+     To redo a part, paste the new reply at the end; the newest copy wins.
+  3. Drop the book on build.bat again. It checks each reply (length against
+     30% of its pages, gaps, overlaps, missing headings, cut-off replies),
+     puts the book's own figures at the [FIGURE ...] markers, writes one PDF
+     with exactly the book's file name in the folder "ملخصات" next to the
+     book, and opens it again to confirm every figure is inside.
 
-The script checks each reply (length against 30% of its pages, gaps and
-overlaps between replies, missing headings, cut-off replies), puts the
-book's own figures at the [FIGURE ...] markers, writes one PDF with exactly
-the book's file name in the folder "ملخصات" next to the book, then opens it
-again to confirm every figure is inside. Nothing is sent to the internet.
+Nothing is sent to the internet.
 """
 import argparse
 import os
@@ -139,27 +141,142 @@ def redo_line(p):
                else f"وآخر سطر [[END PART {p['index']} | NEXT PAGE {p['end'] + 2}]]"))
 
 
+
+# -------------------------------------------------------------------- plan --
+
+RULES = r"""ممنوع:
+- لا تشغّل أي كود أو أداة، ولا تصنع PDF ولا صور ولا Canvas، ولا ترسل أو تنزّل أي صورة. نص فقط، والصور أضيفها أنا من الكتاب.
+- لا مقدمة ولا تعليق ولا أسئلة.
+- لو ما قدرت تكمل لأي سبب، اكتب سطر واحد [[STOP: السبب]] ولا تكتب ملخص بديل.
+
+الشروط:
+1. اللغة: نفس لغة الكتاب، بدون ترجمة.
+2. الطول: كل جزء له عدد كلمات في الخطة، وهو 30% من صفحاته. لا تنزل عنه. لا تقصّر عشان تغطي صفحات أكثر: التزم بصفحات الجزء بس.
+3. لا تحذف: الأفكار الأساسية، الأمثلة، التجارب، المعادلات والاشتقاقات خطوة بخطوة، المسائل المحلولة، الصناديق (Boxes)، الاعتراضات والردود عليها، الحوارات، التشبيهات، والملاحظات الختامية. خذ من كل وحدة بنسبتها.
+4. الترتيب: نفس ترتيب الكتاب وعناوينه الفرعية بالضبط. كل عنوان من الكتاب يكون عنوان Markdown بنفس نصه ورقمه (# للفصل، ## للقسم، ### للقسم الفرعي).
+5. المعادلات: LaTeX فقط. داخل السطر بين $...$، والمعادلة المستقلة في سطر لحالها بين $$...$$ ورقمها داخلها هكذا \tag{1.2.3}.
+6. الأشكال: مكان كل شكل اكتب سطر لحاله فيه [FIGURE رقم الشكل] مثل [FIGURE 2.4]. الشكل اللي ما له رقم: [FIGURE p.رقم الصفحة] مثل [FIGURE p.37].
+7. أرقام الصفحات: رقم صفحة ملف الـPDF (أول صفحة في الملف = 1)، مو الرقم المطبوع في الكتاب.
+8. أول سطر في كل رد: [[PART رقم الجزء | PAGES من-إلى]] وآخر سطر: [[END PART رقم الجزء | NEXT PAGE رقم]]، وفي آخر جزء: [[END PART رقم الجزء | BOOK FINISHED]]
+قبل ما ترسل: عدّ كلماتك تقريباً، وإذا أقل من المطلوب كمّل قبل الإرسال."""
+
+SHORT_RULES = ("نفس لغة الكتاب، لا تحذف أمثلة ولا اشتقاقات ولا مسائل محلولة ولا Boxes ولا اعتراضات ولا حوارات، "
+               "نفس ترتيب العناوين كعناوين Markdown، المعادلات LaTeX بين $ و $$، مكان كل شكل [FIGURE رقمه]، "
+               "بدون كود ولا صور ولا PDF، وبدون مقدمة")
+
+
+def load_config():
+    cfg = {"words_per_reply": 4300, "ratio": 0.30}
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+    try:
+        import json
+        with open(path, encoding="utf-8") as fh:
+            cfg.update(json.load(fh))
+    except (OSError, ValueError):
+        pass
+    return cfg
+
+
+def make_plan(doc, toc, ratio, per_reply):
+    """Cut the book into replies of about per_reply summary words each,
+    at chapter or section starts when one is close."""
+    n = doc.page_count
+    starts = sorted({pg for _, _, pg in toc})
+    first = starts[0] if starts else 0
+    all_toc = [(lvl, t.strip(), p - 1) for lvl, t, p in doc.get_toc(simple=True) if t.strip()]
+    end_matter = [pg for _, t, pg in all_toc if book_pdf.SKIP_TITLES.match(t) and pg > first]
+    last = min(end_matter) - 1 if end_matter else n - 1
+    words = [book_pdf.count_words(doc[p].get_text()) * ratio for p in range(n)]
+    total = sum(words[first:last + 1])
+    replies = max(1, round(total / per_reply + 0.4))
+    goal = total / replies
+    heads = {}
+    for lvl, t, pg in toc:
+        if first <= pg <= last and pg not in heads:
+            heads[pg] = (lvl, t)
+
+    parts, s = [], first
+    while s <= last and len(parts) < replies - 1:
+        acc, e = 0, s
+        while e <= last and acc + words[e] <= goal:
+            acc += words[e]
+            e += 1
+        # e is the first page past the goal; choose a heading start near it
+        window = [pg for pg in heads if s < pg <= last and abs(sum(words[s:pg]) - goal) <= 0.2 * goal]
+        if window:
+            cut = min(window, key=lambda pg: (heads[pg][0], abs(sum(words[s:pg]) - goal)))
+        else:
+            cut = max(s + 1, e)
+        parts.append((s, cut - 1))
+        s = cut
+    if s <= last:
+        parts.append((s, last))
+
+    plan = []
+    for i, (a, b) in enumerate(parts, 1):
+        head = heads.get(a) or next(((l, t) for pg, (l, t) in sorted(heads.items()) if pg <= a), None)
+        plan.append({"index": i, "start": a, "end": b, "words": int(round(sum(words[a:b + 1]) / 50.0) * 50),
+                     "from": head[1] if head else "", "finished": i == len(parts)})
+    return plan, int(total)
+
+
+def part_line(p):
+    first_line = f"[[PART {p['index']} | PAGES {p['start'] + 1}-{p['end'] + 1}]]"
+    last_line = (f"[[END PART {p['index']} | BOOK FINISHED]]" if p["finished"]
+                 else f"[[END PART {p['index']} | NEXT PAGE {p['end'] + 2}]]")
+    where = f" (يبدأ من «{p['from']}»)" if p["from"] else ""
+    return (f"الجزء {p['index']}: صفحات {p['start'] + 1}-{p['end'] + 1}{where}، "
+            f"حوالي {fmt(p['words'])} كلمة. أول سطر {first_line} وآخر سطر {last_line}")
+
+
+def write_prompt(book_path, doc, toc, cfg):
+    stem = os.path.splitext(os.path.basename(book_path))[0]
+    plan, total = make_plan(doc, toc, cfg["ratio"], cfg["words_per_reply"])
+    out = [
+        "=" * 60, "الرسالة 1: أرسلها مع الكتاب كامل في محادثة جديدة", "=" * 60, "",
+        f"لخّص الكتاب المرفق على {len(plan)} أجزاء، جزء في كل رد، كنص فقط.",
+        f"الملخص كله حوالي {fmt(total)} كلمة (30% من الكتاب). الخطة:",
+        *[part_line(p) for p in plan], "",
+        RULES, "",
+        "اكتب الحين الجزء 1 فقط ووقف.", "",
+    ]
+    for p in plan[1:]:
+        out += ["=" * 60, f"الرسالة {p['index']}: أرسلها بعد ما يخلص الجزء {p['index'] - 1}", "=" * 60, "",
+                f"اكتب {part_line(p)}. بس هذي الصفحات، ولا تنزل عن {fmt(int(p['words'] * 0.9))} كلمة. "
+                f"نفس الشروط: {SHORT_RULES}.", ""]
+    path = os.path.join(os.path.dirname(book_path), stem + " - برومت.txt")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(out))
+    return path, plan, total
+
 # ------------------------------------------------------------------- build --
 
-def build(book_path, ratio):
+def build(book_path, cfg):
+    ratio = cfg["ratio"]
     book_path = os.path.abspath(book_path)
     name = os.path.basename(book_path)
     stem = os.path.splitext(name)[0]
     folder = os.path.dirname(book_path)
     replies = os.path.join(folder, stem + ".txt")
 
+    doc = pymupdf.open(book_path)
+    toc = toc_headings(doc)
     raw = open(replies, encoding="utf-8-sig").read() if os.path.exists(replies) else ""
     if not raw.strip():
         if not os.path.exists(replies):
             open(replies, "w", encoding="utf-8").close()
-        say(f"ملف الردود فاضي: {replies}")
-        say("الصق فيه ردود جيميناي بالترتيب واحفظه، ثم شغّلني مرة ثانية.")
+        prompt_path, plan, total = write_prompt(book_path, doc, toc, cfg)
+        say(f"الكتاب {doc.page_count} صفحة. الملخص المطلوب حوالي {fmt(total)} كلمة = {len(plan)} ردود من جيميناي:")
+        for p in plan:
+            say(f"  الجزء {p['index']}: صفحات {p['start'] + 1}-{p['end'] + 1}، حوالي {fmt(p['words'])} كلمة")
+        say(f"\nالرسائل الجاهزة لجيميناي في: {prompt_path}")
+        say(f"والصق ردوده بالترتيب في: {replies}")
+        say("وبعدها أفلت الكتاب على build.bat مرة ثانية.")
         if sys.platform == "win32":
+            subprocess.Popen(["notepad.exe", prompt_path])
             subprocess.Popen(["notepad.exe", replies])
         return 0
 
-    doc = pymupdf.open(book_path)
-    toc = toc_headings(doc)
     parts = split_replies(raw)
     lines = []
     if not parts:
@@ -212,12 +329,18 @@ def build(book_path, ratio):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("book", help="ملف الكتاب الأصلي PDF")
-    ap.add_argument("--ratio", type=float, default=0.30, help="نسبة الاختصار (0.30)")
+    ap.add_argument("--ratio", type=float, help="نسبة الاختصار (من config.json، عادة 0.30)")
+    ap.add_argument("--words-per-reply", type=int, help="كم كلمة يقدر جيميناي يكتب في رد واحد (من config.json)")
     args = ap.parse_args()
+    cfg = load_config()
+    if args.ratio:
+        cfg["ratio"] = args.ratio
+    if args.words_per_reply:
+        cfg["words_per_reply"] = args.words_per_reply
     if not (os.path.isfile(args.book) and args.book.lower().endswith(".pdf")):
         say("اسحب ملف الكتاب الأصلي PDF وأفلته على build.bat")
         sys.exit(2)
-    sys.exit(build(args.book, args.ratio))
+    sys.exit(build(args.book, cfg))
 
 
 if __name__ == "__main__":
