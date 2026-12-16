@@ -33,8 +33,9 @@ import book_pdf
 import render_pdf
 
 OUT_DIR = "ملخصات"
-HEAD = re.compile(r"\[\[\s*PART\s+(\d+)\s*\|\s*PAGES?\s*(\d+)\s*(?:[-–]|→|->)\s*(\d+)\s*\]\]", re.I)
-TAIL = re.compile(r"\[\[\s*END\s+PART\s+(\d+)\s*\|\s*(?:NEXT\s+PAGE\s*(\d+)|BOOK\s+FINISHED)\s*\]\]", re.I)
+# Pages are PDF page numbers ("12-40"), or the book's printed labels ("6-22 → 6-30").
+HEAD = re.compile(r"\[\[\s*PART\s+(\d+)\s*\|\s*PAGES?\s*([^\]\s→]+?)\s*(?:→|->|[-–])\s*([^\]\s→]+?)\s*\]\]", re.I)
+TAIL = re.compile(r"\[\[\s*END\s+PART\s+(\d+)\s*\|\s*(?:NEXT\s+PAGE\s*([^\]\s]+)|BOOK\s+FINISHED)\s*\]\]", re.I)
 STOP = re.compile(r"\[\[\s*STOP\s*:?(.*?)\]\]", re.S)
 
 
@@ -68,12 +69,51 @@ def split_replies(raw):
         chunk = raw[m.end():end]
         tail = TAIL.search(chunk)
         parts[int(m.group(1))] = {
-            "index": int(m.group(1)), "start": int(m.group(2)) - 1, "end": int(m.group(3)) - 1,
+            "index": int(m.group(1)), "start_label": m.group(2), "end_label": m.group(3),
             "text": chunk[:tail.start()] if tail else chunk,
             "complete": bool(tail),
             "finished": bool(tail and not tail.group(2)),
         }
     return [parts[k] for k in sorted(parts)]
+
+
+def _label_pages(doc):
+    """Words in the first and last lines of each page, where printed page
+    numbers sit."""
+    out = []
+    for i in range(doc.page_count):
+        lines = [l.strip() for l in doc[i].get_text().split("\n") if l.strip()]
+        edge = lines[:3] + lines[-3:]
+        out.append({w.strip(".,;:()") for l in edge for w in l.split()})
+    return out
+
+
+def resolve_pages(parts, doc):
+    """Turn each part's page labels into PDF page indexes. A plain number is
+    a PDF page; anything else is looked up as a printed number at the top
+    or bottom of a page, in order."""
+    edges = None
+    floor = 0
+
+    def find(label, lo):
+        nonlocal edges
+        if label.isdigit():
+            return int(label) - 1
+        if edges is None:
+            edges = _label_pages(doc)
+        hits = [i for i, words in enumerate(edges) if label in words]
+        after = [i for i in hits if i >= lo]
+        return (after or hits or [None])[0]
+
+    for p in parts:
+        a = find(p["start_label"], floor)
+        b = find(p["end_label"], a if a is not None else floor)
+        if a is None or b is None:
+            p["start"], p["end"] = -1, -1   # check() reports it
+        else:
+            p["start"], p["end"] = a, b
+            floor = b
+    return parts
 
 
 def toc_headings(doc):
@@ -328,7 +368,7 @@ def build(book_path, cfg):
             os.startfile(gem_dir)
         return 0
 
-    parts = split_replies(raw)
+    parts = resolve_pages(split_replies(raw), doc)
     lines = []
     if not parts:
         lines.append("ما لقيت سطور [[PART ...]] في الملف، فاعتبرته كله ملخص للكتاب كامل.")
