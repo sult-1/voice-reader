@@ -5,8 +5,12 @@
      into replies of about words_per_reply (config.json) at chapter or
      section starts, and writes "My Book - برومت.txt" with one ready message
      per reply, plus an empty "My Book.txt" for the replies.
-  2. In ONE Gemini chat: attach the whole book, send message 1, then each
-     next message. Paste every reply (copy button) at the end of My Book.txt.
+     It also writes the book as a few text files (folder "<book> - لجيميناي"),
+     each small enough that Gemini reads all of it: Gemini chat reads only
+     the first part of a big attachment (a 645-page PDF: the first 161 pages)
+     and quietly summarizes what it saw.
+  2. In ONE Gemini chat: attach all of those files together, send message 1,
+     then each next message. Paste every reply (copy button) at the end of My Book.txt.
      To redo a part, paste the new reply at the end; the newest copy wins.
   3. Drop the book on build.bat again. It checks each reply (length against
      30% of its pages, gaps, overlaps, missing headings, cut-off replies),
@@ -29,7 +33,7 @@ import book_pdf
 import render_pdf
 
 OUT_DIR = "ملخصات"
-HEAD = re.compile(r"\[\[\s*PART\s+(\d+)\s*\|\s*PAGES?\s*(\d+)\s*[-–]\s*(\d+)\s*\]\]", re.I)
+HEAD = re.compile(r"\[\[\s*PART\s+(\d+)\s*\|\s*PAGES?\s*(\d+)\s*(?:[-–]|→|->)\s*(\d+)\s*\]\]", re.I)
 TAIL = re.compile(r"\[\[\s*END\s+PART\s+(\d+)\s*\|\s*(?:NEXT\s+PAGE\s*(\d+)|BOOK\s+FINISHED)\s*\]\]", re.I)
 STOP = re.compile(r"\[\[\s*STOP\s*:?(.*?)\]\]", re.S)
 
@@ -156,8 +160,9 @@ RULES = r"""ممنوع:
 4. الترتيب: نفس ترتيب الكتاب وعناوينه الفرعية بالضبط. كل عنوان من الكتاب يكون عنوان Markdown بنفس نصه ورقمه (# للفصل، ## للقسم، ### للقسم الفرعي).
 5. المعادلات: LaTeX فقط. داخل السطر بين $...$، والمعادلة المستقلة في سطر لحالها بين $$...$$ ورقمها داخلها هكذا \tag{1.2.3}.
 6. الأشكال: مكان كل شكل اكتب سطر لحاله فيه [FIGURE رقم الشكل] مثل [FIGURE 2.4]. الشكل اللي ما له رقم: [FIGURE p.رقم الصفحة] مثل [FIGURE p.37].
-7. أرقام الصفحات: رقم صفحة ملف الـPDF (أول صفحة في الملف = 1)، مو الرقم المطبوع في الكتاب.
+7. أرقام الصفحات: الرقم اللي في سطر === PAGE رقم === قبل كل صفحة في الملفات المرفقة، مو الرقم المطبوع في الكتاب.
 8. أول سطر في كل رد: [[PART رقم الجزء | PAGES من-إلى]] وآخر سطر: [[END PART رقم الجزء | NEXT PAGE رقم]]، وفي آخر جزء: [[END PART رقم الجزء | BOOK FINISHED]]
+9. قوائم المراجع (REFERENCES) اكتفِ فيها بسطر واحد، والتمارين (EXERCISES) لخّص فكرة كل تمرين بسطر.
 قبل ما ترسل: عدّ كلماتك تقريباً، وإذا أقل من المطلوب كمّل قبل الإرسال."""
 
 SHORT_RULES = ("نفس لغة الكتاب، لا تحذف أمثلة ولا اشتقاقات ولا مسائل محلولة ولا Boxes ولا اعتراضات ولا حوارات، "
@@ -220,6 +225,43 @@ def make_plan(doc, toc, ratio, per_reply):
     return plan, int(total)
 
 
+GEMINI_FILE_BYTES = 250_000   # Gemini chat read ~380 KB of one text file; stay well under
+
+
+def export_for_gemini(doc, toc, folder, stem, max_bytes=GEMINI_FILE_BYTES):
+    """Write the book as text files Gemini reads whole, each page led by
+    '=== PAGE n ===' (PDF page number). Cut between chapters when one fits."""
+    out_dir = os.path.join(folder, stem + " - لجيميناي")
+    os.makedirs(out_dir, exist_ok=True)
+    for old in os.listdir(out_dir):
+        if old.lower().endswith(".txt"):
+            os.remove(os.path.join(out_dir, old))
+    chapters = {pg for lvl, _, pg in toc if lvl == 1}
+    pages = [f"=== PAGE {i + 1} ===\n{doc[i].get_text().strip()}\n" for i in range(doc.page_count)]
+    sizes = [len(t.encode("utf-8")) for t in pages]
+    files, s = [], 0
+    while s < len(pages):
+        e, acc = s, 0
+        while e < len(pages) and acc + sizes[e] <= max_bytes:
+            acc += sizes[e]
+            e += 1
+        e = max(e, s + 1)
+        if e < len(pages):
+            # back up to a chapter start if one is in the last quarter of this file
+            back = [pg for pg in chapters if s + 3 * (e - s) // 4 < pg < e]
+            if back:
+                e = max(back)
+        files.append((s, e - 1))
+        s = e
+    paths = []
+    for i, (a, b) in enumerate(files, 1):
+        path = os.path.join(out_dir, f"{stem} - {i}.txt")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("".join(pages[a:b + 1]))
+        paths.append((path, a, b))
+    return out_dir, paths
+
+
 def part_line(p):
     first_line = f"[[PART {p['index']} | PAGES {p['start'] + 1}-{p['end'] + 1}]]"
     last_line = (f"[[END PART {p['index']} | BOOK FINISHED]]" if p["finished"]
@@ -232,9 +274,13 @@ def part_line(p):
 def write_prompt(book_path, doc, toc, cfg):
     stem = os.path.splitext(os.path.basename(book_path))[0]
     plan, total = make_plan(doc, toc, cfg["ratio"], cfg["words_per_reply"])
+    out_dir, files = export_for_gemini(doc, toc, os.path.dirname(book_path), stem)
+    n = len(files)
+    book = f"الملفات {n} المرفقة" if n > 1 else "الملف المرفق"
     out = [
-        "=" * 60, "الرسالة 1: أرسلها مع الكتاب كامل في محادثة جديدة", "=" * 60, "",
-        f"لخّص الكتاب المرفق على {len(plan)} أجزاء، جزء في كل رد، كنص فقط.",
+        "=" * 60, f"الرسالة 1: محادثة جديدة، أرفق الملفات {n} اللي في مجلد «{os.path.basename(out_dir)}» كلها مرة وحدة، وأرسل هذي", "=" * 60, "",
+        f"{book} كتاب واحد ({stem}) بالترتيب، وكل صفحة تبدأ بسطر === PAGE رقمها ===.",
+        f"لخّص الكتاب على {len(plan)} أجزاء، جزء في كل رد، كنص فقط.",
         f"الملخص كله حوالي {fmt(total)} كلمة (30% من الكتاب). الخطة:",
         *[part_line(p) for p in plan], "",
         RULES, "",
@@ -242,12 +288,13 @@ def write_prompt(book_path, doc, toc, cfg):
     ]
     for p in plan[1:]:
         out += ["=" * 60, f"الرسالة {p['index']}: أرسلها بعد ما يخلص الجزء {p['index'] - 1}", "=" * 60, "",
+                f"نفس الكتاب المرفق ({stem}، {book} بالترتيب). "
                 f"اكتب {part_line(p)}. بس هذي الصفحات، ولا تنزل عن {fmt(int(p['words'] * 0.9))} كلمة. "
                 f"نفس الشروط: {SHORT_RULES}.", ""]
     path = os.path.join(os.path.dirname(book_path), stem + " - برومت.txt")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(out))
-    return path, plan, total
+    return path, plan, total, out_dir, files
 
 # ------------------------------------------------------------------- build --
 
@@ -265,16 +312,20 @@ def build(book_path, cfg):
     if not raw.strip():
         if not os.path.exists(replies):
             open(replies, "w", encoding="utf-8").close()
-        prompt_path, plan, total = write_prompt(book_path, doc, toc, cfg)
+        prompt_path, plan, total, gem_dir, files = write_prompt(book_path, doc, toc, cfg)
         say(f"الكتاب {doc.page_count} صفحة. الملخص المطلوب حوالي {fmt(total)} كلمة = {len(plan)} ردود من جيميناي:")
         for p in plan:
             say(f"  الجزء {p['index']}: صفحات {p['start'] + 1}-{p['end'] + 1}، حوالي {fmt(p['words'])} كلمة")
-        say(f"\nالرسائل الجاهزة لجيميناي في: {prompt_path}")
+        say(f"\nالكتاب كنص في {len(files)} ملفات، أرفقها كلها مرة وحدة في محادثة جيميناي: {gem_dir}")
+        if len(files) > 10:
+            say("تنبيه: جيميناي ياخذ 10 ملفات بالرسالة. أرفق أول 10 مع الرسالة 1، والباقي مع الرسالة 2.")
+        say(f"الرسائل الجاهزة لجيميناي في: {prompt_path}")
         say(f"والصق ردوده بالترتيب في: {replies}")
         say("وبعدها أفلت الكتاب على build.bat مرة ثانية.")
         if sys.platform == "win32":
             subprocess.Popen(["notepad.exe", prompt_path])
             subprocess.Popen(["notepad.exe", replies])
+            os.startfile(gem_dir)
         return 0
 
     parts = split_replies(raw)
