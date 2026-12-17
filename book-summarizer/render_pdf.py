@@ -109,7 +109,8 @@ def tex_to_png(tex, size):
 # --------------------------------------------------------------- markdown --
 
 class Builder:
-    def __init__(self, figures):
+    def __init__(self, figures, edges=None):
+        self.edges = edges
         self.archive = pymupdf.Archive()
         self.figs = {f["id"]: f for f in figures}
         self.fig_order = [f["id"] for f in figures]
@@ -172,30 +173,39 @@ class Builder:
                 + (f'<p class="cap">{cap}</p>' if cap else "") + '</div>')
 
 
-def resolve_marker(raw, figs, page_offset=0):
+def resolve_marker(raw, figs, lo=None, hi=None, edges=None, placed=()):
     """Turn what Gemini wrote inside [FIGURE ...] into one of our figure ids.
-    A page number is a page of the part's own PDF, so it is shifted by the
-    part's first page in the book."""
+    lo/hi are the part's PDF pages (1-based): when a figure number repeats
+    in the book (numbered per chapter), the one inside the part wins.
+    A page is a PDF page, or a printed label like 6-22 when edges (the
+    words at the top and bottom of each page) are given."""
     s = raw.strip().strip(".:#").strip()
     s = re.sub(r"^(?:figure|fig\.?|الشكل|شكل)\s*", "", s, flags=re.I)
-    m = re.match(r"^p\.?\s*(\d+)\s*(?:[#\-]\s*(\d+))?$", s, re.I)
+    m = re.match(r"^p\.?\s*([0-9]+(?:[-–][0-9]+)?)\s*(?:#\s*(\d+))?$", s, re.I)
     if m:
-        page, k = int(m.group(1)) + page_offset, int(m.group(2) or 1)
-        on_page = [f for f in figs.values() if f["page"] == page]
-        on_page.sort(key=lambda f: f["y"])
+        token, k, page = m.group(1).replace("–", "-"), int(m.group(2) or 1), None
+        if "-" in token and edges:
+            hits = [i + 1 for i, w in enumerate(edges) if token in w]
+            inside = [pg for pg in hits if lo is None or lo <= pg <= hi]
+            page = (inside or hits or [None])[0]
+        if page is None:
+            a, _, b = token.partition("-")
+            page, k = int(a), (int(b) if b else k)
+        on_page = sorted((f for f in figs.values() if f["page"] == page), key=lambda f: f["y"])
         if on_page:
             return on_page[min(k, len(on_page)) - 1]["id"]
         return None
     s = s.replace("–", ".").replace("-", ".").replace(" ", "")
-    if s in figs:
-        return s
-    for fid in figs:
-        if fid.split("-")[0] == s:
-            return fid
-    return None
+    cands = [fid for fid in figs if fid == s or fid.split("-")[0] == s]
+    if lo is not None:
+        inside = [fid for fid in cands if lo <= figs[fid]["page"] <= hi]
+        if inside:
+            cands = inside
+    fresh = [fid for fid in cands if fid not in placed]
+    return (fresh or cands or [None])[0]
 
 
-def batch_html(b, text, page_offset=0):
+def batch_html(b, text, lo=None, hi=None):
     """Markdown of one batch to HTML; math and figures as images."""
     store = {}
 
@@ -222,7 +232,7 @@ def batch_html(b, text, page_offset=0):
             return b.math_html(payload, False)
         if kind == "D":
             return b.math_html(payload, True)
-        fid = resolve_marker(payload, b.figs, page_offset)
+        fid = resolve_marker(payload, b.figs, lo, hi, b.edges, b.placed)
         if fid is None or fid in b.placed:
             if fid is None:
                 b.unknown_markers.append(payload)
@@ -253,9 +263,9 @@ td, th {border: 1px solid #999; padding: 3pt; font-size: 10pt;}
 """
 
 
-def build_pdf(batches, texts, figures, out_path, title):
+def build_pdf(batches, texts, figures, out_path, title, edges=None):
     """batches: plan entries; texts: {index: cleaned markdown}. Returns report."""
-    b = Builder(figures)
+    b = Builder(figures, edges)
     rtl = sum(len(ARABIC.findall(t)) for t in texts.values()) > \
         sum(len(LATIN.findall(t)) for t in texts.values())
     parts = [f'<h1 class="booktitle">{html.escape(title)}</h1>']
@@ -265,7 +275,7 @@ def build_pdf(batches, texts, figures, out_path, title):
             parts.append(f'<h2>[{html.escape(bt["title"])} — '
                          f'{"الجزء ناقص" if rtl else "part missing"} {bt["index"]}]</h2>')
             continue
-        h = batch_html(b, t, bt["start"])
+        h = batch_html(b, t, bt["start"] + 1, bt["end"] + 1)
         # figures of this batch that Gemini did not mark go after the
         # nearest earlier figure, so the book's order is kept
         own = [f["id"] for f in figures if bt["start"] + 1 <= f["page"] <= bt["end"] + 1]

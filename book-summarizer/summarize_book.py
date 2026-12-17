@@ -385,7 +385,9 @@ def build(book_path, cfg):
     batches = [{"index": p["index"], "title": f"PART {p['index']}",
                 "start": p["start"], "end": p["end"]} for p in parts]
     texts = {p["index"]: p["clean"] for p in parts if p["clean"].strip()}
-    report = render_pdf.build_pdf(batches, texts, figures, out_path, stem)
+    labelled = any(not p["start_label"].isdigit() for p in parts if "start_label" in p)
+    report = render_pdf.build_pdf(batches, texts, figures, out_path, stem,
+                                  _label_pages(doc) if labelled else None)
     result = render_pdf.verify_pdf(out_path, figures, report)
 
     expected = [f["id"] for f in figures
