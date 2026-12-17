@@ -1,4 +1,8 @@
 {
   "words_per_reply": 4300,
-  "ratio": 0.30
+  "ratio": 0.30,
+  "dense_ratio": 0.38,
+  "light_ratio": 0.12,
+  "min_ratio": 0.10,
+  "max_ratio": 0.42
 }

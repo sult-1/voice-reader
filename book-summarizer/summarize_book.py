@@ -121,7 +121,73 @@ def toc_headings(doc):
             if t.strip() and not book_pdf.SKIP_TITLES.match(t)]
 
 
-def check(parts, doc, toc, ratio, book_file):
+# ----------------------------------------------------------- page weights --
+
+# Headings whose pages get the light ratio whatever they hold.
+LIGHT_ALWAYS = re.compile(
+    r"(exercises?|references|bibliography|further reading|suggested reading|(?<!sample )(?<!worked )problems\s*$|"
+    r"questions\s*$|تمارين|المراجع|مراجع|أسئلة|مسائل)", re.I)
+# Headings that are light unless the page is full of math.
+LIGHT_SOFT = re.compile(
+    r"^\s*(?:chapter\s+\w+\s*[:.\-]?\s*|[\d.]+\s*)?"
+    r"(introduction|preface|foreword|prologue|epilogue|history|historical|overview|"
+    r"acknowledg|about this book|how to use|مقدمة|المقدمة|تمهيد|تاريخ|نبذة)", re.I)
+MATH_CHARS = set("=±√∫∑∏∂∞≈≠≤≥×÷→⇒∝′″αβγδεζηθικλμνξπρστυφχψωΓΔΘΛΞΠΣΦΨΩ²³⁴ⁿ₀₁₂")
+WORKED = re.compile(r"(sample problem|worked example|example\s+\d|solution\b|proof\b|derivation|"
+                    r"\bbox\s+\d|objection\s+\d|مثال\s*\d|الحل\b|برهان|اشتقاق)", re.I)
+EQ_LINE = re.compile(r"^[^A-Za-z\u0600-\u06FF]{0,6}\S{0,30}\s*=\s*\S", re.M)
+
+
+def _math_density(text, words):
+    """Math signals per 100 words: symbols, equation-like lines and worked examples."""
+    sym = sum(1 for c in text if c in MATH_CHARS)
+    return 100.0 * (sym + 4 * len(EQ_LINE.findall(text)) + 15 * len(WORKED.findall(text))) / max(words, 40)
+
+
+def page_ratios(doc, toc, cfg):
+    """Summary ratio for every page: more for equations, derivations and worked
+    examples, less for introductions, history, references and exercise lists,
+    scaled so the whole book still comes to cfg['ratio']."""
+    n = doc.page_count
+    texts = [doc[p].get_text() for p in range(n)]
+    counts = [book_pdf.count_words(t) for t in texts]
+    marks = sorted((pg, t) for _, t, pg in toc)
+    title, j = [""] * n, 0
+    for p in range(n):
+        while j < len(marks) and marks[j][0] <= p:
+            j += 1
+        title[p] = marks[j - 1][1] if j else ""
+    dens = [_math_density(texts[p], counts[p]) for p in range(n)]
+    real = sorted(d for p, d in enumerate(dens) if counts[p] > 80)
+    cut = real[int(len(real) * 0.6)] if real else 0
+    cut = max(cut, cfg.get("dense_min", 3.0))
+    kinds = []
+    for p in range(n):
+        if LIGHT_ALWAYS.search(title[p]):
+            kinds.append("light")
+        elif dens[p] >= cut:
+            kinds.append("dense")
+        elif LIGHT_SOFT.search(title[p]):
+            kinds.append("light")
+        else:
+            kinds.append("normal")
+    base = {"dense": cfg.get("dense_ratio", 0.38), "normal": cfg["ratio"],
+            "light": cfg.get("light_ratio", 0.12)}
+    # Keep the dense and light ratios as set and let the ordinary pages make up
+    # the difference; only if that is not enough, scale everything a little.
+    tot = {k: sum(c for kk, c in zip(kinds, counts) if kk == k) for k in base}
+    want = cfg["ratio"] * sum(counts)
+    if tot["normal"]:
+        rest = (want - base["dense"] * tot["dense"] - base["light"] * tot["light"]) / tot["normal"]
+        base["normal"] = min(cfg["ratio"] + 0.06, max(cfg["ratio"] - 0.08, rest))
+    got = sum(base[k] * tot[k] for k in base) or 1
+    f = want / got
+    lo, hi = cfg.get("min_ratio", 0.10), cfg.get("max_ratio", 0.42)
+    ratios = [min(hi, max(lo, base[k] * f)) for k in kinds]
+    return ratios, kinds, counts
+
+
+def check(parts, doc, toc, weights, book_file):
     """Fill in words, target and problems for every part, plus book-level notes."""
     n = doc.page_count
     notes = []
@@ -139,8 +205,10 @@ def check(parts, doc, toc, ratio, book_file):
             probs.append("المعادلات منسوخة من الشاشة. انسخ الرد بزر النسخ تحته")
         p["clean"] = render_pdf.clean_reply(p["text"], book_file)
         p["words"] = book_pdf.count_words(p["clean"])
-        p["source_words"] = book_pdf._words(doc, p["start"], p["end"])
-        p["target_words"] = int(p["source_words"] * ratio)
+        ratios, _, counts = weights
+        p["source_words"] = sum(counts[p["start"]:p["end"] + 1])
+        p["target_words"] = int(sum(c * r for c, r in zip(counts[p["start"]:p["end"] + 1],
+                                                          ratios[p["start"]:p["end"] + 1])))
         if not p["complete"]:
             probs.append("ما فيه سطر النهاية، الرد انقطع أو ما انسخ كامل")
         if p["words"] < int(p["target_words"] * 0.85):
@@ -195,7 +263,7 @@ RULES = r"""ممنوع:
 
 الشروط:
 1. اللغة: نفس لغة الكتاب، بدون ترجمة.
-2. الطول: كل جزء له عدد كلمات في الخطة، وهو 30% من صفحاته. لا تنزل عنه. لا تقصّر عشان تغطي صفحات أكثر: التزم بصفحات الجزء بس.
+2. الطول: كل جزء له عدد كلمات في الخطة، ونسبته من صفحاته مكتوبة جنبه. النسبة تختلف حسب المحتوى: الصفحات اللي فيها معادلات واشتقاقات وأمثلة محلولة تاخذ 35-40%، والمقدمات والتاريخ والمراجع والتمارين 10-15%، والباقي حوالي 30%. داخل الجزء وزّع الكلمات بنفس الطريقة: تفصيل أكثر للمعادلات والاشتقاقات والأمثلة، واختصار للسرد التاريخي والمقدمات. لا تنزل عن عدد كلمات الجزء. لا تقصّر عشان تغطي صفحات أكثر: التزم بصفحات الجزء بس.
 3. لا تحذف: الأفكار الأساسية، الأمثلة، التجارب، المعادلات والاشتقاقات خطوة بخطوة، المسائل المحلولة، الصناديق (Boxes)، الاعتراضات والردود عليها، الحوارات، التشبيهات، والملاحظات الختامية. خذ من كل وحدة بنسبتها.
 4. الترتيب: نفس ترتيب الكتاب وعناوينه الفرعية بالضبط. كل عنوان من الكتاب يكون عنوان Markdown بنفس نصه ورقمه (# للفصل، ## للقسم، ### للقسم الفرعي).
 5. المعادلات: LaTeX فقط. داخل السطر بين $...$، والمعادلة المستقلة في سطر لحالها بين $$...$$ ورقمها داخلها هكذا \tag{1.2.3}.
@@ -205,7 +273,7 @@ RULES = r"""ممنوع:
 9. قوائم المراجع (REFERENCES) اكتفِ فيها بسطر واحد، والتمارين (EXERCISES) لخّص فكرة كل تمرين بسطر.
 قبل ما ترسل: عدّ كلماتك تقريباً، وإذا أقل من المطلوب كمّل قبل الإرسال."""
 
-SHORT_RULES = ("نفس لغة الكتاب، لا تحذف أمثلة ولا اشتقاقات ولا مسائل محلولة ولا Boxes ولا اعتراضات ولا حوارات، "
+SHORT_RULES = ("نفس لغة الكتاب، تفصيل أكثر للمعادلات والاشتقاقات والأمثلة المحلولة واختصار للمقدمات والتاريخ والمراجع والتمارين، لا تحذف أمثلة ولا اشتقاقات ولا مسائل محلولة ولا Boxes ولا اعتراضات ولا حوارات، "
                "نفس ترتيب العناوين كعناوين Markdown، المعادلات LaTeX بين $ و $$، مكان كل شكل [FIGURE رقمه]، "
                "بدون كود ولا صور ولا PDF، وبدون مقدمة")
 
@@ -222,7 +290,7 @@ def load_config():
     return cfg
 
 
-def make_plan(doc, toc, ratio, per_reply):
+def make_plan(doc, toc, weights, per_reply):
     """Cut the book into replies of about per_reply summary words each,
     at chapter or section starts when one is close."""
     n = doc.page_count
@@ -231,7 +299,8 @@ def make_plan(doc, toc, ratio, per_reply):
     all_toc = [(lvl, t.strip(), p - 1) for lvl, t, p in doc.get_toc(simple=True) if t.strip()]
     end_matter = [pg for _, t, pg in all_toc if book_pdf.SKIP_TITLES.match(t) and pg > first]
     last = min(end_matter) - 1 if end_matter else n - 1
-    words = [book_pdf.count_words(doc[p].get_text()) * ratio for p in range(n)]
+    ratios, kinds, counts = weights
+    words = [counts[p] * ratios[p] for p in range(n)]
     total = sum(words[first:last + 1])
     replies = max(1, round(total / per_reply + 0.4))
     goal = total / replies
@@ -259,8 +328,10 @@ def make_plan(doc, toc, ratio, per_reply):
 
     plan = []
     for i, (a, b) in enumerate(parts, 1):
-        head = heads.get(a) or next(((l, t) for pg, (l, t) in sorted(heads.items()) if pg <= a), None)
+        head = heads.get(a) or next(((l, t) for pg, (l, t) in sorted(heads.items(), reverse=True) if pg <= a), None)
+        src_w = sum(counts[a:b + 1]) or 1
         plan.append({"index": i, "start": a, "end": b, "words": int(round(sum(words[a:b + 1]) / 50.0) * 50),
+                     "pct": round(100 * sum(words[a:b + 1]) / src_w),
                      "from": head[1] if head else "", "finished": i == len(parts)})
     return plan, int(total)
 
@@ -308,12 +379,13 @@ def part_line(p):
                  else f"[[END PART {p['index']} | NEXT PAGE {p['end'] + 2}]]")
     where = f" (يبدأ من «{p['from']}»)" if p["from"] else ""
     return (f"الجزء {p['index']}: صفحات {p['start'] + 1}-{p['end'] + 1}{where}، "
-            f"حوالي {fmt(p['words'])} كلمة. أول سطر {first_line} وآخر سطر {last_line}")
+            f"حوالي {fmt(p['words'])} كلمة ({p['pct']}% من صفحاته). أول سطر {first_line} وآخر سطر {last_line}")
 
 
 def write_prompt(book_path, doc, toc, cfg):
     stem = os.path.splitext(os.path.basename(book_path))[0]
-    plan, total = make_plan(doc, toc, cfg["ratio"], cfg["words_per_reply"])
+    weights = page_ratios(doc, toc, cfg)
+    plan, total = make_plan(doc, toc, weights, cfg["words_per_reply"])
     out_dir, files = export_for_gemini(doc, toc, os.path.dirname(book_path), stem)
     n = len(files)
     book = f"الملفات {n} المرفقة" if n > 1 else "الملف المرفق"
@@ -321,7 +393,7 @@ def write_prompt(book_path, doc, toc, cfg):
         "=" * 60, f"الرسالة 1: محادثة جديدة، أرفق الملفات {n} اللي في مجلد «{os.path.basename(out_dir)}» كلها مرة وحدة، وأرسل هذي", "=" * 60, "",
         f"{book} كتاب واحد ({stem}) بالترتيب، وكل صفحة تبدأ بسطر === PAGE رقمها ===.",
         f"لخّص الكتاب على {len(plan)} أجزاء، جزء في كل رد، كنص فقط.",
-        f"الملخص كله حوالي {fmt(total)} كلمة (30% من الكتاب). الخطة:",
+        f"الملخص كله حوالي {fmt(total)} كلمة ({round(cfg['ratio'] * 100)}% من الكتاب). الخطة:",
         *[part_line(p) for p in plan], "",
         RULES, "",
         "اكتب الحين الجزء 1 فقط ووقف.", "",
@@ -339,7 +411,6 @@ def write_prompt(book_path, doc, toc, cfg):
 # ------------------------------------------------------------------- build --
 
 def build(book_path, cfg):
-    ratio = cfg["ratio"]
     book_path = os.path.abspath(book_path)
     name = os.path.basename(book_path)
     stem = os.path.splitext(name)[0]
@@ -355,7 +426,7 @@ def build(book_path, cfg):
         prompt_path, plan, total, gem_dir, files = write_prompt(book_path, doc, toc, cfg)
         say(f"الكتاب {doc.page_count} صفحة. الملخص المطلوب حوالي {fmt(total)} كلمة = {len(plan)} ردود من جيميناي:")
         for p in plan:
-            say(f"  الجزء {p['index']}: صفحات {p['start'] + 1}-{p['end'] + 1}، حوالي {fmt(p['words'])} كلمة")
+            say(f"  الجزء {p['index']}: صفحات {p['start'] + 1}-{p['end'] + 1}، حوالي {fmt(p['words'])} كلمة ({p['pct']}%)")
         say(f"\nالكتاب كنص في {len(files)} ملفات، أرفقها كلها مرة وحدة في محادثة جيميناي: {gem_dir}")
         if len(files) > 10:
             say("تنبيه: جيميناي ياخذ 10 ملفات بالرسالة. أرفق أول 10 مع الرسالة 1، والباقي مع الرسالة 2.")
@@ -374,7 +445,7 @@ def build(book_path, cfg):
         lines.append("ما لقيت سطور [[PART ...]] في الملف، فاعتبرته كله ملخص للكتاب كامل.")
         parts = [{"index": 1, "start": 0, "end": doc.page_count - 1, "text": raw,
                   "complete": True, "finished": True}]
-    notes = check(parts, doc, toc, ratio, name)
+    notes = check(parts, doc, toc, page_ratios(doc, toc, cfg), name)
 
     say("أطلّع الأشكال من الكتاب...")
     figures = book_pdf.find_figures(doc)
