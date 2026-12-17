@@ -9,10 +9,13 @@
      each small enough that Gemini reads all of it: Gemini chat reads only
      the first part of a big attachment (a 645-page PDF: the first 161 pages)
      and quietly summarizes what it saw.
-  2. In ONE Gemini chat: attach all of those files together, send message 1,
-     then each next message. Paste every reply (copy button) at the end of My Book.txt.
-     To redo a part, paste the new reply at the end; the newest copy wins.
-  3. Drop the book on build.bat again. It checks each reply (length against
+  2. In ONE Gemini chat: attach all of those files together. Either press
+     "ابدأ" in gemini-auto.user.js and pick "My Book - خطة جيميناي.json" (it sends
+     every message, redoes short replies once and saves My Book.txt to
+     Downloads), or send the messages by hand and paste every reply (copy
+     button) at the end of My Book.txt. The newest copy of a part wins.
+  3. Drop the book on build.bat again. It takes the replies from next to the
+     book or, if empty, from the newest "My Book.txt" in Downloads. It checks each reply (length against
      30% of its pages, gaps, overlaps, missing headings, cut-off replies),
      puts the book's own figures at the [FIGURE ...] markers, writes one PDF
      with exactly the book's file name in the folder "ملخصات" next to the
@@ -23,7 +26,6 @@ Nothing is sent to the internet.
 import argparse
 import os
 import re
-import subprocess
 import sys
 import unicodedata
 
@@ -406,7 +408,55 @@ def write_prompt(book_path, doc, toc, cfg):
     path = os.path.join(os.path.dirname(book_path), stem + " - برومت.txt")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(out))
+    write_auto_plan(book_path, stem, plan, out, book)
     return path, plan, total, out_dir, files
+
+
+def write_auto_plan(book_path, stem, plan, out, book):
+    """The same messages as a file for gemini-auto.user.js, which sends them
+    one by one and asks once for a redo when a reply is short or cut."""
+    import json
+    first = "\n".join(out[4:out.index("اكتب الحين الجزء 1 فقط ووقف.") + 1])
+    parts = []
+    for p in plan:
+        if p["index"] == 1:
+            message = first
+        else:
+            message = (f"نفس الكتاب المرفق ({stem}، {book} بالترتيب). "
+                       f"اكتب {part_line(p)}. بس هذي الصفحات، ولا تنزل عن {fmt(int(p['words'] * 0.9))} كلمة. "
+                       f"نفس الشروط: {SHORT_RULES}.")
+        redo = (f"ردك على الجزء {p['index']} طلع أقصر من المطلوب أو ناقص. نفس الكتاب المرفق ({stem}، {book} بالترتيب). "
+                f"أعد كتابة {part_line(p)} كامل من جديد، ولا تنزل عن {fmt(int(p['words'] * 0.9))} كلمة. "
+                f"نفس الشروط: {SHORT_RULES}.")
+        parts.append({"index": p["index"], "target": p["words"], "pct": p["pct"],
+                      "message": message, "redo": redo})
+    path = os.path.join(os.path.dirname(book_path), stem + " - خطة جيميناي.json")
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump({"stem": stem, "parts": parts}, fh, ensure_ascii=False, indent=1)
+    return path
+
+
+def find_replies(folder, stem):
+    """The replies file: next to the book, or the newest one the Gemini
+    userscript saved in Downloads ("<book>.txt", "<book> (1).txt", ...)."""
+    places = [folder, os.path.join(os.path.expanduser("~"), "Downloads")]
+    pat = re.compile(r"^" + re.escape(stem) + r"(?: \(\d+\))?\.txt$", re.I)
+    found = []
+    for d in places:
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for n in names:
+            if pat.match(n):
+                f = os.path.join(d, n)
+                try:
+                    with open(f, encoding="utf-8-sig") as fh:
+                        if HEAD.search(fh.read()):
+                            found.append((os.path.getmtime(f), f))
+                except (OSError, UnicodeDecodeError):
+                    pass
+    return max(found)[1] if found else None
 
 # ------------------------------------------------------------------- build --
 
@@ -420,6 +470,14 @@ def build(book_path, cfg):
     doc = pymupdf.open(book_path)
     toc = toc_headings(doc)
     raw = open(replies, encoding="utf-8-sig").read() if os.path.exists(replies) else ""
+    if not HEAD.search(raw):
+        got = find_replies(folder, stem)
+        if got and os.path.abspath(got) != os.path.abspath(replies):
+            say(f"أخذت ردود جيميناي من: {got}")
+            raw = open(got, encoding="utf-8-sig").read()
+            if not raw.strip() or not os.path.exists(replies) or not open(replies, encoding="utf-8-sig").read().strip():
+                with open(replies, "w", encoding="utf-8") as fh:
+                    fh.write(raw)
     if not raw.strip():
         if not os.path.exists(replies):
             open(replies, "w", encoding="utf-8").close()
@@ -433,10 +491,10 @@ def build(book_path, cfg):
         say(f"الرسائل الجاهزة لجيميناي في: {prompt_path}")
         say(f"والصق ردوده بالترتيب في: {replies}")
         say("وبعدها أفلت الكتاب على build.bat مرة ثانية.")
+        say(f"\nأو بالإرسال التلقائي: محادثة جديدة في جيميناي، أرفق الملفات، اضغط «ابدأ» واختر «{stem} - خطة جيميناي.json».")
         if sys.platform == "win32":
-            subprocess.Popen(["notepad.exe", prompt_path])
-            subprocess.Popen(["notepad.exe", replies])
             os.startfile(gem_dir)
+            os.startfile("https://gemini.google.com/app")
         return 0
 
     parts = resolve_pages(split_replies(raw), doc)
