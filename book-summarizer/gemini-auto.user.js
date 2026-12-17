@@ -199,10 +199,17 @@
       const h = HEAD.exec(text);
       if (h) got[+h[1]] = { text, words: words(text) };      // newer reply of a part wins
     }
-    const n = Object.keys(got).length;
-    if (!n) { note("ما لقيت ردود فيها [[PART ...]] في هالمحادثة"); paint(); return; }
-    saveAll({ stem, got });
-    note("حفظت " + n + " جزء في «" + stem + ".txt» في التنزيلات");
+    const found = Object.keys(got).length;
+    if (!found) { note("ما لقيت ردود فيها [[PART ...]] في هالمحادثة"); paint(); return; }
+    // A book split over two chats: keep what was collected before, this chat wins.
+    const ck = "bsum_collect_" + stem;
+    let all = {};
+    try { all = JSON.parse(localStorage.getItem(ck) || "{}"); } catch (e) { all = {}; }
+    Object.assign(all, got);
+    try { localStorage.setItem(ck, JSON.stringify(all)); } catch (e) { /* too big to keep: save this chat only */ }
+    saveAll({ stem, got: all });
+    const idx = Object.keys(all).map(Number).sort((a, b) => a - b);
+    note("لقيت " + found + " جزء هنا. حفظت الأجزاء " + idx.join("، ") + " في «" + stem + ".txt» في التنزيلات");
     paint();
   }
 
