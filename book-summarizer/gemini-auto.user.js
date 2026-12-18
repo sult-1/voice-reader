@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ملخص الكتب - إرسال تلقائي لجيميناي
 // @namespace    book-summarizer
-// @version      1.0
+// @version      1.1
 // @description  يرسل رسائل الخطة لجيميناي وحدة ورا الثانية، يفحص كل رد، ويحفظ الردود كلها في ملف واحد في التنزيلات.
 // @match        https://gemini.google.com/*
 // @grant        none
@@ -15,7 +15,9 @@
    message 1, waits for each reply to finish, copies it with Gemini's own
    copy button (so equations stay as LaTeX), checks it, and sends the next.
    A reply that is short, cut or has no part lines gets one redo message.
-   At the end every part is saved, in order, as "<book>.txt" in Downloads.
+   At the end every part is saved, in order, as "<book> - ردود جيميناي.txt"
+   in Downloads. That name can't match any of your own files, and if it
+   exists the browser adds " (1)"; nothing in Downloads is overwritten.
  - "اجمع الردود": in a chat that is already finished, copies every reply that
    has a [[PART ...]] line and saves them the same way (newest copy of a part wins).
  Everything stays in this browser tab. Nothing is sent anywhere but the chat.
@@ -99,9 +101,11 @@
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
   }
 
+  const outName = (stem) => stem + " - ردود جيميناي.txt";
+
   function saveAll(s) {
     const idx = Object.keys(s.got).map(Number).sort((a, b) => a - b);
-    download(s.stem + ".txt", idx.map(i => s.got[i].text.trim()).join("\n\n") + "\n");
+    download(outName(s.stem), idx.map(i => s.got[i].text.trim()).join("\n\n") + "\n");
   }
 
   async function send(text) {
@@ -176,7 +180,7 @@
       if (s.k >= s.parts.length) {
         s.state = "done";
         saveAll(s);
-        note("خلص. حفظت «" + s.stem + ".txt» في التنزيلات. أفلت الكتاب على build.bat");
+        note("خلص. حفظت «" + outName(s.stem) + "» في التنزيلات. أفلت الكتاب على build.bat");
         document.title = "✓ " + document.title;
         return save(s);
       }
@@ -209,7 +213,7 @@
     try { localStorage.setItem(ck, JSON.stringify(all)); } catch (e) { /* too big to keep: save this chat only */ }
     saveAll({ stem, got: all });
     const idx = Object.keys(all).map(Number).sort((a, b) => a - b);
-    note("لقيت " + found + " جزء هنا. حفظت الأجزاء " + idx.join("، ") + " في «" + stem + ".txt» في التنزيلات");
+    note("لقيت " + found + " جزء هنا. حفظت الأجزاء " + idx.join("، ") + " في «" + outName(stem) + "» في التنزيلات");
     paint();
   }
 
@@ -250,7 +254,7 @@
       const done = Object.keys(st.got || {}).length;
       line.textContent = st.stem + ": " + done + " من " + st.parts.length + " جزء. " + (st.note || msg || "");
     } else {
-      line.textContent = msg || "أرفق ملفات مجلد «لجيميناي» في محادثة جديدة، بعدين اضغط ابدأ واختر ملف الخطة.";
+      line.textContent = msg || "أرفق ملفات مجلد «ملفات لجيميناي» في محادثة جديدة، بعدين اضغط ابدأ واختر ملف الخطة.";
     }
     body.appendChild(line);
     if (st && st.log && st.log.length) {
