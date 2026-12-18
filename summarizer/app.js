@@ -11,24 +11,24 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261218f";
-import { marked } from "./vendor/marked.esm.js?v=20261218f";
-import * as core from "./core.js?v=20261218f";
-import { readBook } from "./pdftext.js?v=20261218f";
-import { findFigures } from "./figures.js?v=20261218f";
-import { buildPdf } from "./pdfbuild.js?v=20261218f";
-import { svgToPng } from "./mathsvg.js?v=20261218f";
-import * as tts from "./tts.js?v=20261218f";
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261218g";
+import { marked } from "./vendor/marked.esm.js?v=20261218g";
+import * as core from "./core.js?v=20261218g";
+import { readBook } from "./pdftext.js?v=20261218g";
+import { findFigures } from "./figures.js?v=20261218g";
+import { buildPdf } from "./pdfbuild.js?v=20261218g";
+import { svgToPng } from "./mathsvg.js?v=20261218g";
+import * as tts from "./tts.js?v=20261218g";
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261218f";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261218g";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
 const IN = "الكتب", FINAL = "الكتب النهائية", WORK = "الأجزاء";
 const STATE = "الحالة.json", REPLIES = "ردود جيميناي.txt", REPORT = "تقرير.txt";
 const GEMINI = "https://gemini.google.com/app";
-const US_VERSION = "2.5";                       // the Gemini script this page expects
+const US_VERSION = "3.0";                       // the Gemini script this page expects
 const BEAT_FRESH = 4 * 60000;                   // a Gemini tab is alive if it spoke within this
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter((k) => k != null)); return e; };
@@ -286,7 +286,7 @@ function paintBridge() {
     st.textContent = "أداة جيميناي مو شغالة هنا. تأكد إن Tampermonkey شغال وفيه الأداة، بعدين حدّث الصفحة.";
   } else if (older(bridge, US_VERSION)) {
     st.className = "bad";
-    st.textContent = `الأداة عندك نسخة ${bridge}، والمصنع يحتاج نسخة ${US_VERSION}. افتح كود الأداة من الرابط تحت، انسخه كله، والصقه مكان الكود القديم في Tampermonkey واحفظ، بعدين حدّث الصفحة.`;
+    st.textContent = `الأداة عندك نسخة ${bridge}، والمصنع يحتاج نسخة ${US_VERSION}. افتح كود الأداة من الرابط تحت، انسخه كله، والصقه مكان الكود القديم في Tampermonkey واحفظ، بعدين حدّث الصفحة. هذي آخر مرة تلصقه: من نسخة 3.0 الأداة تجيب تحديثاتها لحالها.`;
   } else {
     st.className = "ok";
     st.textContent = `الأداة متصلة ✓ (نسخة ${bridge}).` + (geminiAlive() ? " تبويب جيميناي مفتوح ✓" : " تبويب جيميناي مو مفتوح.");

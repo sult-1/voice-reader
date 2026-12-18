@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         ملخص الكتب - إرسال تلقائي لجيميناي
 // @namespace    book-summarizer
-// @version      2.5
-// @description  يوصل «مصنع الكتب» بجيميناي: محادثة جديدة لكل كتاب، يرفق ملفاته، يرسل الرسائل وحدة ورا الثانية، وإذا خلص الحد ينتظر التجديد ويكمّل. ما ينزّل شيء في التنزيلات.
+// @version      3.0.0
+// @description  يوصل «مصنع الكتب» بجيميناي. هذا محمّل صغير ثابت: كل مرة تفتح جيميناي أو المصنع يجيب آخر نسخة من الأداة من الموقع، فالتحديثات توصلك بدون ما تلصق شيء.
 // @match        https://gemini.google.com/*
 // @match        https://sult-1.github.io/voice-reader/summarizer/*
 // @grant        GM_setValue
@@ -10,7 +10,11 @@
 // @grant        GM_deleteValue
 // @grant        GM_listValues
 // @grant        GM_addValueChangeListener
+// @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
+// @connect      sult-1.github.io
+// @connect      raw.githubusercontent.com
+// @require      https://sult-1.github.io/voice-reader/summarizer/gemini-core.js
 // @sandbox      JavaScript
 // @run-at       document-idle
 // @updateURL    https://sult-1.github.io/voice-reader/summarizer/gemini-auto.user.js
@@ -18,721 +22,80 @@
 // ==/UserScript==
 
 /*
- Two halves, one script:
- - On the factory page it only passes messages: the page hands it a job (the
-   plan messages and the book's text files), and it hands back every reply,
-   plus a heartbeat so the page knows a Gemini tab is open.
- - In Gemini one tab (the one the factory opened) does the work: for each
-   book it opens a new chat, attaches the text files, sends message 1, waits
-   for each reply, copies it with Gemini's own copy button (so equations stay
-   LaTeX), checks it, asks for a redo if it is short or cut, and sends the
-   next. If Gemini says the usage limit is reached it waits until the time
-   Gemini gives (or an hour, then tries again) and carries on in the same
-   chat. Errors are retried with growing pauses; a book that keeps failing is
-   marked failed and the factory moves on.
- Nothing is downloaded and nothing leaves this browser except the chat itself.
+ This loader is meant never to change. On every page load it fetches the
+ current tool (gemini-core.js) from the site, keeps a copy, and runs it.
+ Order: the fresh copy from the site; if the site can't be reached, the copy
+ kept from last time; if this browser won't run fetched code at all, the copy
+ Tampermonkey itself downloaded with @require (that one only renews when
+ Tampermonkey checks for updates).
 */
 (function () {
   "use strict";
-  const VERSION = "2.5";
+  const LOADER = "3.0";
+  const URLS = ["https://sult-1.github.io/voice-reader/summarizer/gemini-core.js",
+    "https://raw.githubusercontent.com/sult-1/voice-reader/main/summarizer/gemini-core.js"];
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
-  const sendEvt = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
+  const api = [GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, W];
+  const ARGS = "GM_setValue,GM_getValue,GM_deleteValue,GM_listValues,GM_addValueChangeListener,unsafeWindow,BSUM_LOAD";
+  const required = typeof bsumCore === "function" ? bsumCore : null;   // from @require
+  const looksRight = (t) => typeof t === "string" && t.length > 5000 && t.includes("var bsumCore = function");
 
-  // ==================================================== the factory page ==
-  if (location.hostname !== "gemini.google.com") {
-    document.documentElement.dataset.bsumBridge = VERSION;
-    const push = (id) => { const v = GM_getValue("prog_" + id, null); if (v) sendEvt("bsum:progress", v); };
-    document.addEventListener("bsum:send", (e) => {
-      const job = JSON.parse(e.detail);
-      GM_setValue("job", JSON.stringify(job));
-    });
-    document.addEventListener("bsum:pull", () => { for (const k of GM_listValues()) if (k.startsWith("prog_")) push(k.slice(5)); });
-    document.addEventListener("bsum:forget", (e) => { GM_deleteValue("prog_" + e.detail); });
-    GM_addValueChangeListener("last", (name, old, val) => { if (val) push(String(val).split("|")[0]); });
-    const beat = () => { const t = +GM_getValue("gem_beat", 0); sendEvt("bsum:beat", String(t ? Date.now() - t : 1e12)); };
-    GM_addValueChangeListener("gem_beat", beat);
-    setInterval(beat, 5000);
-    sendEvt("bsum:ready", VERSION);
-    beat();
-    return;
-  }
-
-  // ============================================================= gemini ==
-  const TICK_MS = 10000;
-  const MIN_SHARE = 0.85;          // a reply under 85% of its target gets a redo
-  const MAX_TRIES = 4;             // bad replies for one part before giving up on the book
-  const MAX_ERRORS = 6;            // Gemini errors for one part before giving up on the book
-  const BACKOFF = [2, 5, 15, 30, 60, 60];   // minutes between error retries
-  const LIMIT_WAIT = 60;           // minutes to wait when Gemini gives no time
-  const BUSY_MAX = 45;             // minutes one reply may take before it counts as stuck
-  const SLOW_NOTE_MIN = 20;
-  const KEY = "bsum_run_v2";
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const realChat = (p) => !!p && p !== "/app" && p !== "/app/";
-
-  // ------------------------------------------------- which tab works --
-  // Only one Gemini tab works. It writes a heartbeat every tick; a tab whose
-  // heartbeat is older than 3 minutes is gone and another tab may take over.
-  const TAB = sessionStorage.getItem("bsum_tab") || Math.random().toString(36).slice(2);
-  sessionStorage.setItem("bsum_tab", TAB);
-  const owner = () => { try { return JSON.parse(GM_getValue("owner", "null")); } catch (e) { return null; } };
-  const isOwner = () => { const o = owner(); return !!o && o.tab === TAB; };
-  const ownerStale = () => { const o = owner(); return !o || Date.now() - o.t > 3 * 60000; };
-  function claim() { GM_setValue("owner", JSON.stringify({ tab: TAB, t: Date.now() })); GM_setValue("gem_beat", Date.now()); }
-  function heartbeat() { if (isOwner() || ownerStale()) claim(); }
-
-  // ---------------------------------------------------------- clipboard --
-  let captured = null;
-  const clip = W.navigator && W.navigator.clipboard;
-  if (clip && !clip.__bsum) {
-    const origText = clip.writeText && clip.writeText.bind(clip);
-    const origWrite = clip.write && clip.write.bind(clip);
-    if (origText) clip.writeText = function (t) { captured = String(t); return origText(t).catch(() => {}); };
-    if (origWrite) clip.write = async function (items) {
+  function get(url) {
+    return new Promise((done) => {
+      const t = setTimeout(() => done(null), 12000);
+      const ok = (x) => { clearTimeout(t); done(looksRight(x) ? x : null); };
       try {
-        for (const it of items) if (it.types && it.types.includes("text/plain")) captured = await (await it.getType("text/plain")).text();
-      } catch (e) { /* keep going */ }
-      return origWrite(items).catch(() => {});
-    };
-    clip.__bsum = true;
+        GM_xmlhttpRequest({ method: "GET", url: url + "?t=" + Date.now(), nocache: true, timeout: 11000,
+          onload: (r) => ok(r.status === 200 ? r.responseText : null), onerror: () => ok(null), ontimeout: () => ok(null) });
+      } catch (e) { ok(null); }
+    });
   }
-  document.addEventListener("copy", (e) => {
-    try { const t = e.clipboardData && e.clipboardData.getData("text/plain"); if (t) captured = t; } catch (err) { /* ignore */ }
-  });
-
-  // --------------------------------------------------------------- page --
-  const $$ = (sel, root) => [...(root || document).querySelectorAll(sel)];
-  const responses = () => $$("model-response");
-  const iconOf = (b) => { const m = b.querySelector("mat-icon"); return m ? (m.getAttribute("fonticon") || m.textContent || "").trim() : ""; };
-  const label = (b) => (b.getAttribute("aria-label") || "") + " " + (b.getAttribute("mattooltip") || "");
-  const stopButton = () => $$("button").find((b) => /stop|إيقاف|ايقاف/i.test(label(b)) || iconOf(b) === "stop");
-  const busy = () => !!stopButton();
-  function copyButton(resp) {
-    const bs = $$("button", resp);
-    return bs.find((b) => /^(copy|نسخ)$/i.test((b.getAttribute("aria-label") || "").trim())) || bs.find((b) => iconOf(b) === "copy");
-  }
-  const editor = () => document.querySelector("rich-textarea .ql-editor, rich-textarea [contenteditable='true'], [contenteditable='true'][role='textbox']");
-  const isSend = (b) => ((/send|إرسال|ارسال/i.test(label(b)) && !/feedback|ملاحظات|share|مشاركة/i.test(label(b))) || iconOf(b) === "send" || /\bsend-button\b/.test(b.className || ""));
-  const sendButton = () => { const box = composer(); return (box && $$("button", box).find(isSend)) || $$("button").find((b) => isSend(b) && !b.closest("user-query, model-response, #bsum-panel")); };
-  const LOAD = Math.random().toString(36).slice(2);   // this page load: attachments don't survive a reload
-  // The script never reloads Gemini: a fresh start is Gemini's own "New chat" button.
-  const NEWCHAT = /new chat|محادثة جديدة|دردشة جديدة/i;
-  function newChatButton() {
-    const all = $$("[data-test-id], button, a, [role=button]").filter((b) => !b.closest("#bsum-panel, user-query, model-response"));
-    const txt = (b) => { const t = (b.innerText || "").trim(); return t.length < 40 ? t : ""; };
-    return all.find((b) => /new[-_]?chat/i.test(b.getAttribute("data-test-id") || "")) ||
-      all.find((b) => NEWCHAT.test(label(b) + " " + txt(b))) ||
-      all.find((b) => b.tagName === "A" && /^(https:\/\/gemini\.google\.com)?\/app\/?$/.test(b.getAttribute("href") || ""));
-  }
-  const freshChat = () => !realChat(location.pathname) && !$$("user-query").length && !responses().length;
-  /** Open a new, empty chat with Gemini's button. `force` clicks even on an empty chat (to clear the input box). */
-  async function newChat(force) {
-    if (!force && freshChat() && editor()) return true;
-    const b = newChatButton();
-    if (!b) return false;
-    b.click();
-    for (let t = 0; t < 30; t++) { await sleep(500); if (freshChat() && editor()) { await sleep(1500); return true; } }
-    return false;
-  }
-  /** Go back to a chat by its link in Gemini's list (no reload). */
-  async function goChat(path) {
-    if (location.pathname === path) return true;
-    const id = path.split("/").pop();
-    const a = $$("a[href]").find((x) => !x.closest("#bsum-panel") && (x.getAttribute("href") || "").split(/[?#]/)[0].endsWith("/" + id));
-    if (!a) return false;
-    a.click();
-    for (let t = 0; t < 20; t++) { await sleep(500); if (location.pathname === path) { await sleep(1500); return true; } }
-    return false;
-  }
-
-  // --------------------------------------------- limit and error notices --
-  const LIMIT = /\blimits?\b|quota|out of (?:free )?(?:messages|prompts|requests)|الحد|حدّ|استنفد|نفد|حصتك/i;
-  const LIMIT_CTX = /reach|hit|until|reset|try again|come back|tomorrow|available again|وصلت|بلغت|حتى|حاول|عد |يتجدد|غد|متاح/i;
-  const ERROR = /something went wrong|went wrong|an error|error occurred|couldn'?t (?:generate|complete|process|respond)|can'?t (?:help|complete|respond)[^.]{0,30}right now|having (?:a hard time|trouble)|try again|حدث خطأ|حدثت مشكلة|حصل خطأ|تعذّ?ر|خطأ ما|حاول مرة أخرى|حاول مجدد/i;
-  const isLimit = (l) => LIMIT.test(l) && LIMIT_CTX.test(l);
-  // page lines outside the reply must say it plainly (a chat title can hold "limits")
-  const LIMIT_PLAIN = /(?:reached|hit|exceeded|used up)\b[^.\n]{0,40}\blimit|\blimit\b[^.\n]{0,30}\b(?:resets?|until)\b|out of (?:free )?(?:messages|prompts|requests)|\bquota\b|(?:وصلت|بلغت|تجاوزت)[^.\n]{0,25}حد|استنفدت|نفد(?:ت)? /i;
-  /** Short lines of the page outside the chat itself and outside our panel. */
-  function pageLines() {
-    const skip = [...responses(), ...$$("user-query"), ...$$("nav, side-navigation, bard-sidenav, conversations-list, [role=navigation]")].map((e) => e.innerText).join("\n");
-    const panel = box.innerText;
-    const out = [];
-    for (const l of (document.body.innerText || "").split("\n")) {
-      const x = l.trim();
-      if (x.length < 8 || x.length > 400 || panel.includes(x) || skip.includes(x)) continue;
-      out.push(x);
-    }
-    return out;
-  }
-  const alerts = () => $$("[role=alert], [role=status], mat-snack-bar-container, .mat-mdc-snack-bar-container, simple-snack-bar")
-    .filter((e) => !box.contains(e)).map((e) => (e.innerText || "").trim()).filter((t) => t && t.length < 600);
-  /** Is Gemini saying the limit is reached, or showing an error? Page lines
-   *  that were already there when the message went out don't count unless
-   *  `loose` (a send that fails). */
-  function notice(resp, loose) {
-    const own = resp ? (resp.innerText || "").trim() : "";
-    const seen = new Set((st && st.seen) || []);
-    const cb = loose && composer() ? composer().innerText || "" : "";
-    const fresh = pageLines().filter((l) => !seen.has(l) || (loose && cb.includes(l)));
-    const newAlert = (a) => loose || a.split("\n").some((x) => x.trim() && !seen.has(x.trim()));
-    const near = [...(own && own.length < 900 ? [own] : []), ...alerts().filter(newAlert)];
-    for (const l of near) if (isLimit(l)) return { kind: "limit", text: l };
-    for (const l of fresh) if (LIMIT_PLAIN.test(l)) return { kind: "limit", text: l };
-    for (const l of near) if (ERROR.test(l)) return { kind: "error", text: l };
-    return null;
-  }
-  const limitLinesNow = () => pageLines().filter((l) => LIMIT.test(l)).slice(0, 40);
-
-  /** When Gemini says the limit resets, as a time stamp (null if it doesn't say). */
-  function parseReset(text, now = Date.now()) {
-    const t = String(text).replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/[۰-۹]/g, (d) => "۰۱۲۳۴۵۶۷۸۹".indexOf(d));
-    let m = /(?:in|after|within)\s+(?:about\s+)?(\d+)\s*(hours?|hrs?|h|minutes?|mins?|m)\b/i.exec(t) || /(?:خلال|بعد)\s+(\d+)\s*(ساعة|ساعات|دقيقة|دقائق)/.exec(t);
-    if (m) return now + +m[1] * (/^h|ساع/i.test(m[2]) ? 3600e3 : 60e3) + 60e3;
-    if (/(?:in|after|within)\s+an?\s+hour|خلال ساعة|بعد ساعة/i.test(t)) return now + 3600e3 + 60e3;
-    m = /(\d{1,2})[:.](\d{2})\s*(a\.?\s?m\.?|p\.?\s?m\.?|صباحًا|صباحا|مساءً|مساء|ص|م)?/i.exec(t);
-    const tomorrow = /tomorrow|غد/i.test(t);
-    if (m) {
-      let h = +m[1];
-      const mi = +m[2], ap = (m[3] || "").toLowerCase();
-      if (h > 23 || mi > 59) return null;
-      const pm = /^p|^م|مساء/.test(ap), am = /^a|^ص|صباح/.test(ap);
-      if (pm && h < 12) h += 12;
-      if (am && h === 12) h = 0;
-      const MON = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-      const dm = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b/i.exec(t) || /\b(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*/i.exec(t);
-      const hours = ap || h > 12 || h === 0 ? [h] : [h, h + 12];
-      const cands = [];
-      if (dm) {
-        const name = isNaN(dm[1]) ? dm[1] : dm[2], day = +(isNaN(dm[1]) ? dm[2] : dm[1]);
-        const mon = MON.indexOf(name.slice(0, 3).toLowerCase());
-        for (const hh of hours) { const d = new Date(new Date(now).getFullYear(), mon, day, hh, mi); if (d.getTime() < now - 864e5) d.setFullYear(d.getFullYear() + 1); if (d.getTime() > now) cands.push(d.getTime()); }
-      } else {
-        for (const off of tomorrow ? [1] : [0, 1]) for (const hh of hours) { const d = new Date(now); d.setDate(d.getDate() + off); d.setHours(hh, mi, 0, 0); if (d.getTime() > now) cands.push(d.getTime()); }
-      }
-      if (cands.length) return Math.min(...cands) + 60e3;
-    }
-    if (tomorrow) { const d = new Date(now); d.setDate(d.getDate() + 1); d.setHours(0, 5, 0, 0); return d.getTime(); }
-    return null;
-  }
-
-  // ----------------------------------------------------------- checking --
-  const MATH = /\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)/g;
-  const WORD = /[\p{L}\p{M}]{2,}/gu;
-  const words = (t) => ((t || "").replace(MATH, " ").match(WORD) || []).length;
-  const HEAD = /\[\[\s*PART\s+(\d+)\s*\|/i;
-  const TAIL = /\[\[\s*END\s+PART\s+(\d+)\s*\|/i;
-  const STOP = /\[\[\s*STOP/i;
-  function judge(text, part) {
-    const h = HEAD.exec(text || "");
-    const w = words(text);
-    const problems = [];
-    if (!h) problems.push("ما فيه سطر بداية الجزء");
-    else if (+h[1] !== part.index) problems.push("رقم الجزء غلط (" + h[1] + ")");
-    if (!TAIL.test(text || "")) problems.push("ما فيه سطر النهاية");
-    if (STOP.test(text || "")) problems.push("جيميناي وقف");
-    if (w < part.target * MIN_SHARE) problems.push("قصير: " + w + " من " + part.target + " كلمة");
-    return { ok: problems.length === 0, words: w, problems, pct: Math.round(100 * w / Math.max(1, part.target)) };
-  }
-
-  // -------------------------------------------------------------- state --
-  const load = () => { try { return JSON.parse(GM_getValue(KEY, "null")); } catch (e) { return null; } };
-  let st = load();
-  const active = (s) => !!s && ["attach", "needfiles", "run", "limit", "retry", "paused"].includes(s.state);
-  const idle = () => !active(st);
-  function save(s) {
-    GM_setValue(KEY, JSON.stringify(s));
-    publish(s);
-  }
-  // the factory page reads this
-  function publish(s) {
-    if (!s || !s.id) return;
-    const got = {};
-    for (const [k, v] of Object.entries(s.got || {})) got[k] = { text: v.text, words: v.words, pct: v.pct, ok: v.ok };
-    GM_setValue("prog_" + s.id, JSON.stringify({ id: s.id, stem: s.stem, state: s.state, note: s.note || "", k: s.k, n: s.parts.length, until: s.until || null, got, t: Date.now() }));
-    GM_setValue("last", s.id + "|" + Date.now());
-  }
-  const allText = (s) => Object.keys(s.got).map(Number).sort((a, b) => a - b).map((i) => s.got[i].text.trim()).join("\n\n") + "\n";
-
-  const edText = () => { const e = editor(); return e ? (e.innerText || e.textContent || "").trim() : ""; };
-  const norm = (t) => String(t || "").replace(/\s+/g, " ").trim();
-  /** Put the message in the input box (replacing whatever is there), without sending. */
-  async function typeText(text) {
-    const ed = editor();
-    if (!ed) return false;
-    if (norm(edText()) === norm(text)) return true;
-    ed.focus();
-    document.execCommand("selectAll", false, null);
-    document.execCommand("insertText", false, text);
-    await sleep(1200);
-    return !!edText();
-  }
-  /** true = sent, false = didn't go, "busy" = the send button is still off (files loading). */
-  async function typeAndSend(text) {
-    if (!(await typeText(text))) return false;
-    const asked = $$("user-query").length;
-    const went = () => $$("user-query").length > asked || !edText();
-    const b = sendButton();
-    if (b && (b.disabled || b.getAttribute("aria-disabled") === "true")) return "busy";
-    if (b) b.click();
-    else {
-      const e = editor();
-      if (!e) return false;
-      e.focus();
-      e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
-    }
-    for (let t = 0; t < 8; t++) { await sleep(500); if (went()) return true; }
-    return false;
-  }
-
-  // --------------------------------------------------------- attaching --
-  // Gemini takes files from its own upload input, a drop, or a paste. Each
-  // book's files go in exactly once: we try one way, and the moment anything
-  // shows up in the input box we stop trying other ways (Gemini shortens long
-  // file names, so the names alone can't tell us it worked). If the box ends
-  // up with the wrong number of files we start over in a fresh chat; nothing
-  // is ever added on top. The first message goes only after uploads end.
-  const inHistory = (e) => !!e.closest("user-query, model-response, #bsum-panel");
-  /** The input box: the part of the page around the text field, below the chat. */
-  function composer() {
-    const ed = editor();
-    if (!ed) return null;
-    let n = ed;
-    for (let i = 0; i < 10 && n.parentElement && n.parentElement !== document.body; i++) {
-      const up = n.parentElement;
-      if (up.querySelector("user-query, model-response, #bsum-panel, nav, [role=navigation]")) break;
-      n = up;
-    }
-    return n;
-  }
-  const CHIP = "uploader-file-preview, file-preview, [data-test-id*='file-preview' i], [class*='file-preview' i], [class*='attachment' i], [class*='uploaded-file' i], [data-test-id*='attachment' i]";
-  const REMOVE = /remove|delete|cancel|discard|إزالة|ازالة|احذف|حذف|إلغاء/i;
-  /** The remove buttons of the files waiting in the input box. */
-  function removeButtons() {
-    const box = composer();
-    if (!box) return [];
-    const ed = editor();
-    return $$("button", box).filter((b) => !inHistory(b) && !b.contains(ed) && REMOVE.test(label(b) + " " + iconOf(b)) &&
-      (!!b.closest(CHIP) || /file|ملف|\.txt/i.test(label(b)) || iconOf(b) === "close" || iconOf(b) === "cancel"));
-  }
-  /** How many files sit in the input box now. */
-  function attachedCount(names) {
-    const box = composer();
-    if (!box) return 0;
-    const chips = $$(CHIP, box).filter((c) => !inHistory(c) && !(c.parentElement && c.parentElement.closest(CHIP))).length;
-    const text = box.innerText || "";
-    const byName = (names || []).filter((n) => text.includes(n) || text.includes(n.replace(/\.txt$/, "")) || text.includes(n.slice(-9))).length;
-    return Math.max(chips, removeButtons().length, byName);
-  }
-  /** Size of the input box: it grows when a file lands even if we can't count it. */
-  const boxSize = () => { const b = composer(); return b ? b.querySelectorAll("*").length : 0; };
-  /** Files still uploading in the box. */
-  const uploading = () => {
-    const b = composer();
-    return !!b && $$("mat-progress-spinner, mat-progress-bar, [role=progressbar], [class*='progress' i], [class*='spinner' i], [class*='uploading' i]", b)
-      .some((e) => !inHistory(e) && (typeof e.getClientRects !== "function" || e.getClientRects().length !== 0));
-  };
-  async function emptyBox(names) {
-    for (let t = 0; t < 40 && attachedCount(names) > 0; t++) {
-      const b = removeButtons()[0];
-      if (!b) break;
-      b.click();
-      await sleep(400);
-    }
-    return attachedCount(names) === 0;
-  }
-  /** Wait until the count stops moving and every upload ends. */
-  async function settle(names, want, ms) {
-    let last = -1, same = 0;
-    for (let t = 0; t < ms; t += 1000) {
-      const c = attachedCount(names);
-      same = c === last && !uploading() ? same + 1 : 0;
-      last = c;
-      if (same >= 3 && (c >= want || t > 15000)) return c;
-      await sleep(1000);
-    }
-    return attachedCount(names);
-  }
-  /** "ok", "none" (no way worked) or "wrong" (the box holds the wrong number of files). */
-  async function attachFiles(files) {
-    const names = files.map((f) => f.name), n = files.length;
-    const dt = () => { const d = new DataTransfer(); for (const f of files) d.items.add(new File([f.text], f.name, { type: "text/plain" })); return d; };
-    for (let t = 0; t < 30 && !editor(); t++) await sleep(1000);
-    const ed = editor();
-    if (!ed) return "none";
-    if (attachedCount(names) > 0 && !(await emptyBox(names))) return "wrong";
-    const ways = [
-      () => {
-        const inp = $$("input[type=file]").find((i) => !inHistory(i));
-        if (!inp) return false;
-        inp.files = dt().files;
-        inp.dispatchEvent(new Event("change", { bubbles: true }));
-        return true;
+  /** Turn the core's text into its function, without running it. */
+  function compile(code) {
+    const wrapped = code + "\n;return bsumCore;";
+    const tries = [
+      () => new Function(wrapped)(),
+      () => (0, eval)("(function(){" + wrapped + "\n})")(),
+      () => {   // pages that demand Trusted Types for scripts
+        const tt = (typeof window !== "undefined" && window.trustedTypes) || (W && W.trustedTypes);
+        const p = tt.createPolicy("bsum-loader", { createScript: (s) => s });
+        return (0, eval)(p.createScript("(function(){" + wrapped + "\n})"))();
       },
-      async () => {
-        const area = ed.closest("rich-textarea") || ed;
-        const target = area.parentElement || area;
-        const d = dt();
-        for (const type of ["dragenter", "dragover"]) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: d }));
-        await sleep(400);
-        const r = target.getBoundingClientRect();
-        const over = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) || target;
-        over.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: d }));
-        return true;
-      },
-      () => { ed.focus(); ed.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt() })); return true; },
     ];
-    for (const way of ways) {
-      const size = boxSize();
-      try { if (!(await way())) continue; } catch (e) { continue; }
-      let moved = false;
-      for (let t = 0; t < 10 && !moved; t++) { await sleep(1000); moved = attachedCount(names) > 0 || boxSize() > size + 2 || uploading(); }
-      if (!moved) continue;   // this way did nothing: try the next one
-      // this way worked: never add files on top of it
-      const c = await settle(names, n, 180000);
-      return c === n || (c === 0 && boxSize() > size + 2) ? "ok" : "wrong";   // 0: the files are there but we can't count them
+    let last = null;
+    for (const f of tries) {
+      try { const fn = f(); if (typeof fn === "function") return { fn }; } catch (e) { last = e; }
     }
-    return "none";
+    return { err: last };
+  }
+  function warn(text) {
+    const show = () => {
+      if (!document.body) return setTimeout(show, 500);
+      const b = document.createElement("div");
+      b.dir = "rtl";
+      b.style.cssText = "position:fixed;bottom:16px;left:16px;z-index:99999;background:#7a1c1c;color:#fff;font:13px system-ui,sans-serif;padding:10px 12px;border-radius:10px;max-width:360px";
+      b.textContent = text;
+      document.body.appendChild(b);
+    };
+    show();
   }
 
-  // ------------------------------------------------------------- runner --
-  let working = false;
-  async function tick() {
-    heartbeat();
-    if (!isOwner()) return paint();
-    if (working) return;
-    working = true;
-    try {
-      if (st && (st.state === "limit" || st.state === "retry") && Date.now() >= st.until) await resume();
-      else if (st && st.state === "run") await step();
-      else if (st && st.state === "attach") await attachAgain();
-      else if (idle()) await nextJob();
-    } catch (e) { note("خطأ: " + e.message); }
-    finally { working = false; }
-    paint();
-  }
-
-  /** Wait, then send the same part again. */
-  function waitUntil(s, kind, until, why) {
-    Object.assign(s, { state: kind, until, phase: "send" });
-    const t = new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-    note(kind === "limit" ? `خلص حد جيميناي${why ? " («" + why.slice(0, 120) + "»)" : ""}. أكمّل الجزء ${s.k} الساعة ${t}.`
-      : `جيميناي علّق${why ? " («" + why.slice(0, 80) + "»)" : ""}. أعيد الجزء ${s.k} الساعة ${t}.`);
-    return save(s);
-  }
-  function onLimit(s, text) {
-    let until = parseReset(text) || Date.now() + LIMIT_WAIT * 60000;
-    until = Math.min(Math.max(until, Date.now() + 2 * 60000), Date.now() + 26 * 3600e3);
-    s.limits = (s.limits || 0) + 1;
-    return waitUntil(s, "limit", until, text);
-  }
-  function onError(s, why) {
-    s.errs = s.errs || {};
-    const n = s.errs[s.k] = (s.errs[s.k] || 0) + 1;
-    if (n > MAX_ERRORS) return giveUp(s, `جيميناي يطلع خطأ في الجزء ${s.k} (${why})`);
-    return waitUntil(s, "retry", Date.now() + BACKOFF[Math.min(n, BACKOFF.length) - 1] * 60000, why);
-  }
-  function giveUp(s, why) {
-    Object.assign(s, { state: "failed", phase: "send" });
-    note("تخطيت الكتاب: " + why);
-    return save(s);
-  }
-  async function resume() {
-    const s = st;
-    Object.assign(s, { state: "run", phase: "send", until: null });
-    note("أكمّل الجزء " + s.k);
-    save(s);
-    // same chat, no reload: old notices are ignored because the send step notes them first
-    if (realChat(s.chat) && location.pathname !== s.chat && !(await goChat(s.chat))) { s.state = "paused"; note("ارجع لمحادثة الكتاب من قائمة جيميناي واضغط «كمّل»."); save(s); }
-  }
-  /** Put the book's files in an empty input box, once. A box that ends up
-   * wrong is dropped for a fresh chat; after 3 tries the user attaches them. */
-  let attaching = false;
-  async function attachAgain(force) {
-    if (attaching) return;
-    attaching = true;
-    try { await attachOnce(force); } finally { attaching = false; }
-  }
-  async function attachOnce(force) {
-    let files = null;
-    try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
-    st.state = "attach"; st.attachedIn = null; st.chat = "/app"; save(st); paint();
-    if (!(await newChat(force))) { note("اضغط «محادثة جديدة» في جيميناي، والأداة تكمّل لحالها"); return save(st); }
-    await sleep(3000);   // let a new chat settle before adding files
-    st.attachTries = (st.attachTries || 0) + 1;
-    if (st.attachTries > 4) { st.state = "needfiles"; note("ما قدرت أرفق الملفات لحالي."); return save(st); }
-    const part = st.parts[st.k - 1];
-    await typeText(st.redo ? part.redo : part.message);   // the message first, then the files
-    const r = files ? await attachFiles(files) : "none";
-    if (r === "ok") {
-      Object.assign(st, { state: "run", phase: "send", attachedIn: LOAD, boxWith: boxSize(), countWith: attachedCount(st.files) });
-      note("أرفقت " + files.length + " ملفات. أبدأ بالجزء " + st.k);
+  (async () => {
+    const tried = [];
+    let fresh = null;
+    for (const u of URLS) { fresh = await get(u); if (fresh) break; }
+    if (fresh) {
+      const c = compile(fresh);
+      if (c.fn) { try { GM_setValue("core_code", fresh); } catch (e) { /* keep going */ } return c.fn(...api, { mode: "fresh", loader: LOADER }); }
+      tried.push("ما قدر يشغّل النسخة الجديدة: " + (c.err && c.err.message));
+    } else tried.push("ما وصل للموقع");
+    const kept = GM_getValue("core_code", null);
+    if (!fresh && looksRight(kept)) {
+      const c = compile(kept);
+      if (c.fn) return c.fn(...api, { mode: "cached", loader: LOADER });
+      tried.push("ما قدر يشغّل النسخة المحفوظة: " + (c.err && c.err.message));
     }
-    else if (r === "wrong" && st.attachTries < 4) {
-      note("الملفات ما انرفعت صح. أفتح محادثة جديدة وأرفقها من جديد");
-      save(st); return attachOnce(true);
-    } else { st.state = "needfiles"; note("ما قدرت أرفق الملفات لحالي."); }
-    save(st);
-  }
-
-  async function step() {
-    const s = st;
-    const part = s.parts[s.k - 1];
-    if (realChat(s.chat) && location.pathname !== s.chat) {
-      s.state = "paused";
-      note("التلخيص في محادثة ثانية. ارجع لها واضغط «كمّل».");
-      return save(s);
-    }
-    if (s.phase === "send") {
-      if (!realChat(s.chat)) {
-        // the first message hasn't gone yet: it goes only with every file in the box, from this page load
-        if (realChat(location.pathname)) return attachAgain();
-        const n = s.files.length, c = attachedCount(s.files);
-        const lost = s.attachedIn !== LOAD || c > n || (s.countWith >= n ? c < n : boxSize() < (s.boxWith || 0) - 2);
-        if (lost) { note("الملفات مو موجودة في مربع الكتابة. أرفقها من جديد"); save(s); return attachAgain(); }
-        if (uploading()) { note("أنتظر الملفات تخلص رفع"); return save(s); }
-      }
-      const msg = s.redo ? part.redo : part.message;
-      const before = responses().length;
-      s.seen = limitLinesNow();
-      const sent = await typeAndSend(msg);
-      if (sent === "busy") { s.busy = (s.busy || 0) + 1; if (s.busy < 300) { note("أنتظر الملفات تخلص رفع"); return save(s); } }
-      if (sent === true) {
-        Object.assign(s, { phase: "wait", before, sentAt: Date.now(), idle: 0, quiet: 0, failSend: 0, attachTries: 0, busy: 0 });
-        note((s.redo ? "أرسلت طلب إعادة الجزء " : "أرسلت الجزء ") + s.k);
-        return save(s);
-      }
-      s.failSend = (s.failSend || 0) + 1;
-      const n = notice(null, true);
-      if (n && n.kind === "limit") { s.failSend = 0; return onLimit(s, n.text); }
-      if (s.failSend >= 12) {                                               // about 2 minutes stuck
-        s.failSend = 0;
-        if (!realChat(s.chat)) { note("ما انرسلت. أفتح محادثة جديدة وأعيد"); save(s); return attachAgain(true); }
-        return onError(s, "ما قدرت أرسل");                                  // a started chat: wait and try again
-      }
-      if (s.failSend >= 60) { s.failSend = 0; return onError(s, "ما قدرت أرسل"); }
-      note("أنتظر زر الإرسال (يمكن الملفات لسا ترتفع)");
-      return save(s);
-    }
-    if (s.phase === "wait") {
-      const r = responses()[s.before];
-      const mins = (Date.now() - s.sentAt) / 60000;
-      if (busy()) {
-        s.idle = 0;
-        if (mins > BUSY_MAX) { const b = stopButton(); if (b) b.click(); s.phase = "copy"; note("الرد طوّل كثير، وقّفته"); return save(s); }
-        note("جيميناي يكتب الجزء " + s.k + " (" + Math.round(mins) + " دقيقة)" + (mins > SLOW_NOTE_MIN ? "، متأخر بس أنتظره" : ""));
-        return save(s);
-      }
-      if (!r) {
-        // nothing came back: a limit notice, an error, or the message never went
-        const n = notice(null, false);
-        if (n && n.kind === "limit") return onLimit(s, n.text);
-        if (mins > 3) return onError(s, n ? n.text : "ما جا رد");
-        note("أنتظر رد جيميناي على الجزء " + s.k);
-        return save(s);
-      }
-      if (!copyButton(r)) {
-        if (++s.quiet < 3) return save(s);
-        const n = notice(r, false);
-        if (n && n.kind === "limit") return onLimit(s, n.text);
-        if (n || (r.innerText || "").trim().length < 200) return onError(s, n ? n.text : "رد فاضي");
-        s.phase = "copy";                       // a reply without a copy button: read it as it shows
-        return save(s);
-      }
-      if (++s.idle < 2) return save(s);          // two quiet checks in a row
-      captured = null;
-      copyButton(r).click();
-      s.phase = "copy";
-      return save(s);
-    }
-    if (s.phase === "copy") {
-      const r = responses()[s.before];
-      const text = captured != null ? captured : (r ? r.innerText : "");
-      const j = judge(text, part);
-      if (!j.ok) {
-        const n = notice(r, false);
-        if (n && n.kind === "limit") return onLimit(s, n.text);
-        if (n && !HEAD.test(text)) return onError(s, n.text);
-      }
-      const prev = s.got[s.k];
-      if (!prev || j.words > prev.words || j.ok) s.got[s.k] = { text, words: j.words, pct: j.pct, ok: j.ok, redo: !!s.redo };
-      s.log.push({ k: s.k, redo: !!s.redo, words: j.words, pct: j.pct, problems: j.problems });
-      s.log = s.log.slice(-30);
-      s.tries = s.tries || {};
-      if (!j.ok) {
-        const n = s.tries[s.k] = (s.tries[s.k] || 0) + 1;
-        const best = s.got[s.k];
-        const usable = best && HEAD.test(best.text) && best.words >= part.target * 0.5;
-        if (n === 1 || (!usable && n < MAX_TRIES)) {
-          Object.assign(s, { redo: true, phase: "send" });
-          note("الجزء " + s.k + ": " + j.problems.join("، ") + ". أطلب إعادته");
-          return save(s);
-        }
-        if (!usable) return giveUp(s, `الجزء ${s.k} ما زبط بعد ${n} محاولات (${j.problems.join("، ")})`);
-      }
-      if (s.k >= s.parts.length) {
-        s.state = "done";
-        note("خلص «" + s.stem + "». الردود رجعت للمصنع، وأنتظر الكتاب الجاي.");
-        return save(s);
-      }
-      Object.assign(s, { k: s.k + 1, redo: false, phase: "send" });
-      return save(s);
-    }
-  }
-
-  // --------------------------------------------------------------- jobs --
-  const pendingJob = () => { try { const j = JSON.parse(GM_getValue("job", "null")); return j && !j.claimed && j.parts ? j : null; } catch (e) { return null; } };
-  function claimJob(job) {
-    GM_setValue("job", JSON.stringify({ id: job.id, stem: job.stem, claimed: true, created: job.created }));
-    GM_setValue("jobfiles", JSON.stringify(job.files));
-    claim();
-  }
-  async function takeJob() {
-    const want = (location.hash.match(/bsum=([\w-]+)/) || [])[1];
-    for (let t = 0; t < 60; t++) {
-      const job = pendingJob();
-      if (job && (job.id === want || (!want && Date.now() - job.created < 10 * 60000))) {
-        if (!want && !(isOwner() || ownerStale())) return null;      // another Gemini tab is the worker
-        claimJob(job);
-        if (want) history.replaceState(null, "", location.pathname + location.search);
-        return job;
-      }
-      if (!want) return null;
-      await sleep(1000);
-    }
-    return null;
-  }
-  /** The worker tab, when free, takes the factory's next book in a new chat. */
-  let going = false;
-  async function nextJob() {
-    if (going || !isOwner() || !idle()) return;
-    const job = pendingJob();
-    if (!job) return;
-    going = true;
-    try {
-      if (!(await newChat())) { note("اضغط «محادثة جديدة» في جيميناي عشان أبدأ «" + job.stem + "»"); return; }
-      claimJob(job);
-      await begin(job);
-    } finally { going = false; }
-  }
-
-  async function begin(job) {
-    st = { id: job.id, stem: job.stem, parts: job.parts, files: job.files.map((f) => f.name), k: 1, redo: false, phase: "send",
-      state: "attach", got: {}, log: [], chat: location.pathname, started: Date.now() };
-    note("أرفق ملفات الكتاب…");
-    save(st); paint();
-    await attachAgain();
-    paint();
-  }
-
-  // ------------------------------------------------------- collect chat --
-  async function collect() {
-    const stem = (st && st.stem) || prompt("اسم الكتاب بالضبط (بدون .pdf):", "");
-    if (!stem) return;
-    const got = {};
-    const rs = responses();
-    for (let i = 0; i < rs.length; i++) {
-      note("أنسخ الرد " + (i + 1) + " من " + rs.length); paint();
-      const b = copyButton(rs[i]);
-      captured = null;
-      if (b) { b.click(); await sleep(1500); }
-      const text = captured != null ? captured : rs[i].innerText;
-      const h = HEAD.exec(text);
-      if (h) got[+h[1]] = { text, words: words(text) };
-    }
-    const found = Object.keys(got).length;
-    if (!found) { note("ما لقيت ردود فيها [[PART ...]] في هالمحادثة"); return paint(); }
-    const id = "collect-" + stem.trim();
-    GM_setValue("prog_" + id, JSON.stringify({ id, stem: stem.trim(), state: "collected", note: "", got, t: Date.now() }));
-    GM_setValue("last", id + "|" + Date.now());
-    note("رجّعت " + found + " أجزاء للمصنع (الأجزاء " + Object.keys(got).join("، ") + ").");
-    paint();
-  }
-
-  // ----------------------------------------------------------------- UI --
-  let msg = "";
-  function note(t) { msg = t; if (st) st.note = t; }
-  const box = document.createElement("div");
-  box.dir = "rtl";
-  box.id = "bsum-panel";
-  box.style.cssText = "position:fixed;bottom:16px;left:16px;z-index:99999;background:#1f1f1f;color:#fff;" +
-    "font:13px system-ui,sans-serif;padding:10px 12px;border-radius:10px;box-shadow:0 2px 10px #0006;max-width:360px";
-  const body = document.createElement("div");
-  box.appendChild(body);
-  function btn(text, fn) {
-    const b = document.createElement("button");
-    b.textContent = text;
-    b.style.cssText = "margin:6px 0 0 6px;padding:4px 10px;border-radius:6px;border:0;cursor:pointer;background:#8ab4f8;color:#000";
-    b.onclick = fn;
-    return b;
-  }
-  function line(text, css) { const d = document.createElement("div"); d.style.cssText = css || "margin-top:4px"; d.textContent = text; body.appendChild(d); }
-  function left(until) {
-    const x = Math.max(0, Math.round((until - Date.now()) / 1000)), h = Math.floor(x / 3600), m = Math.floor(x % 3600 / 60), sec = x % 60;
-    return h ? h + " ساعة و" + m + " دقيقة" : m ? m + " دقيقة و" + sec + " ثانية" : sec + " ثانية";
-  }
-  function paint() {
-    body.replaceChildren();
-    line("مصنع الكتب", "font-weight:bold");
-    if (st && st.stem) {
-      const done = Object.keys(st.got || {}).length;
-      line(st.stem + ": " + done + " من " + st.parts.length + " جزء. " + (st.note || msg || ""));
-    } else line(msg || "ينتظر كتاب من صفحة «مصنع الكتب».");
-    if (!isOwner() && active(st)) line("الشغل ماشي في تبويب جيميناي ثاني.", "opacity:.75;margin-top:4px");
-    if (st && (st.state === "limit" || st.state === "retry") && st.until) line("باقي " + left(st.until), "margin-top:4px;font-weight:bold");
-    if (st && st.state === "needfiles") {
-      line("أرفق الملفات بنفسك: اضغط + تحت مربع الكتابة ← «رفع ملفات»، وروح لمجلد المصنع ← «الأجزاء» ← «" + st.stem + "»، واختر الملفات اللي تنتهي بـ ‎- 1.txt‎ إلى ‎- " + st.files.length + ".txt‎ (" + st.files.length + " ملفات). بعدين اضغط «رفعتها، ابدأ».", "margin-top:6px;opacity:.9");
-      body.appendChild(btn("أرفقها لحالك مرة ثانية", () => { claim(); st.attachTries = 0; save(st); attachAgain().then(paint); }));
-      body.appendChild(btn("رفعتها، ابدأ", () => { claim(); st.state = "run"; st.chat = location.pathname; note("أبدأ بالجزء " + st.k); save(st); paint(); tick(); }));
-      body.appendChild(btn("إلغاء الكتاب", () => { st.state = "stopped"; note("انلغى"); save(st); paint(); }));
-    }
-    if (st && st.log && st.log.length) line(st.log.slice(-3).map((x) => "الجزء " + x.k + (x.redo ? " (إعادة)" : "") + ": " + x.pct + "%").join(" | "), "opacity:.75;margin-top:4px");
-    if (!st || !active(st)) {
-      body.appendChild(btn("اجمع الردود", collect));
-      if (st && Object.keys(st.got || {}).length) body.appendChild(btn("انسخ الردود", () => { navigator.clipboard.writeText(allText(st)); note("نسختها. الصقها في المصنع ← «الصق الردود يدوياً»"); paint(); }));
-    } else if (st.state === "run") {
-      body.appendChild(btn("إيقاف", () => { st.state = "paused"; note("موقف. اضغط كمّل"); save(st); paint(); }));
-    } else if (st.state === "limit" || st.state === "retry") {
-      body.appendChild(btn("جرّب الحين", () => { claim(); st.until = Date.now(); save(st); tick(); }));
-      body.appendChild(btn("إيقاف", () => { st.state = "paused"; note("موقف. اضغط كمّل"); save(st); paint(); }));
-    } else if (st.state === "paused") {
-      body.appendChild(btn("كمّل", async () => {
-        claim();
-        if (realChat(st.chat) && location.pathname !== st.chat && !(await goChat(st.chat))) { note("ما لقيت محادثة الكتاب. افتحها من قائمة جيميناي واضغط «كمّل»."); return paint(); }
-        st.state = "run"; save(st); paint(); tick();
-      }));
-      body.appendChild(btn("انسخ الردود", () => { navigator.clipboard.writeText(allText(st)); note("نسختها."); paint(); }));
-      body.appendChild(btn("إلغاء الكتاب", () => { if (confirm("ألغي هالكتاب؟ المصنع يتخطاه ويكمّل اللي بعده. الأجزاء اللي خلصت باقية.")) { st.state = "stopped"; note("انلغى"); save(st); paint(); } }));
-    }
-  }
-
-  async function mount() {
-    if (!document.body) return setTimeout(mount, 500);
-    document.body.appendChild(box);
-    heartbeat();
-    if (st && isOwner()) {
-      // back to the book's chat after a reload somewhere else
-      if (["run", "limit", "retry"].includes(st.state) && realChat(st.chat) && location.pathname !== st.chat && !/bsum=/.test(location.hash) && !(await goChat(st.chat))) {
-        st.state = "paused"; note("التلخيص في محادثة ثانية. افتحها من قائمة جيميناي واضغط «كمّل»."); save(st);
-      }
-      if (st.state === "attach") { paint(); await attachAgain(); }
-      else if (st.state === "needfiles" && !st.autoAgain && !Object.keys(st.got || {}).length) { st.autoAgain = true; st.attachTries = 0; save(st); paint(); await attachAgain(); }
-    }
-    paint();
-    const job = await takeJob();
-    if (job) {
-      if (active(st) && st.id !== job.id && !["needfiles", "paused"].includes(st.state) && !confirm("فيه كتاب شغال («" + st.stem + "»). أوقفه وأبدأ «" + job.stem + "»؟")) return;
-      await begin(job);
-    }
-    setInterval(() => {
-      if (st && st.state === "run" && !realChat(st.chat) && realChat(location.pathname)) {
-        st.chat = location.pathname;   // the new chat got its address after message 1
-        save(st);
-      }
-      tick();
-    }, TICK_MS);
-    setInterval(() => { if (st && (st.state === "limit" || st.state === "retry")) paint(); }, 1000);
-    GM_addValueChangeListener("job", () => { if (idle()) setTimeout(tick, 300); });
-  }
-  if (typeof window !== "undefined") window.__bsumTest = { parseReset, isLimit, LIMIT_PLAIN };
-  mount();
+    if (required) return required(...api, { mode: "require", loader: LOADER, why: tried.join(" | ") });
+    warn("أداة مصنع الكتب ما اشتغلت. " + tried.join(" | ") + ". صوّر هالمربع وأرسله.");
+  })();
 })();
