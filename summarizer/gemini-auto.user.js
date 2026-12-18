@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ملخص الكتب - إرسال تلقائي لجيميناي
 // @namespace    book-summarizer
-// @version      2.2
+// @version      2.4
 // @description  يوصل «مصنع الكتب» بجيميناي: محادثة جديدة لكل كتاب، يرفق ملفاته، يرسل الرسائل وحدة ورا الثانية، وإذا خلص الحد ينتظر التجديد ويكمّل. ما ينزّل شيء في التنزيلات.
 // @match        https://gemini.google.com/*
 // @match        https://sult-1.github.io/voice-reader/summarizer/*
@@ -34,7 +34,7 @@
 */
 (function () {
   "use strict";
-  const VERSION = "2.2";
+  const VERSION = "2.4";
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   const sendEvt = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
 
@@ -112,7 +112,9 @@
     return bs.find((b) => /^(copy|نسخ)$/i.test((b.getAttribute("aria-label") || "").trim())) || bs.find((b) => iconOf(b) === "copy");
   }
   const editor = () => document.querySelector("rich-textarea .ql-editor, rich-textarea [contenteditable='true'], [contenteditable='true'][role='textbox']");
-  const sendButton = () => $$("button").find((b) => /send|إرسال|ارسال/i.test(label(b)) || iconOf(b) === "send");
+  const isSend = (b) => ((/send|إرسال|ارسال/i.test(label(b)) && !/feedback|ملاحظات|share|مشاركة/i.test(label(b))) || iconOf(b) === "send" || /\bsend-button\b/.test(b.className || ""));
+  const sendButton = () => { const box = composer(); return (box && $$("button", box).find(isSend)) || $$("button").find((b) => isSend(b) && !b.closest("user-query, model-response, #bsum-panel")); };
+  const LOAD = Math.random().toString(36).slice(2);   // this page load: attachments don't survive a reload
 
   // --------------------------------------------- limit and error notices --
   const LIMIT = /\blimits?\b|quota|out of (?:free )?(?:messages|prompts|requests)|الحد|حدّ|استنفد|نفد|حصتك/i;
@@ -141,7 +143,8 @@
   function notice(resp, loose) {
     const own = resp ? (resp.innerText || "").trim() : "";
     const seen = new Set((st && st.seen) || []);
-    const fresh = pageLines().filter((l) => loose || !seen.has(l));
+    const cb = loose && composer() ? composer().innerText || "" : "";
+    const fresh = pageLines().filter((l) => !seen.has(l) || (loose && cb.includes(l)));
     const near = [...(own && own.length < 900 ? [own] : []), ...alerts()];
     for (const l of near) if (isLimit(l)) return { kind: "limit", text: l };
     for (const l of fresh) if (LIMIT_PLAIN.test(l)) return { kind: "limit", text: l };
@@ -220,17 +223,35 @@
   }
   const allText = (s) => Object.keys(s.got).map(Number).sort((a, b) => a - b).map((i) => s.got[i].text.trim()).join("\n\n") + "\n";
 
-  async function typeAndSend(text) {
+  const edText = () => { const e = editor(); return e ? (e.innerText || e.textContent || "").trim() : ""; };
+  const norm = (t) => String(t || "").replace(/\s+/g, " ").trim();
+  /** Put the message in the input box (replacing whatever is there), without sending. */
+  async function typeText(text) {
     const ed = editor();
     if (!ed) return false;
+    if (norm(edText()) === norm(text)) return true;
     ed.focus();
     document.execCommand("selectAll", false, null);
     document.execCommand("insertText", false, text);
     await sleep(1200);
+    return !!edText();
+  }
+  /** true = sent, false = didn't go, "busy" = the send button is still off (files loading). */
+  async function typeAndSend(text) {
+    if (!(await typeText(text))) return false;
+    const asked = $$("user-query").length;
+    const went = () => $$("user-query").length > asked || !edText();
     const b = sendButton();
-    if (!b || b.disabled || b.getAttribute("aria-disabled") === "true") return false;
-    b.click();
-    return true;
+    if (b && (b.disabled || b.getAttribute("aria-disabled") === "true")) return "busy";
+    if (b) b.click();
+    else {
+      const e = editor();
+      if (!e) return false;
+      e.focus();
+      e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+    }
+    for (let t = 0; t < 8; t++) { await sleep(500); if (went()) return true; }
+    return false;
   }
 
   // --------------------------------------------------------- attaching --
@@ -390,8 +411,7 @@
     note("أكمّل الجزء " + s.k);
     save(s);
     if (realChat(s.chat)) { location.assign(s.chat); return; }   // reload the chat: clears old notices
-    // the chat had not started: the files are still in the box unless the tab reloaded
-    if (attachedCount(s.files) !== s.files.length) await attachAgain();
+    // the chat had not started: the send step checks the files are still there
   }
   /** Put the book's files in an empty input box, once. A box that ends up
    * wrong is dropped for a fresh chat; after 3 tries the user attaches them. */
@@ -399,11 +419,18 @@
     let files = null;
     try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
     if (realChat(location.pathname)) { st.chat = "/app"; st.state = "attach"; save(st); location.assign("/app"); return; }
-    st.state = "attach"; save(st); paint();
-    const r = files ? await attachFiles(files) : "none";
+    st.state = "attach"; st.attachedIn = null; save(st); paint();
+    await sleep(3000);   // let a new chat settle before adding files
     st.attachTries = (st.attachTries || 0) + 1;
-    if (r === "ok") { st.state = "run"; st.attachTries = 0; note("أرفقت " + files.length + " ملفات. أبدأ بالجزء " + st.k); }
-    else if (r === "wrong" && st.attachTries < 3) {
+    if (st.attachTries > 4) { st.state = "needfiles"; note("ما قدرت أرفق الملفات لحالي."); return save(st); }
+    const part = st.parts[st.k - 1];
+    await typeText(st.redo ? part.redo : part.message);   // the message first, then the files
+    const r = files ? await attachFiles(files) : "none";
+    if (r === "ok") {
+      Object.assign(st, { state: "run", phase: "send", attachedIn: LOAD, boxWith: boxSize(), countWith: attachedCount(st.files) });
+      note("أرفقت " + files.length + " ملفات. أبدأ بالجزء " + st.k);
+    }
+    else if (r === "wrong" && st.attachTries < 4) {
       note("الملفات ما انرفعت صح. أفتح محادثة جديدة وأرفقها من جديد");
       st.chat = "/app"; st.state = "attach"; save(st); location.assign("/app"); return;
     } else { st.state = "needfiles"; note("ما قدرت أرفق الملفات لحالي."); }
@@ -419,19 +446,31 @@
       return save(s);
     }
     if (s.phase === "send") {
-      if (!realChat(location.pathname) && uploading()) { note("أنتظر الملفات تخلص رفع"); return save(s); }
+      if (!realChat(s.chat)) {
+        // the first message hasn't gone yet: it goes only with every file in the box, from this page load
+        if (realChat(location.pathname)) return attachAgain();
+        const n = s.files.length, c = attachedCount(s.files);
+        const lost = s.attachedIn !== LOAD || c > n || (s.countWith >= n ? c < n : boxSize() < (s.boxWith || 0) - 2);
+        if (lost) { note("الملفات مو موجودة في مربع الكتابة. أرفقها من جديد"); save(s); return attachAgain(); }
+        if (uploading()) { note("أنتظر الملفات تخلص رفع"); return save(s); }
+      }
       const msg = s.redo ? part.redo : part.message;
       const before = responses().length;
       s.seen = limitLinesNow();
-      if (await typeAndSend(msg)) {
-        Object.assign(s, { phase: "wait", before, sentAt: Date.now(), idle: 0, quiet: 0, failSend: 0 });
+      const sent = await typeAndSend(msg);
+      if (sent === "busy") { s.busy = (s.busy || 0) + 1; if (s.busy < 300) { note("أنتظر الملفات تخلص رفع"); return save(s); } }
+      if (sent === true) {
+        Object.assign(s, { phase: "wait", before, sentAt: Date.now(), idle: 0, quiet: 0, failSend: 0, attachTries: 0, busy: 0 });
         note((s.redo ? "أرسلت طلب إعادة الجزء " : "أرسلت الجزء ") + s.k);
         return save(s);
       }
       s.failSend = (s.failSend || 0) + 1;
       const n = notice(null, true);
       if (n && n.kind === "limit") { s.failSend = 0; return onLimit(s, n.text); }
-      if (s.failSend === 12) { save(s); location.reload(); return; }          // about 2 minutes: reload once
+      if (s.failSend === 12) {                                              // about 2 minutes stuck
+        if (!realChat(s.chat)) { s.failSend = 0; note("ما انرسلت. أفتح محادثة جديدة وأعيد"); s.chat = "/app"; s.state = "attach"; save(s); location.assign("/app"); return; }
+        save(s); location.reload(); return;                                 // a started chat: reload once
+      }
       if (s.failSend >= 60) { s.failSend = 0; return onError(s, "ما قدرت أرسل"); }
       note("أنتظر زر الإرسال (يمكن الملفات لسا ترتفع)");
       return save(s);
