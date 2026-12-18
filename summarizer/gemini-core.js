@@ -18,9 +18,40 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.0.2";
+  const VERSION = "3.0.3";
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   const sendEvt = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
+
+  // ------------------------------------------------------ steady timers --
+  // Chrome slows the timers of a tab that is hidden, minimized or covered by
+  // another window (down to about once a minute). Timers in a worker are not
+  // slowed, so when Chrome lets us start one, every wait here runs on it. A
+  // plain timer still backs each wait, so nothing hangs if the worker can't run.
+  const NATIVE_T = window.setTimeout.bind(window);
+  let worker = null, seq = 0;
+  const due = new Map();
+  try {
+    const code = "onmessage=function(e){var d=e.data;setTimeout(function(){postMessage(d[0])},d[1])}";
+    let url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+    try { if (window.trustedTypes && window.trustedTypes.createPolicy) url = window.trustedTypes.createPolicy("bsum-timer", { createScriptURL: (u) => u }).createScriptURL(url); } catch (e) { /* plain url */ }
+    const w = new Worker(url);
+    w.onmessage = (e) => { if (e.data === 0) { worker = w; return; } const f = due.get(e.data); if (f) { due.delete(e.data); f(); } };
+    w.onerror = () => { worker = null; };
+    w.postMessage([0, 0]);   // the worker answers: from now on it keeps time
+  } catch (e) { worker = null; }
+  /** setTimeout that keeps time in a hidden tab. */
+  function setTimeout(fn, ms) {
+    let done = false;
+    const run = () => { if (done) return; done = true; due.delete(id); fn(); };
+    const id = ++seq;
+    NATIVE_T(run, ms);
+    if (worker) { due.set(id, run); worker.postMessage([id, ms || 0]); }
+    return id;
+  }
+  function setInterval(fn, ms) {
+    const loop = () => { setTimeout(loop, ms); try { fn(); } catch (e) { console.error(e); } };
+    setTimeout(loop, ms);
+  }
 
   // ==================================================== the factory page ==
   if (location.hostname !== "gemini.google.com") {
@@ -56,11 +87,22 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   const MAX_ERRORS = 6;            // Gemini errors for one part before giving up on the book
   const BACKOFF = [2, 5, 15, 30, 60, 60];   // minutes between error retries
   const LIMIT_WAIT = 60;           // minutes to wait when Gemini gives no time
+  const MODEL_WAIT = 20;           // minutes between looks for Neon or Hydrogen
   const BUSY_MAX = 45;             // minutes one reply may take before it counts as stuck
   const SLOW_NOTE_MIN = 20;
   const KEY = "bsum_run_v2";
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const realChat = (p) => !!p && p !== "/app" && p !== "/app/";
+  /** A wait of about `ms`: it ends when the naps add up to `ms` or the clock says
+   *  `ms` passed (a slowed tab), after at least `least` looks. */
+  function waiter(ms, least = 2) {
+    const end = Date.now() + ms;
+    let spent = 0, looks = 0;
+    return {
+      get over() { return spent >= ms || (Date.now() >= end && looks >= least); },
+      async nap(x) { looks++; await sleep(x); spent += x; },
+    };
+  }
 
   // ------------------------------------------------- which tab works --
   // Only one Gemini tab works. It writes a heartbeat every tick; a tab whose
@@ -123,7 +165,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     const b = newChatButton();
     if (!b) return false;
     b.click();
-    for (let t = 0; t < 30; t++) { await sleep(500); if (freshChat() && editor()) { await sleep(1500); return true; } }
+    for (const w = waiter(15000); !w.over;) { await w.nap(500); if (freshChat() && editor()) { await sleep(1500); return true; } }
     return false;
   }
   /** Go back to a chat by its link in Gemini's list (no reload). */
@@ -133,7 +175,89 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     const a = $$("a[href]").find((x) => !x.closest("#bsum-panel") && (x.getAttribute("href") || "").split(/[?#]/)[0].endsWith("/" + id));
     if (!a) return false;
     a.click();
-    for (let t = 0; t < 20; t++) { await sleep(500); if (location.pathname === path) { await sleep(1500); return true; } }
+    for (const w = waiter(10000); !w.over;) { await w.nap(500); if (location.pathname === path) { await sleep(1500); return true; } }
+    return false;
+  }
+
+  // -------------------------------------------------------------- model --
+  // Only Gemini's two strong models write the summary: Neon or Hydrogen. When
+  // their credit runs out Gemini drops to a lighter model (Flash); nothing is
+  // ever sent with that one.
+  const STRONG = /\b(neon|hydrogen)/i;
+  const MODEL_NAME = /\b(neon|hydrogen|flash)|\b(pro|thinking|fast|ultra)\b|gemini\s*\d/i;
+  const outsideChat = (e) => !e.closest("#bsum-panel, user-query, model-response");
+  const shown = (e) => typeof e.getClientRects !== "function" || e.getClientRects().length !== 0;
+  const txtOf = (e) => (e.innerText || e.textContent || "").replace(/[ \t]+/g, " ").trim();
+  /** The model's name as an item shows it: its first line, unless the name is further down. */
+  const nameIn = (e) => { const t = txtOf(e), first = t.split("\n")[0].trim(); return MODEL_NAME.test(first) ? first : t.replace(/\s+/g, " "); };
+  /** Strong when the first model named is Neon or Hydrogen (a description may mention another). */
+  const strongName = (t) => { const m = /\b(neon|hydrogen|flash)/i.exec(t || ""); return !!m && STRONG.test(m[1]); };
+  /** Gemini's model picker (the button that shows the model's name). */
+  function modelButton() {
+    const bs = $$("button, [role=button]").filter((b) => outsideChat(b) && shown(b));
+    const tag = (b) => (b.getAttribute("data-test-id") || "") + " " + (b.getAttribute("class") || "") +
+      (b.closest("bard-mode-switcher, [class*='mode-switch' i], [class*='model-select' i], [class*='model-picker' i], [data-test-id*='mode-switch' i]") ? " mode-switch" : "");
+    const short = (b) => { const t = txtOf(b); return t.length < 60 ? t : ""; };
+    return bs.find((b) => /mode[-_]?(menu|switch|picker|select)|model[-_]?(menu|switch|picker|select)/i.test(tag(b)))
+      || bs.find((b) => b.getAttribute("aria-haspopup") && MODEL_NAME.test(short(b)))
+      || bs.find((b) => MODEL_NAME.test(short(b)) && composer() && composer().contains(b));
+  }
+  /** The model in use now, or null when the picker can't be seen. */
+  function modelName() {
+    const b = modelButton();
+    if (!b) return null;
+    return (nameIn(b) || b.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+  }
+  const menuItems = () => $$("[role=menuitem], [role=menuitemradio], [role=option], .mat-mdc-menu-item, [mat-menu-item], bard-mode-list-button")
+    .filter((e) => outsideChat(e) && shown(e) && !(e.parentElement && e.parentElement.closest("[role=menuitem], [role=menuitemradio], [role=option], .mat-mdc-menu-item, [mat-menu-item], bard-mode-list-button")));
+  const OFF = /upgrade|unavailable|not available|limit (?:reached|resets?)|reached|resets? (?:at|in|on)|try again|ترقية|غير متاح|غير متوفر|وصلت|يتجدد/i;
+  const itemOff = (e) => e.disabled || e.getAttribute("aria-disabled") === "true" || /\bdisabled\b|locked/i.test(e.getAttribute("class") || "") || OFF.test(txtOf(e));
+  function closeMenu() {
+    const bd = document.querySelector(".cdk-overlay-backdrop");
+    if (bd) bd.click();
+    (document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
+  }
+  let lastMenu = "";   // what the strong models' items said the last time (Gemini may give a reset time)
+  /** Open the picker and choose Neon or Hydrogen (the one used before first). */
+  async function pickStrong() {
+    const b = modelButton();
+    if (!b) return false;
+    b.click();
+    let items = [];
+    for (const w = waiter(5000); !w.over;) { await w.nap(300); items = menuItems(); if (items.length) break; }
+    const strong = items.filter((i) => strongName(nameIn(i)));
+    lastMenu = strong.map(txtOf).join("\n");
+    const usable = strong.filter((i) => !itemOff(i));
+    const pref = String(GM_getValue("strong_model", "")).toLowerCase();
+    const pick = usable.find((i) => pref && nameIn(i).toLowerCase().includes(pref)) || usable[0];
+    if (!pick) { closeMenu(); await sleep(500); return false; }
+    pick.click();
+    for (const w = waiter(5000); !w.over;) { await w.nap(500); if (strongName(modelName())) break; }
+    if (menuItems().length) { closeMenu(); await sleep(500); }
+    return strongName(modelName());
+  }
+  /** true when Neon or Hydrogen is picked (switching to one when needed). If
+   *  neither can be picked, the book waits like at the limit and looks again. */
+  async function strongModel(s) {
+    let name = modelName();
+    if (name == null) { await sleep(2000); name = modelName(); }
+    if (name == null) { s.noPicker = true; return true; }   // the picker isn't on the page: nothing to check
+    s.noPicker = false;
+    if (strongName(name)) { GM_setValue("strong_model", (STRONG.exec(name) || [""])[0].toLowerCase()); return true; }
+    note("الموديل الحين «" + name.slice(0, 40) + "». أحوّله لـ Neon أو Hydrogen"); paint();
+    if (await pickStrong()) {
+      name = modelName();
+      GM_setValue("strong_model", (STRONG.exec(name) || [""])[0].toLowerCase());
+      note("حوّلت الموديل لـ «" + name.slice(0, 40) + "»");
+      return true;
+    }
+    // no strong model now: wait, then look again (sooner if Gemini says when it comes back)
+    const said = parseReset(lastMenu);
+    const until = Math.min(Math.max(said || 0, Date.now() + 2 * 60000), Date.now() + MODEL_WAIT * 60000);
+    Object.assign(s, { state: "limit", until, phase: "send", limits: (s.limits || 0) + 1 });
+    const t = new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    note("ما فيه Neon ولا Hydrogen الحين (الموديل «" + (modelName() || name).slice(0, 40) + "»)، وما أرسل بغيرهم. أشيّك مرة ثانية الساعة " + t + ".");
+    save(s);
     return false;
   }
 
@@ -276,7 +400,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       e.focus();
       e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
     }
-    for (let t = 0; t < 8; t++) { await sleep(500); if (went()) return true; }
+    for (const w = waiter(4000); !w.over;) { await w.nap(500); if (went()) return true; }
     return false;
   }
 
@@ -354,13 +478,14 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   }
   /** Wait until the count stops moving and every upload ends. */
   async function settle(names, want, ms) {
-    let last = -1, same = 0;
-    for (let t = 0; t < ms; t += 1000) {
+    let last = -1, same = 0, spent = 0;
+    const t0 = Date.now();
+    for (const w = waiter(ms, 5); !w.over;) {
       const c = attachedCount(names);
       same = c === last && !uploading() ? same + 1 : 0;
       last = c;
-      if (same >= 3 && (c >= want || t > 15000)) return c;
-      await sleep(1000);
+      if (same >= 3 && (c >= want || spent > 15000 || Date.now() - t0 > 15000)) return c;
+      await w.nap(1000); spent += 1000;
     }
     return attachedCount(names);
   }
@@ -368,7 +493,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   async function attachFiles(files) {
     const names = files.map((f) => f.name), n = files.length;
     const dt = () => { const d = new DataTransfer(); for (const f of files) d.items.add(new File([f.text], f.name, { type: "text/plain" })); return d; };
-    for (let t = 0; t < 30 && !editor(); t++) await sleep(1000);
+    for (const w = waiter(30000); !w.over && !editor();) await w.nap(1000);
     const ed = editor();
     if (!ed) return "none";
     if (attachedCount(names) > 0 && !(await emptyBox(names))) return "wrong";
@@ -397,7 +522,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       const size = boxSize();
       try { if (!(await way())) continue; } catch (e) { continue; }
       let moved = false;
-      for (let t = 0; t < 10 && !moved; t++) { await sleep(1000); moved = attachedCount(names) > 0 || boxSize() > size + 2 || uploading(); }
+      for (const w = waiter(10000, 3); !w.over && !moved;) { await w.nap(1000); moved = attachedCount(names) > 0 || boxSize() > size + 2 || uploading(); }
       if (!moved) continue;   // this way did nothing: try the next one
       // this way worked: never add files on top of it
       const c = await settle(names, n, 180000);
@@ -447,7 +572,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
    *  (files attached again) before it is skipped. */
   function restartBook(s, why) {
     if ((s.restarts || 0) >= 1) return false;
-    Object.assign(s, { restarts: (s.restarts || 0) + 1, got: {}, log: [], k: 1, redo: false, tries: {}, errs: {}, attachTries: 0, failSend: 0, busy: 0,
+    Object.assign(s, { restarts: (s.restarts || 0) + 1, got: {}, log: [], k: 1, redo: false, tries: {}, errs: {}, attachTries: 0, failSend: 0, failSince: null, busy: 0, busySince: null,
       phase: "send", state: "attach", chat: "/app", until: null, attachedIn: null });
     note("علق (" + String(why).slice(0, 100) + "). أبدأ الكتاب من أوله في محادثة نظيفة");
     save(s);
@@ -481,6 +606,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     st.state = "attach"; st.attachedIn = null; st.chat = "/app"; save(st); paint();
     if (!(await newChat(force))) { note("اضغط «محادثة جديدة» في جيميناي، والأداة تكمّل لحالها"); return save(st); }
     await sleep(3000);   // let a new chat settle before adding files
+    if (!(await strongModel(st))) return;   // pick the model before the files go in
     st.attachTries = (st.attachTries || 0) + 1;
     if (st.attachTries > 4) { if (restartBook(st, "ما قدرت أرفق الملفات")) return; st.state = "needfiles"; note("ما قدرت أرفق الملفات لحالي."); return save(st); }
     const part = st.parts[st.k - 1];
@@ -514,28 +640,33 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         if (lost) { note("الملفات مو موجودة في مربع الكتابة. أرفقها من جديد"); save(s); return attachAgain(); }
         if (uploading()) { note("أنتظر الملفات تخلص رفع"); return save(s); }
       }
+      if (!(await strongModel(s))) return;   // never send with a light model
       const msg = s.redo ? part.redo : part.message;
       const before = responses().length;
       s.seen = limitLinesNow();
       const sent = await typeAndSend(msg);
-      if (sent === "busy") { s.busy = (s.busy || 0) + 1; if (s.busy < 300) { note("أنتظر الملفات تخلص رفع"); return save(s); } }
+      if (sent === "busy") {
+        s.busy = (s.busy || 0) + 1; s.busySince = s.busySince || Date.now();
+        if (s.busy < 300 && Date.now() - s.busySince < 50 * 60000) { note("أنتظر الملفات تخلص رفع"); return save(s); }
+      }
       if (sent === true) {
-        Object.assign(s, { phase: "wait", before, sentAt: Date.now(), idle: 0, quiet: 0, failSend: 0, attachTries: 0, busy: 0 });
+        Object.assign(s, { phase: "wait", before, sentAt: Date.now(), idle: 0, quiet: 0, failSend: 0, failSince: null, attachTries: 0, busy: 0, busySince: null });
         note((s.redo ? "أرسلت طلب إعادة الجزء " : "أرسلت الجزء ") + s.k);
         return save(s);
       }
-      s.failSend = (s.failSend || 0) + 1;
+      s.failSend = (s.failSend || 0) + 1; s.failSince = s.failSince || Date.now();
+      const failMin = (Date.now() - s.failSince) / 60000;
       const n = notice(null, true);
-      if (n && n.kind === "limit") { s.failSend = 0; return onLimit(s, n.text); }
+      if (n && n.kind === "limit") { s.failSend = 0; s.failSince = null; return onLimit(s, n.text); }
       // A fresh chat starts over only on a plain stop: Gemini shows an error, or the
       // message hasn't gone for 10 minutes. A short delay never throws the files away.
-      if (!realChat(s.chat) && ((n && n.kind === "error") || s.failSend >= 60)) {
-        s.failSend = 0;
+      if (!realChat(s.chat) && ((n && n.kind === "error") || s.failSend >= 60 || failMin >= 10)) {
+        s.failSend = 0; s.failSince = null;
         note("ما انرسلت" + (n ? " («" + n.text.slice(0, 80) + "»)" : " من 10 دقايق") + ". أفتح محادثة جديدة وأعيد");
         save(s);
         return attachAgain(true);
       }
-      if (realChat(s.chat) && s.failSend >= 12) { s.failSend = 0; return onError(s, "ما قدرت أرسل"); }   // a started chat: wait and try again there
+      if (realChat(s.chat) && (s.failSend >= 12 || failMin >= 2)) { s.failSend = 0; s.failSince = null; return onError(s, "ما قدرت أرسل"); }   // a started chat: wait and try again there
       note("أنتظر زر الإرسال (يمكن الملفات لسا ترتفع)");
       return save(s);
     }
@@ -616,7 +747,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   }
   async function takeJob() {
     const want = (location.hash.match(/bsum=([\w-]+)/) || [])[1];
-    for (let t = 0; t < 60; t++) {
+    for (const w = waiter(60000); !w.over;) {
       const job = pendingJob();
       if (job && (job.id === want || (!want && Date.now() - job.created < 10 * 60000))) {
         if (!want && !(isOwner() || ownerStale())) return null;      // another Gemini tab is the worker
@@ -625,7 +756,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         return job;
       }
       if (!want) return null;
-      await sleep(1000);
+      await w.nap(1000);
     }
     return null;
   }
@@ -705,6 +836,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       const done = Object.keys(st.got || {}).length;
       line(st.stem + ": " + done + " من " + st.parts.length + " جزء. " + (st.note || msg || ""));
     } else line(msg || "ينتظر كتاب من صفحة «مصنع الكتب».");
+    if (st && st.noPicker && active(st)) line("ما شفت زر اختيار الموديل. تأكد إنه Neon أو Hydrogen.", "margin-top:4px;color:#f6aea9");
     if (!isOwner() && active(st)) line("الشغل ماشي في تبويب جيميناي ثاني.", "opacity:.75;margin-top:4px");
     if (st && (st.state === "limit" || st.state === "retry") && st.until) line("باقي " + left(st.until), "margin-top:4px;font-weight:bold");
     if (st && st.state === "needfiles") {
@@ -744,7 +876,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     resetting = true;
     try {
       st = null; msg = "بداية نظيفة: أنظّف جيميناي…"; paint();
-      for (let t = 0; t < 30 && working; t++) await sleep(500);   // let a running step end (it can't save any more)
+      for (const w = waiter(15000); !w.over && working;) await w.nap(500);   // let a running step end (it can't save any more)
       st = null;
       await emptyBox([]);
       if (edText() && editor()) { editor().focus(); document.execCommand("selectAll", false, null); document.execCommand("delete", false, null); }
@@ -759,7 +891,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     const before = +GM_getValue("reset", 0);
     GM_setValue("reset_req", Date.now());
     note("طلبت من صفحة المصنع تبدأ من جديد…"); paint();
-    for (let t = 0; t < 20; t++) { await sleep(500); if (+GM_getValue("reset", 0) !== before) return; }
+    for (const w = waiter(10000); !w.over;) { await w.nap(500); if (+GM_getValue("reset", 0) !== before) return; }
     note("صفحة المصنع مو مفتوحة. افتحها واضغط «بداية نظيفة» هناك."); paint();
   }
 
