@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ملخص الكتب - إرسال تلقائي لجيميناي
 // @namespace    book-summarizer
-// @version      1.1
+// @version      1.2
 // @description  يرسل رسائل الخطة لجيميناي وحدة ورا الثانية، يفحص كل رد، ويحفظ الردود كلها في ملف واحد في التنزيلات.
 // @match        https://gemini.google.com/*
 // @grant        none
@@ -243,7 +243,7 @@
   }
 
   function paint() {
-    body.innerHTML = "";
+    body.replaceChildren();
     const title = document.createElement("div");
     title.style.fontWeight = "bold";
     title.textContent = "ملخص الكتاب";
