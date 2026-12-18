@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.0.5";
+  const VERSION = "3.0.6";
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   const sendEvt = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
 
@@ -96,7 +96,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   const MAX_ERRORS = 6;            // Gemini errors for one part before giving up on the book
   const BACKOFF = [2, 5, 15, 30, 60, 60];   // minutes between error retries
   const LIMIT_WAIT = 60;           // minutes to wait when Gemini gives no time
-  const MODEL_WAIT = 20;           // minutes between looks for Neon or Hydrogen
+  const MODEL_WAIT = 20;           // minutes between looks for Neon or Helium
   const BUSY_MAX = 45;             // minutes one reply may take before it counts as stuck
   const SLOW_NOTE_MIN = 20;
   const KEY = "bsum_run_v2";
@@ -189,18 +189,18 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   }
 
   // -------------------------------------------------------------- model --
-  // Only Gemini's two strong models write the summary: Neon or Hydrogen. When
+  // Only Gemini's two strong models write the summary: Neon or Helium. When
   // their credit runs out Gemini drops to a lighter model (Flash); nothing is
   // ever sent with that one.
-  const STRONG = /\b(neon|hydrogen)/i;
-  const MODEL_NAME = /\b(neon|hydrogen|flash)|\b(pro|thinking|fast|ultra)\b|gemini\s*\d/i;
+  const STRONG = /\b(neon|helium)/i;
+  const MODEL_NAME = /\b(neon|helium|hydrogen|flash)|\b(pro|thinking|fast|ultra)\b|gemini\s*\d/i;
   const outsideChat = (e) => !e.closest("#bsum-panel, user-query, model-response");
   const shown = (e) => typeof e.getClientRects !== "function" || e.getClientRects().length !== 0;
   const txtOf = (e) => (e.innerText || e.textContent || "").replace(/[ \t]+/g, " ").trim();
   /** The model's name as an item shows it: its first line, unless the name is further down. */
   const nameIn = (e) => { const t = txtOf(e), first = t.split("\n")[0].trim(); return MODEL_NAME.test(first) ? first : t.replace(/\s+/g, " "); };
-  /** Strong when the first model named is Neon or Hydrogen (a description may mention another). */
-  const strongName = (t) => { const m = /\b(neon|hydrogen|flash)/i.exec(t || ""); return !!m && STRONG.test(m[1]); };
+  /** Strong when the first model named is Neon or Helium (a description may mention another). */
+  const strongName = (t) => { const m = /\b(neon|helium|hydrogen|flash)/i.exec(t || ""); return !!m && STRONG.test(m[1]); };
   /** Gemini's model picker (the button that shows the model's name). */
   function modelButton() {
     const bs = $$("button, [role=button]").filter((b) => outsideChat(b) && shown(b));
@@ -227,7 +227,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     (document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
   }
   let lastMenu = "";   // what the strong models' items said the last time (Gemini may give a reset time)
-  /** Open the picker and choose Neon or Hydrogen (the one used before first). */
+  /** Open the picker and choose Neon or Helium (the one used before first). */
   async function pickStrong() {
     const b = modelButton();
     if (!b) return false;
@@ -245,7 +245,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (menuItems().length) { closeMenu(); await sleep(500); }
     return strongName(modelName());
   }
-  /** true when Neon or Hydrogen is picked (switching to one when needed). If
+  /** true when Neon or Helium is picked (switching to one when needed). If
    *  neither can be picked, the book waits like at the limit and looks again. */
   async function strongModel(s) {
     let name = modelName();
@@ -253,7 +253,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (name == null) { s.noPicker = true; return true; }   // the picker isn't on the page: nothing to check
     s.noPicker = false;
     if (strongName(name)) { GM_setValue("strong_model", (STRONG.exec(name) || [""])[0].toLowerCase()); return true; }
-    note("الموديل الحين «" + name.slice(0, 40) + "». أحوّله لـ Neon أو Hydrogen"); paint();
+    note("الموديل الحين «" + name.slice(0, 40) + "». أحوّله لـ Neon أو Helium"); paint();
     if (await pickStrong()) {
       name = modelName();
       GM_setValue("strong_model", (STRONG.exec(name) || [""])[0].toLowerCase());
@@ -265,7 +265,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     const until = Math.min(Math.max(said || 0, Date.now() + 2 * 60000), Date.now() + MODEL_WAIT * 60000);
     Object.assign(s, { state: "limit", until, phase: "send", limits: (s.limits || 0) + 1 });
     const t = new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-    note("ما فيه Neon ولا Hydrogen الحين (الموديل «" + (modelName() || name).slice(0, 40) + "»)، وما أرسل بغيرهم. أشيّك مرة ثانية الساعة " + t + ".");
+    note("ما فيه Neon ولا Helium الحين (الموديل «" + (modelName() || name).slice(0, 40) + "»)، وما أرسل بغيرهم. أشيّك مرة ثانية الساعة " + t + ".");
     save(s);
     return false;
   }
@@ -890,7 +890,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       const done = Object.keys(st.got || {}).length;
       line(st.stem + ": " + done + " من " + st.parts.length + " جزء. " + (st.note || msg || ""));
     } else line(msg || "ينتظر كتاب من صفحة «مصنع الكتب».");
-    if (st && st.noPicker && active(st)) line("ما شفت زر اختيار الموديل. تأكد إنه Neon أو Hydrogen.", "margin-top:4px;color:#f6aea9");
+    if (st && st.noPicker && active(st)) line("ما شفت زر اختيار الموديل. تأكد إنه Neon أو Helium.", "margin-top:4px;color:#f6aea9");
     if (!isOwner() && active(st)) line("الشغل ماشي في تبويب جيميناي ثاني.", "opacity:.75;margin-top:4px");
     if (st && (st.state === "limit" || st.state === "retry") && st.until) line("باقي " + left(st.until), "margin-top:4px;font-weight:bold");
     if (st && st.state === "needfiles") {
