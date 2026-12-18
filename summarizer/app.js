@@ -11,17 +11,17 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261218l";
-import { marked } from "./vendor/marked.esm.js?v=20261218l";
-import * as core from "./core.js?v=20261218l";
-import { readBook } from "./pdftext.js?v=20261218l";
-import { findFigures } from "./figures.js?v=20261218l";
-import { buildPdf } from "./pdfbuild.js?v=20261218l";
-import { svgToPng } from "./mathsvg.js?v=20261218l";
-import * as tts from "./tts.js?v=20261218l";
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261218m";
+import { marked } from "./vendor/marked.esm.js?v=20261218m";
+import * as core from "./core.js?v=20261218m";
+import { readBook } from "./pdftext.js?v=20261218m";
+import { findFigures } from "./figures.js?v=20261218m";
+import { buildPdf } from "./pdfbuild.js?v=20261218m";
+import { svgToPng } from "./mathsvg.js?v=20261218m";
+import * as tts from "./tts.js?v=20261218m";
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261218l";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261218m";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -290,7 +290,7 @@ function paintBridge() {
   const v = document.documentElement.dataset.bsumBridge;
   if (v) bridge = v;
   const st = $("bridgeState");
-  $("openGemini").classList.toggle("hide", FAKE || !factoryOn || !bridge || geminiAlive());
+  $("openGemini").classList.toggle("hide", FAKE || !factoryOn || !bridge);   // always there while the factory runs: a closed tab can still look alive for a few minutes
   if (FAKE) { st.className = "ok"; st.textContent = "وضع التجربة: ردود جيميناي مصطنعة."; $("bridgeInstall").classList.add("hide"); return; }
   if (!bridge) {
     st.className = "muted";
@@ -328,7 +328,8 @@ setInterval(paintBridge, 15000);
 /** Open Gemini in a tab. Needs a click, so it only runs from a button. */
 async function openGemini() {
   const books = root ? await queue() : [];
-  const g = books.find((b) => b.s && b.s.status === "gemini" && b.s.job && (!b.s.gem || b.s.gem.state === "queued"));
+  // a Gemini tab that may still be working takes the next book itself; only a lone tab is sent straight to it
+  const g = geminiAlive() ? null : books.find((b) => b.s && b.s.status === "gemini" && b.s.job && (!b.s.gem || b.s.gem.state === "queued"));
   window.open(GEMINI + (g ? "#bsum=" + g.s.job : ""), "_blank");
 }
 $("openGemini").onclick = openGemini;
