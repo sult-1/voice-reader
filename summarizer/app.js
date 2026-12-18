@@ -11,17 +11,17 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261218h";
-import { marked } from "./vendor/marked.esm.js?v=20261218h";
-import * as core from "./core.js?v=20261218h";
-import { readBook } from "./pdftext.js?v=20261218h";
-import { findFigures } from "./figures.js?v=20261218h";
-import { buildPdf } from "./pdfbuild.js?v=20261218h";
-import { svgToPng } from "./mathsvg.js?v=20261218h";
-import * as tts from "./tts.js?v=20261218h";
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261218i";
+import { marked } from "./vendor/marked.esm.js?v=20261218i";
+import * as core from "./core.js?v=20261218i";
+import { readBook } from "./pdftext.js?v=20261218i";
+import { findFigures } from "./figures.js?v=20261218i";
+import { buildPdf } from "./pdfbuild.js?v=20261218i";
+import { svgToPng } from "./mathsvg.js?v=20261218i";
+import * as tts from "./tts.js?v=20261218i";
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261218h";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261218i";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -586,13 +586,13 @@ async function cleanStart(asked) {
   if (!root || cleaning) return;
   if (!asked && !confirm(`بداية نظيفة؟\nأوقف الشغل، وأمسح كل ملفات الشغل في «${WORK}»، وأنظّف جيميناي، وأبدأ من أول كتاب ما له ملخص.\nكتبك في «${IN}» والملخصات والصوت في «${FINAL}» ما تنمس.`)) return;
   cleaning = true;
+  const left = [];
   try {
     say("أوقف المصنع…");
     factoryOn = false; poke(); paintFactory();
     for (let t = 0; t < 120 && lanes; t++) await sleep(500);     // let the step in hand end
     fire("bsum:reset", "");
     say("أمسح ملفات الشغل…");
-    const left = [];
     try { await root.removeEntry(WORK, { recursive: true }); }
     catch (e) {
       const w = await sub(root, WORK);
