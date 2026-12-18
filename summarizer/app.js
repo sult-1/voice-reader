@@ -11,17 +11,17 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261218g";
-import { marked } from "./vendor/marked.esm.js?v=20261218g";
-import * as core from "./core.js?v=20261218g";
-import { readBook } from "./pdftext.js?v=20261218g";
-import { findFigures } from "./figures.js?v=20261218g";
-import { buildPdf } from "./pdfbuild.js?v=20261218g";
-import { svgToPng } from "./mathsvg.js?v=20261218g";
-import * as tts from "./tts.js?v=20261218g";
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261218h";
+import { marked } from "./vendor/marked.esm.js?v=20261218h";
+import * as core from "./core.js?v=20261218h";
+import { readBook } from "./pdftext.js?v=20261218h";
+import { findFigures } from "./figures.js?v=20261218h";
+import { buildPdf } from "./pdfbuild.js?v=20261218h";
+import { svgToPng } from "./mathsvg.js?v=20261218h";
+import * as tts from "./tts.js?v=20261218h";
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261218g";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261218h";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -141,10 +141,18 @@ const titleOf = (stem) => stem.replace(/^\s*\d+[\s._-]*/, "").replace(/_/g, " ")
 /** The books in «الكتب» in number order, each with its saved state. */
 async function queue() {
   const out = [];
+  const fin = await sub(root, FINAL);
   for await (const [name, h] of (await sub(root, IN)).entries()) {
     if (h.kind !== "file" || !isBook(name)) continue;
     const stem = stemOf(name);
-    out.push({ name, stem, num: numOf(name), s: await loadState(stem) });
+    let s = await loadState(stem);
+    // no work files (say after «بداية نظيفة») but the summary is already in «الكتب النهائية»: it's done
+    if (!s && !cleaning && await exists(fin, stem + core.SHORT_SUFFIX + ".pdf")) {
+      const audio = NO_AUDIO || await exists(fin, stem + core.SHORT_SUFFIX + ".vrbook");
+      s = { v: 2, stem, book: name, created: Date.now(), got: {}, note: "", status: audio ? "done" : "built" };
+      await locked(() => saveState(s));
+    }
+    out.push({ name, stem, num: numOf(name), s });
   }
   return out.sort((a, b) => a.num - b.num || a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
@@ -568,6 +576,41 @@ $("stopFactory").onclick = async () => {
 };
 $("game").checked = tts.gameMode();
 $("game").onchange = () => tts.setGameMode($("game").checked);
+
+// --------------------------------------------------------- clean start --
+// Stops everything, empties «الأجزاء», has the Gemini tab forget its run and
+// open a clean chat, then starts again from the first book with no summary.
+// «الكتب» and «الكتب النهائية» are never touched.
+let cleaning = false;
+async function cleanStart(asked) {
+  if (!root || cleaning) return;
+  if (!asked && !confirm(`بداية نظيفة؟\nأوقف الشغل، وأمسح كل ملفات الشغل في «${WORK}»، وأنظّف جيميناي، وأبدأ من أول كتاب ما له ملخص.\nكتبك في «${IN}» والملخصات والصوت في «${FINAL}» ما تنمس.`)) return;
+  cleaning = true;
+  try {
+    say("أوقف المصنع…");
+    factoryOn = false; poke(); paintFactory();
+    for (let t = 0; t < 120 && lanes; t++) await sleep(500);     // let the step in hand end
+    fire("bsum:reset", "");
+    say("أمسح ملفات الشغل…");
+    const left = [];
+    try { await root.removeEntry(WORK, { recursive: true }); }
+    catch (e) {
+      const w = await sub(root, WORK);
+      for await (const [name] of w.entries()) await w.removeEntry(name, { recursive: true }).catch(() => left.push(name));
+    }
+    await sub(root, WORK);
+    await kv("audio", null).catch(() => {});
+    savedSig.clear();
+    for (const k of Object.keys(live)) delete live[k];
+  } finally { cleaning = false; }
+  factoryOn = true;
+  await kv("factory", true);
+  wake(true); paintFactory(); startLanes(); poke(); paintSoon();
+  const gem = document.documentElement.dataset.bsumReset ? "" : " حدّث تبويب جيميناي عشان يتنظف هو بعد.";
+  say("بداية نظيفة ✓ المصنع يبدأ من أول كتاب ما له ملخص." + gem + (left.length ? ` ما قدرت أمسح: ${left.join("، ")} (يمكن مفتوح في برنامج ثاني).` : ""), !!left.length);
+}
+$("cleanStart").onclick = () => cleanStart(false);
+document.addEventListener("bsum:reset-req", () => cleanStart(true));   // the Gemini panel's button (it asked him already)
 
 // ----------------------------------------------------------- test mode --
 // Makes replies from the book's own text so the whole factory can be tried

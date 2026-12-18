@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.0.1";
+  const VERSION = "3.0.2";
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   const sendEvt = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
 
@@ -36,6 +36,14 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     const beat = () => { const t = +GM_getValue("gem_beat", 0); sendEvt("bsum:beat", String(t ? Date.now() - t : 1e12)); };
     GM_addValueChangeListener("gem_beat", beat);
     setInterval(beat, 5000);
+    // «بداية نظيفة»: the page wipes its work folder and asks us to forget every run
+    document.documentElement.dataset.bsumReset = "1";
+    document.addEventListener("bsum:reset", () => {
+      for (const k of GM_listValues()) if (["bsum_run_v2", "job", "jobfiles", "last"].includes(k) || k.startsWith("prog_")) GM_deleteValue(k);
+      GM_setValue("reset", Date.now());   // the Gemini tab cleans its input box and opens a new chat
+    });
+    // the Gemini panel's «بداية نظيفة» button asks the page to do it
+    GM_addValueChangeListener("reset_req", (name, old, val) => { if (val) sendEvt("bsum:reset-req", String(val)); });
     sendEvt("bsum:ready", VERSION);
     beat();
     return;
@@ -227,6 +235,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   const active = (s) => !!s && ["attach", "needfiles", "run", "limit", "retry", "paused"].includes(s.state);
   const idle = () => !active(st);
   function save(s) {
+    if (!s || s !== st) return;
     GM_setValue(KEY, JSON.stringify(s));
     publish(s);
   }
@@ -305,10 +314,26 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   function attachedCount(names) {
     const box = composer();
     if (!box) return 0;
-    const chips = $$(CHIP, box).filter((c) => !inHistory(c) && !(c.parentElement && c.parentElement.closest(CHIP))).length;
-    const text = box.innerText || "";
-    const byName = (names || []).filter((n) => text.includes(n) || text.includes(n.replace(/\.txt$/, "")) || text.includes(n.slice(-9))).length;
-    return Math.max(chips, removeButtons().length, byName);
+    const ed = editor();
+    // the box's text without what's typed in the message field
+    let text = box.innerText || "";
+    const typed = ed ? ed.innerText || "" : "";
+    if (typed) text = text.split(typed).join(" ");
+    text = text.replace(/\s+/g, " ");
+    // Gemini shortens a long name in the middle ("8_Brain___...of_You - 1"), so a file
+    // counts when the end of its name shows: "You - 1", not followed by another digit.
+    const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const byName = (names || []).filter((n) => {
+      const stem = n.replace(/\.txt$/i, "");
+      return new RegExp(esc(stem.slice(-7)) + "(?!\\d)").test(text);
+    }).length;
+    if (byName) return byName;
+    // each file chip carries a "TXT" label
+    const tags = $$("*", box).filter((e) => !inHistory(e) && !(ed && ed.contains(e)) && !e.children.length && /^txt$/i.test((e.textContent || "").trim())).length;
+    if (tags) return tags;
+    // innermost chip-like elements that hold something (an empty wrapper is not a file)
+    const chips = $$(CHIP, box).filter((c) => !inHistory(c) && !(ed && c.contains(ed)) && !c.querySelector(CHIP) && ((c.textContent || "").trim() || c.querySelector("button, img"))).length;
+    return Math.max(chips, removeButtons().length);
   }
   /** Size of the input box: it grows when a file lands even if we can't count it. */
   const boxSize = () => { const b = composer(); return b ? b.querySelectorAll("*").length : 0; };
@@ -386,7 +411,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   async function tick() {
     heartbeat();
     if (!isOwner()) return paint();
-    if (working) return;
+    if (working || resetting) return;
     working = true;
     try {
       if (st && (st.state === "limit" || st.state === "retry") && Date.now() >= st.until) await resume();
@@ -418,7 +443,18 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (n > MAX_ERRORS) return giveUp(s, `جيميناي يطلع خطأ في الجزء ${s.k} (${why})`);
     return waitUntil(s, "retry", Date.now() + BACKOFF[Math.min(n, BACKOFF.length) - 1] * 60000, why);
   }
+  /** A book that got stuck starts once more from part 1 in a clean new chat
+   *  (files attached again) before it is skipped. */
+  function restartBook(s, why) {
+    if ((s.restarts || 0) >= 1) return false;
+    Object.assign(s, { restarts: (s.restarts || 0) + 1, got: {}, log: [], k: 1, redo: false, tries: {}, errs: {}, attachTries: 0, failSend: 0, busy: 0,
+      phase: "send", state: "attach", chat: "/app", until: null, attachedIn: null });
+    note("علق (" + String(why).slice(0, 100) + "). أبدأ الكتاب من أوله في محادثة نظيفة");
+    save(s);
+    return true;
+  }
   function giveUp(s, why) {
+    if (restartBook(s, why)) return;
     Object.assign(s, { state: "failed", phase: "send" });
     note("تخطيت الكتاب: " + why);
     return save(s);
@@ -446,7 +482,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (!(await newChat(force))) { note("اضغط «محادثة جديدة» في جيميناي، والأداة تكمّل لحالها"); return save(st); }
     await sleep(3000);   // let a new chat settle before adding files
     st.attachTries = (st.attachTries || 0) + 1;
-    if (st.attachTries > 4) { st.state = "needfiles"; note("ما قدرت أرفق الملفات لحالي."); return save(st); }
+    if (st.attachTries > 4) { if (restartBook(st, "ما قدرت أرفق الملفات")) return; st.state = "needfiles"; note("ما قدرت أرفق الملفات لحالي."); return save(st); }
     const part = st.parts[st.k - 1];
     await typeText(st.redo ? part.redo : part.message);   // the message first, then the files
     const r = files ? await attachFiles(files) : "none";
@@ -457,7 +493,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     else if (r === "wrong" && st.attachTries < 4) {
       note("الملفات ما انرفعت صح. أفتح محادثة جديدة وأرفقها من جديد");
       save(st); return attachOnce(true);
-    } else { st.state = "needfiles"; note("ما قدرت أرفق الملفات لحالي."); }
+    } else { if (restartBook(st, "ما قدرت أرفق الملفات")) return; st.state = "needfiles"; note("ما قدرت أرفق الملفات لحالي."); }
     save(st);
   }
 
@@ -535,6 +571,8 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       const r = responses()[s.before];
       const text = captured != null ? captured : (r ? r.innerText : "");
       const j = judge(text, part);
+      // Gemini refused ([[STOP ...]]): asking again in the same chat rarely helps, so start the book clean once
+      if (!j.ok && STOP.test(text || "") && restartBook(s, j.problems.find((x) => x.startsWith("جيميناي وقف")) || "جيميناي وقف")) return;
       if (!j.ok) {
         const n = notice(r, false);
         if (n && n.kind === "limit") return onLimit(s, n.text);
@@ -669,7 +707,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (st && st.state === "needfiles") {
       line("أرفق الملفات بنفسك: اضغط + تحت مربع الكتابة ← «رفع ملفات»، وروح لمجلد المصنع ← «الأجزاء» ← «" + st.stem + "»، واختر الملفات اللي تنتهي بـ ‎- 1.txt‎ إلى ‎- " + st.files.length + ".txt‎ (" + st.files.length + " ملفات). بعدين اضغط «رفعتها، ابدأ».", "margin-top:6px;opacity:.9");
       body.appendChild(btn("أرفقها لحالك مرة ثانية", () => { claim(); st.attachTries = 0; save(st); attachAgain().then(paint); }));
-      body.appendChild(btn("رفعتها، ابدأ", () => { claim(); st.state = "run"; st.chat = location.pathname; note("أبدأ بالجزء " + st.k); save(st); paint(); tick(); }));
+      body.appendChild(btn("رفعتها، ابدأ", () => { claim(); st.state = "run"; st.chat = location.pathname; Object.assign(st, { phase: "send", attachedIn: LOAD, boxWith: boxSize(), countWith: Math.min(attachedCount(st.files), st.files.length), attachTries: 0 }); note("أبدأ بالجزء " + st.k); save(st); paint(); tick(); }));
       body.appendChild(btn("إلغاء الكتاب", () => { st.state = "stopped"; note("انلغى"); save(st); paint(); }));
     }
     if (st && st.log && st.log.length) line(st.log.slice(-3).map((x) => "الجزء " + x.k + (x.redo ? " (إعادة)" : "") + ": " + x.pct + "%").join(" | "), "opacity:.75;margin-top:4px");
@@ -690,10 +728,41 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       body.appendChild(btn("انسخ الردود", () => { navigator.clipboard.writeText(allText(st)); note("نسختها."); paint(); }));
       body.appendChild(btn("إلغاء الكتاب", () => { if (confirm("ألغي هالكتاب؟ المصنع يتخطاه ويكمّل اللي بعده. الأجزاء اللي خلصت باقية.")) { st.state = "stopped"; note("انلغى"); save(st); paint(); } }));
     }
+    const clean = btn("بداية نظيفة", askCleanStart);
+    clean.style.background = "#f6aea9";
+    body.appendChild(clean);
+  }
+
+  // ------------------------------------------------------ clean start --
+  let resetting = false;
+  /** The factory started clean: drop the run, empty the input box, open a new chat. */
+  async function cleanSlate() {
+    if (resetting) return;
+    resetting = true;
+    try {
+      st = null; msg = "بداية نظيفة: أنظّف جيميناي…"; paint();
+      for (let t = 0; t < 30 && working; t++) await sleep(500);   // let a running step end (it can't save any more)
+      st = null;
+      await emptyBox([]);
+      if (edText() && editor()) { editor().focus(); document.execCommand("selectAll", false, null); document.execCommand("delete", false, null); }
+      if (isOwner() || ownerStale()) { claim(); await newChat(true); }
+      note("بداية نظيفة ✓ أنتظر أول كتاب من المصنع.");
+    } finally { resetting = false; }
+    paint();
+    setTimeout(tick, 1000);
+  }
+  async function askCleanStart() {
+    if (!confirm("بداية نظيفة؟ أوقف الشغل، وأمسح ملفات الشغل في «الأجزاء»، وأبدأ من أول كتاب ما له ملخص. كتبك الأصلية والملخصات الجاهزة ما تنمس.")) return;
+    const before = +GM_getValue("reset", 0);
+    GM_setValue("reset_req", Date.now());
+    note("طلبت من صفحة المصنع تبدأ من جديد…"); paint();
+    for (let t = 0; t < 20; t++) { await sleep(500); if (+GM_getValue("reset", 0) !== before) return; }
+    note("صفحة المصنع مو مفتوحة. افتحها واضغط «بداية نظيفة» هناك."); paint();
   }
 
   async function mount() {
     if (!document.body) return setTimeout(mount, 500);
+    GM_addValueChangeListener("reset", () => cleanSlate());
     document.body.appendChild(box);
     heartbeat();
     if (st && isOwner()) {
