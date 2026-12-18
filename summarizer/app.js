@@ -11,24 +11,24 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261218c";
-import { marked } from "./vendor/marked.esm.js?v=20261218c";
-import * as core from "./core.js?v=20261218c";
-import { readBook } from "./pdftext.js?v=20261218c";
-import { findFigures } from "./figures.js?v=20261218c";
-import { buildPdf } from "./pdfbuild.js?v=20261218c";
-import { svgToPng } from "./mathsvg.js?v=20261218c";
-import * as tts from "./tts.js?v=20261218c";
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261218d";
+import { marked } from "./vendor/marked.esm.js?v=20261218d";
+import * as core from "./core.js?v=20261218d";
+import { readBook } from "./pdftext.js?v=20261218d";
+import { findFigures } from "./figures.js?v=20261218d";
+import { buildPdf } from "./pdfbuild.js?v=20261218d";
+import { svgToPng } from "./mathsvg.js?v=20261218d";
+import * as tts from "./tts.js?v=20261218d";
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261218c";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261218d";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
 const IN = "الكتب", FINAL = "الكتب النهائية", WORK = "الأجزاء";
 const STATE = "الحالة.json", REPLIES = "ردود جيميناي.txt", REPORT = "تقرير.txt";
 const GEMINI = "https://gemini.google.com/app";
-const US_VERSION = "2.1";                       // the Gemini script this page expects
+const US_VERSION = "2.2";                       // the Gemini script this page expects
 const BEAT_FRESH = 4 * 60000;                   // a Gemini tab is alive if it spoke within this
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter((k) => k != null)); return e; };

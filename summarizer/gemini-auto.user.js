@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ملخص الكتب - إرسال تلقائي لجيميناي
 // @namespace    book-summarizer
-// @version      2.1
+// @version      2.2
 // @description  يوصل «مصنع الكتب» بجيميناي: محادثة جديدة لكل كتاب، يرفق ملفاته، يرسل الرسائل وحدة ورا الثانية، وإذا خلص الحد ينتظر التجديد ويكمّل. ما ينزّل شيء في التنزيلات.
 // @match        https://gemini.google.com/*
 // @match        https://sult-1.github.io/voice-reader/summarizer/*
@@ -34,7 +34,7 @@
 */
 (function () {
   "use strict";
-  const VERSION = "2.1";
+  const VERSION = "2.2";
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   const sendEvt = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
 
@@ -234,42 +234,113 @@
   }
 
   // --------------------------------------------------------- attaching --
-  // Gemini takes files from its own upload input, a drop, or a paste. We try
-  // each and look for the file names in the page; if none works the user
-  // attaches them from their folder and presses one button.
-  const attached = (names) => { const t = document.body.innerText; return names.filter((n) => t.includes(n) || t.includes(n.replace(/\.txt$/, ""))).length; };
-  async function waitFor(names, ms) {
-    for (let t = 0; t < ms; t += 500) { if (attached(names) >= names.length) return true; await sleep(500); }
-    return attached(names) > 0;
+  // Gemini takes files from its own upload input, a drop, or a paste. Each
+  // book's files go in exactly once: we try one way, and the moment anything
+  // shows up in the input box we stop trying other ways (Gemini shortens long
+  // file names, so the names alone can't tell us it worked). If the box ends
+  // up with the wrong number of files we start over in a fresh chat; nothing
+  // is ever added on top. The first message goes only after uploads end.
+  const inHistory = (e) => !!e.closest("user-query, model-response, #bsum-panel");
+  /** The input box: the part of the page around the text field, below the chat. */
+  function composer() {
+    const ed = editor();
+    if (!ed) return null;
+    let n = ed;
+    for (let i = 0; i < 10 && n.parentElement && n.parentElement !== document.body; i++) {
+      const up = n.parentElement;
+      if (up.querySelector("user-query, model-response, #bsum-panel, nav, [role=navigation]")) break;
+      n = up;
+    }
+    return n;
   }
+  const CHIP = "uploader-file-preview, file-preview, [data-test-id*='file-preview' i], [class*='file-preview' i], [class*='attachment' i], [class*='uploaded-file' i], [data-test-id*='attachment' i]";
+  const REMOVE = /remove|delete|cancel|discard|إزالة|ازالة|احذف|حذف|إلغاء/i;
+  /** The remove buttons of the files waiting in the input box. */
+  function removeButtons() {
+    const box = composer();
+    if (!box) return [];
+    const ed = editor();
+    return $$("button", box).filter((b) => !inHistory(b) && !b.contains(ed) && REMOVE.test(label(b) + " " + iconOf(b)) &&
+      (!!b.closest(CHIP) || /file|ملف|\.txt/i.test(label(b)) || iconOf(b) === "close" || iconOf(b) === "cancel"));
+  }
+  /** How many files sit in the input box now. */
+  function attachedCount(names) {
+    const box = composer();
+    if (!box) return 0;
+    const chips = $$(CHIP, box).filter((c) => !inHistory(c) && !(c.parentElement && c.parentElement.closest(CHIP))).length;
+    const text = box.innerText || "";
+    const byName = (names || []).filter((n) => text.includes(n) || text.includes(n.replace(/\.txt$/, "")) || text.includes(n.slice(-9))).length;
+    return Math.max(chips, removeButtons().length, byName);
+  }
+  /** Size of the input box: it grows when a file lands even if we can't count it. */
+  const boxSize = () => { const b = composer(); return b ? b.querySelectorAll("*").length : 0; };
+  /** Files still uploading in the box. */
+  const uploading = () => {
+    const b = composer();
+    return !!b && $$("mat-progress-spinner, mat-progress-bar, [role=progressbar], [class*='progress' i], [class*='spinner' i], [class*='uploading' i]", b)
+      .some((e) => !inHistory(e) && (typeof e.getClientRects !== "function" || e.getClientRects().length !== 0));
+  };
+  async function emptyBox(names) {
+    for (let t = 0; t < 40 && attachedCount(names) > 0; t++) {
+      const b = removeButtons()[0];
+      if (!b) break;
+      b.click();
+      await sleep(400);
+    }
+    return attachedCount(names) === 0;
+  }
+  /** Wait until the count stops moving and every upload ends. */
+  async function settle(names, want, ms) {
+    let last = -1, same = 0;
+    for (let t = 0; t < ms; t += 1000) {
+      const c = attachedCount(names);
+      same = c === last && !uploading() ? same + 1 : 0;
+      last = c;
+      if (same >= 3 && (c >= want || t > 15000)) return c;
+      await sleep(1000);
+    }
+    return attachedCount(names);
+  }
+  /** "ok", "none" (no way worked) or "wrong" (the box holds the wrong number of files). */
   async function attachFiles(files) {
-    const names = files.map((f) => f.name);
+    const names = files.map((f) => f.name), n = files.length;
     const dt = () => { const d = new DataTransfer(); for (const f of files) d.items.add(new File([f.text], f.name, { type: "text/plain" })); return d; };
     for (let t = 0; t < 30 && !editor(); t++) await sleep(1000);
     const ed = editor();
-    if (!ed) return false;
-    // 1. a file input already in the page
-    const inp = $$("input[type=file]")[0];
-    if (inp) {
-      try { inp.files = dt().files; inp.dispatchEvent(new Event("change", { bubbles: true })); } catch (e) { /* next */ }
-      if (await waitFor(names, 6000)) return waitFor(names, 20000);
+    if (!ed) return "none";
+    if (attachedCount(names) > 0 && !(await emptyBox(names))) return "wrong";
+    const ways = [
+      () => {
+        const inp = $$("input[type=file]").find((i) => !inHistory(i));
+        if (!inp) return false;
+        inp.files = dt().files;
+        inp.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      },
+      async () => {
+        const area = ed.closest("rich-textarea") || ed;
+        const target = area.parentElement || area;
+        const d = dt();
+        for (const type of ["dragenter", "dragover"]) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: d }));
+        await sleep(400);
+        const r = target.getBoundingClientRect();
+        const over = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) || target;
+        over.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: d }));
+        return true;
+      },
+      () => { ed.focus(); ed.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt() })); return true; },
+    ];
+    for (const way of ways) {
+      const size = boxSize();
+      try { if (!(await way())) continue; } catch (e) { continue; }
+      let moved = false;
+      for (let t = 0; t < 10 && !moved; t++) { await sleep(1000); moved = attachedCount(names) > 0 || boxSize() > size + 2 || uploading(); }
+      if (!moved) continue;   // this way did nothing: try the next one
+      // this way worked: never add files on top of it
+      const c = await settle(names, n, 180000);
+      return c === n || (c === 0 && boxSize() > size + 2) ? "ok" : "wrong";   // 0: the files are there but we can't count them
     }
-    // 2. drop on the input box
-    const area = ed.closest("rich-textarea") || ed;
-    const target = area.parentElement || area;
-    try {
-      const d = dt();
-      for (const type of ["dragenter", "dragover"]) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: d }));
-      await sleep(400);
-      const r = target.getBoundingClientRect();
-      const over = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) || target;
-      over.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: d }));
-    } catch (e) { /* next */ }
-    if (await waitFor(names, 6000)) return waitFor(names, 20000);
-    // 3. paste
-    try { ed.focus(); ed.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt() })); } catch (e) { /* give up */ }
-    if (await waitFor(names, 6000)) return waitFor(names, 20000);
-    return false;
+    return "none";
   }
 
   // ------------------------------------------------------------- runner --
@@ -320,15 +391,22 @@
     save(s);
     if (realChat(s.chat)) { location.assign(s.chat); return; }   // reload the chat: clears old notices
     // the chat had not started: the files are still in the box unless the tab reloaded
-    if (attached(s.files) < s.files.length) await attachAgain();
+    if (attachedCount(s.files) !== s.files.length) await attachAgain();
   }
+  /** Put the book's files in an empty input box, once. A box that ends up
+   * wrong is dropped for a fresh chat; after 3 tries the user attaches them. */
   async function attachAgain() {
     let files = null;
     try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
     if (realChat(location.pathname)) { st.chat = "/app"; st.state = "attach"; save(st); location.assign("/app"); return; }
     st.state = "attach"; save(st); paint();
-    if (files && await attachFiles(files)) { st.state = "run"; note("أرفقت الملفات. أكمّل الجزء " + st.k); }
-    else { st.state = "needfiles"; note("ما قدرت أرفق الملفات لحالي."); }
+    const r = files ? await attachFiles(files) : "none";
+    st.attachTries = (st.attachTries || 0) + 1;
+    if (r === "ok") { st.state = "run"; st.attachTries = 0; note("أرفقت " + files.length + " ملفات. أبدأ بالجزء " + st.k); }
+    else if (r === "wrong" && st.attachTries < 3) {
+      note("الملفات ما انرفعت صح. أفتح محادثة جديدة وأرفقها من جديد");
+      st.chat = "/app"; st.state = "attach"; save(st); location.assign("/app"); return;
+    } else { st.state = "needfiles"; note("ما قدرت أرفق الملفات لحالي."); }
     save(st);
   }
 
@@ -341,6 +419,7 @@
       return save(s);
     }
     if (s.phase === "send") {
+      if (!realChat(location.pathname) && uploading()) { note("أنتظر الملفات تخلص رفع"); return save(s); }
       const msg = s.redo ? part.redo : part.message;
       const before = responses().length;
       s.seen = limitLinesNow();
@@ -462,20 +541,8 @@
       state: "attach", got: {}, log: [], chat: location.pathname, started: Date.now() };
     note("أرفق ملفات الكتاب…");
     save(st); paint();
-    if (realChat(location.pathname)) {
-      note("افتح محادثة جديدة في جيميناي، بعدين اضغط «رفعتها، ابدأ».");
-      st.state = "needfiles"; save(st); paint();
-      return;
-    }
-    if (await attachFiles(job.files)) {
-      st.state = "run";
-      note("أرفقت الملفات. أبدأ بالجزء 1");
-      save(st); paint();
-    } else {
-      st.state = "needfiles";
-      note("ما قدرت أرفق الملفات لحالي.");
-      save(st); paint();
-    }
+    await attachAgain();
+    paint();
   }
 
   // ------------------------------------------------------- collect chat --
@@ -535,6 +602,7 @@
     if (st && (st.state === "limit" || st.state === "retry") && st.until) line("باقي " + left(st.until), "margin-top:4px;font-weight:bold");
     if (st && st.state === "needfiles") {
       line("أرفق الملفات بنفسك: اضغط + تحت مربع الكتابة ← «رفع ملفات»، وروح لمجلد المصنع ← «الأجزاء» ← «" + st.stem + "»، واختر الملفات اللي تنتهي بـ ‎- 1.txt‎ إلى ‎- " + st.files.length + ".txt‎ (" + st.files.length + " ملفات). بعدين اضغط «رفعتها، ابدأ».", "margin-top:6px;opacity:.9");
+      body.appendChild(btn("أرفقها لحالك مرة ثانية", () => { claim(); st.attachTries = 0; save(st); attachAgain().then(paint); }));
       body.appendChild(btn("رفعتها، ابدأ", () => { claim(); st.state = "run"; st.chat = location.pathname; note("أبدأ بالجزء " + st.k); save(st); paint(); tick(); }));
       body.appendChild(btn("إلغاء الكتاب", () => { st.state = "stopped"; note("انلغى"); save(st); paint(); }));
     }
@@ -563,6 +631,7 @@
       if (["run", "limit", "retry"].includes(st.state) && realChat(st.chat) && location.pathname !== st.chat && !/bsum=/.test(location.hash)) { location.assign(st.chat); return; }
       if (st.state === "attach" && !realChat(location.pathname)) { paint(); await attachAgain(); }
       else if (st.state === "attach") { st.state = "needfiles"; save(st); }
+      else if (st.state === "needfiles" && !st.autoAgain && !Object.keys(st.got || {}).length) { st.autoAgain = true; st.attachTries = 0; save(st); paint(); await attachAgain(); }
     }
     paint();
     const job = await takeJob();
