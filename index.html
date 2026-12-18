@@ -170,7 +170,7 @@ textarea{min-height:140px;resize:vertical;direction:ltr;text-align:left}
 
 <script>
 const $=id=>document.getElementById(id);
-const CDN='https://cdnjs.cloudflare.com/ajax/libs/',PDFV=CDN+'pdf.js/3.11.174/',MAX=5,CPP=1800;
+const CDN='https://cdnjs.cloudflare.com/ajax/libs/',PDFV=CDN+'pdf.js/3.11.174/',MAX=30,CPP=1800;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ar=n=>Number(n).toLocaleString('ar');
 let toastT;function toast(m,ms){let t=document.querySelector('.toast');if(!t){t=document.createElement('div');t.className='toast';t.setAttribute('role','status');document.body.append(t)}t.textContent=m;t.classList.remove('hide');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.add('hide'),ms||4000)}
@@ -183,6 +183,10 @@ const iget=k=>tx('readonly',s=>s.get(k)),iput=(k,v)=>tx('readwrite',s=>s.put(v,k
 let books=[];try{books=JSON.parse(localStorage.getItem('vr2.books')||'[]')}catch(e){}
 const byId=id=>books.find(b=>b.id===id);
 function persist(){try{localStorage.setItem('vr2.books',JSON.stringify(books))}catch(e){}}
+/* The book factory (same site) can put a finished book on the shelf while this page is open: take any new ones. */
+addEventListener('storage',e=>{if(e.key!=='vr2.books')return;let n=[];try{n=JSON.parse(e.newValue||'[]')}catch(x){return}
+  const add=n.filter(x=>!byId(x.id));if(!add.length)return;books.push(...add);persist();drawShelf()});
+const numOfTitle=t=>{const m=/^\s*(\d+)/.exec(t||'');return m?+m[1]:Infinity};
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 
 /* ---------- tabs ---------- */
@@ -203,7 +207,7 @@ const pageOf=off=>bs(pages,off,x=>x);
 function autoPages(t){const p=[0];let x=CPP;while(x<t.length){const s=t.indexOf(' ',x);if(s<0)break;p.push(s+1);x=s+CPP}return p}
 
 function drawShelf(){const s=$('shelf');
-  s.innerHTML=books.slice().sort((a,b)=>b.updated-a.updated).map(b=>`<button class="slot${book&&b.id===book.id?' on':''}" data-id="${b.id}"><b>${esc(b.title)}</b><small>${pct(b)}٪${b.dur?' · '+hms(b.dur):''}</small><span class="bar"><i style="width:${pct(b)}%"></i></span></button>`).join('')
+  s.innerHTML=books.slice().sort((a,b)=>numOfTitle(a.title)-numOfTitle(b.title)||(numOfTitle(a.title)<Infinity?a.title.localeCompare(b.title):b.updated-a.updated)).map(b=>`<button class="slot${book&&b.id===book.id?' on':''}" data-id="${b.id}"><b>${esc(b.title)}</b><small>${pct(b)}٪${b.dur?' · '+hms(b.dur):''}</small><span class="bar"><i style="width:${pct(b)}%"></i></span></button>`).join('')
    +(books.length&&books.length<MAX?`<button class="slot add" id="sAdd">+ افتح كتاب صوتي<br><small>${ar(books.length)} من ${ar(MAX)}</small></button>`:'');
   s.querySelectorAll('[data-id]').forEach(el=>el.onclick=()=>openBook(el.dataset.id));
   if($('sAdd'))$('sAdd').onclick=()=>$('fOpen').click();
@@ -217,12 +221,12 @@ async function addFile(f){$('lErr').textContent='';
     const n=new DataView(h.buffer).getUint32(4,true);const j=JSON.parse(await f.slice(8,8+n).text());
     const fp=j.text.length+':'+j.pairs.length+':'+j.title;const old=books.find(b=>b.fp===fp);
     if(old){toast('هذا الكتاب موجود عندك، كمّل من مكانك');return openBook(old.id)}
-    if(books.length>=MAX)throw new Error('الرف مليان (٥ كتب). افتح كتاب واضغط "إزالة" عشان تفضّي مكان.');
+    if(books.length>=MAX)throw new Error(`الرف مليان (${ar(MAX)} كتاب). افتح كتاب واضغط "إزالة" عشان تفضّي مكان.`);
     toast('أحفظ الكتاب بجوالك…',60000);
     const id='b'+Date.now().toString(36);
     await iput(id,{text:j.text,pages:j.pages,pairs:j.pairs,audio:new Blob([f.slice(8+n)],{type:'audio/mpeg'})});
     const est=f.size-8-n;
-    books.push({id,title:j.title||f.name.replace(/\.vrbook$/i,''),fp,len:j.text.length,pos:0,rate:1,dur:est*8/((j.kbps||32)*1000),updated:Date.now()});persist();
+    const fname=f.name.replace(/\.vrbook$/i,'');books.push({id,title:/^\s*\d/.test(fname)?fname:(j.title||fname),fp,len:j.text.length,pos:0,rate:1,dur:est*8/((j.kbps||32)*1000),updated:Date.now()});persist();
     toast('جاهز ✓',1500);openBook(id)}
   catch(x){$('lErr').textContent=x.message||'ما قدرت أفتح الملف';toast(x.message||'ما قدرت أفتح الملف',6000)}}
 

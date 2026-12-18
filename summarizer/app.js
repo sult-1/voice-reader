@@ -11,17 +11,17 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261218j";
-import { marked } from "./vendor/marked.esm.js?v=20261218j";
-import * as core from "./core.js?v=20261218j";
-import { readBook } from "./pdftext.js?v=20261218j";
-import { findFigures } from "./figures.js?v=20261218j";
-import { buildPdf } from "./pdfbuild.js?v=20261218j";
-import { svgToPng } from "./mathsvg.js?v=20261218j";
-import * as tts from "./tts.js?v=20261218j";
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261218k";
+import { marked } from "./vendor/marked.esm.js?v=20261218k";
+import * as core from "./core.js?v=20261218k";
+import { readBook } from "./pdftext.js?v=20261218k";
+import { findFigures } from "./figures.js?v=20261218k";
+import { buildPdf } from "./pdfbuild.js?v=20261218k";
+import { svgToPng } from "./mathsvg.js?v=20261218k";
+import * as tts from "./tts.js?v=20261218k";
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261218j";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261218k";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -93,7 +93,7 @@ async function paintFolder() {
   const s = await folderStatus();
   const txt = $("folderState");
   for (const b of ["pickFolder", "allowFolder", "changeFolder"]) $(b).classList.add("hide");
-  for (const p of ["factoryPanel", "queuePanel"]) $(p).classList.toggle("hide", s !== "ok");
+  for (const p of ["factoryPanel", "queuePanel", "drivePanel"]) $(p).classList.toggle("hide", s !== "ok");
   if (s === "unsupported") {
     txt.className = "bad";
     txt.textContent = "هالمتصفح ما يقدر يحفظ في مجلد على جهازك. افتح الصفحة في Chrome على الكمبيوتر.";
@@ -112,6 +112,8 @@ async function paintFolder() {
     if (!TEST) $("changeFolder").classList.remove("hide");
     await sub(root, IN); await sub(root, FINAL); await sub(root, WORK);
     await paintQueue();
+    await paintDrive();
+    libraryBackfill().then(syncDrive).catch((e) => console.error(e));
   }
   return s;
 }
@@ -452,6 +454,7 @@ async function build(stem) {
     { title: stem + core.SHORT_SUFFIX, parts, figures, edges: core.edgeWords(book), overview, rtl, toc });
   const name = stem + core.SHORT_SUFFIX + ".pdf";
   await write(await sub(root, FINAL), name, bytes);
+  syncDrive();
   const missing = parts.filter((p) => !p.clean).map((p) => p.index);
   const lines = [
     `الملخص: ${FINAL}/${name}`, `الصفحات: ${report.pages}`,
@@ -497,7 +500,139 @@ async function makeAudio(stem) {
   await kv("audio", null);
   await update(stem, (s) => { s.status = "done"; s.audioMB = +(blob.size / 1048576).toFixed(1); });
   setLive(stem, null);
+  libraryBackfill().then(syncDrive).catch((e) => console.error(e));
 }
+
+// ------------------------------------------------------------ delivery --
+// Finished books go two places, names untouched:
+//  1. a copy in Google Drive: <picked folder>/«ملخص الكتب»/«الكتب النهائية»/,
+//     through the "Google Drive for desktop" folder on this computer;
+//  2. the audio onto the voice reader's shelf on this computer (same site,
+//     so the same IndexedDB "vr2" and localStorage "vr2.books" it uses).
+const DRIVE_TOP = "ملخص الكتب", LIB_MAX = 30, finished = (n) => / Short\.(pdf|vrbook)$/i.test(n);
+let drive = null;
+async function driveStatus() {
+  if (TEST) { drive = await sub(await navigator.storage.getDirectory(), "درايف-تجربة"); return "ok"; }
+  if (!window.showDirectoryPicker) return "unsupported";
+  const h = await kv("drive").catch(() => null);
+  if (!h) return "none";
+  drive = h;
+  return (await h.queryPermission({ mode: "readwrite" })) === "granted" ? "ok" : "ask";
+}
+async function driveDest() {
+  const top = drive.name === DRIVE_TOP ? drive : await sub(drive, DRIVE_TOP);
+  return sub(top, FINAL);
+}
+function driveNote(t, bad = false) { const n = $("driveNote"); n.textContent = t || ""; n.className = bad ? "bad" : "muted"; }
+async function paintDrive() {
+  const s = await driveStatus(), txt = $("driveState");
+  for (const b of ["pickDrive", "allowDrive", "changeDrive"]) $(b).classList.add("hide");
+  if (s === "none") {
+    txt.className = "muted";
+    txt.textContent = `عشان توصل الكتب لجوالك: ثبّت برنامج Google Drive للكمبيوتر وسجّل دخول، وبعدين اختر هنا «My Drive» من قرص الدرايف (غالباً G:). أسوي فيه «${DRIVE_TOP}» وداخله «${FINAL}»، وأنسخ له كل كتاب يخلص بنفس اسمه.`;
+    $("pickDrive").classList.remove("hide");
+  } else if (s === "ask") {
+    txt.className = "muted";
+    txt.textContent = `المتصفح يبي إذنك مرة ثانية لمجلد الدرايف «${drive.name}». الكتب تنتظر لين تسمح.`;
+    $("allowDrive").classList.remove("hide"); $("changeDrive").classList.remove("hide");
+  } else if (s === "ok") {
+    txt.className = "ok";
+    txt.textContent = (drive.name === DRIVE_TOP ? `الدرايف: «${DRIVE_TOP}»` : `الدرايف: «${drive.name}/${DRIVE_TOP}»`) + ` ✓ الكتب تنسخ لـ«${FINAL}» داخله.`;
+    if (!TEST) $("changeDrive").classList.remove("hide");
+  } else txt.textContent = "";
+  return s;
+}
+async function pickDrive() {
+  try {
+    const h = await window.showDirectoryPicker({ id: "bsumdrive", mode: "readwrite" });
+    await kv("drive", h);
+  } catch (e) {
+    if (e.name !== "AbortError") driveNote("ما قدرت أفتح هالمجلد: " + e.message + ". اختر «My Drive» نفسه أو مجلد داخله، مو القرص كله.", true);
+  }
+  if ((await paintDrive()) === "ok") syncDrive();
+}
+$("pickDrive").onclick = pickDrive;
+$("changeDrive").onclick = pickDrive;
+$("allowDrive").onclick = async () => { await drive.requestPermission({ mode: "readwrite" }); if ((await paintDrive()) === "ok") syncDrive(); };
+
+let syncing = null;
+function syncDrive() {
+  if (!syncing) syncing = copyToDrive().catch((e) => { console.error(e); driveNote("ما قدرت أنسخ للدرايف: " + ((e && e.message) || e) + ". أحاول مرة ثانية بعد شوي.", true); }).finally(() => { syncing = null; });
+  return syncing;
+}
+async function copyToDrive() {
+  if (!root || (await driveStatus()) !== "ok") return;
+  const fin = await sub(root, FINAL), dest = await driveDest();
+  const names = [];
+  for await (const [name, h] of fin.entries()) if (h.kind === "file" && finished(name)) names.push(name);
+  names.sort((a, b) => numOf(a) - numOf(b) || a.localeCompare(b, undefined, { numeric: true }));  // PDF before its audio
+  let copied = 0;
+  for (const name of names) {
+    const f = await read(fin, name);
+    let have = -1;
+    try { have = (await read(dest, name)).size; } catch (e) { /* not there yet */ }
+    if (have === f.size) continue;
+    driveNote(`أنسخ للدرايف: ${name}…`);
+    await write(dest, name, f);
+    copied++;
+  }
+  const count = names.length;
+  driveNote(count ? `ملفات الكتب في الدرايف: ${count}${copied ? ` (نسخت الحين ${copied})` : ""}. آخر مرة شيّكت: ${new Date().toLocaleTimeString("ar", { hour: "numeric", minute: "2-digit" })}` : "ما فيه كتب خلصت للحين.");
+}
+setInterval(() => { if (root) syncDrive(); }, 10 * 60000);
+
+function readerDb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open("vr2", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("b");
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+const shelf = () => { try { return JSON.parse(localStorage.getItem("vr2.books") || "[]"); } catch (e) { return []; } };
+/** Puts one .vrbook on the voice reader's shelf, titled by its file name. */
+async function addToReader(name, file) {
+  const h = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+  if (!(h[0] === 86 && h[1] === 82 && h[2] === 66 && h[3] === 49)) return "bad";
+  const n = new DataView(h.buffer).getUint32(4, true);
+  const j = JSON.parse(await file.slice(8, 8 + n).text());
+  const fp = j.text.length + ":" + j.pairs.length + ":" + j.title;
+  if (shelf().some((b) => b.fp === fp)) return "have";
+  if (shelf().length >= LIB_MAX) return "full";
+  const id = "b" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  const db = await readerDb();
+  try {
+    await new Promise((res, rej) => {
+      const t = db.transaction("b", "readwrite");
+      t.objectStore("b").put({ text: j.text, pages: j.pages, pairs: j.pairs, audio: new Blob([file.slice(8 + n)], { type: "audio/mpeg" }) }, id);
+      t.oncomplete = res; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+    });
+  } finally { db.close(); }
+  const books = shelf();                       // read again right before writing: the reader may have saved meanwhile
+  books.push({ id, title: name.replace(/\.vrbook$/i, ""), fp, len: j.text.length, pos: 0, rate: 1, dur: (file.size - 8 - n) * 8 / ((j.kbps || 32) * 1000), updated: Date.now() });
+  localStorage.setItem("vr2.books", JSON.stringify(books));
+  return "added";
+}
+/** Adds every finished audio that never went on the shelf. A book he removed
+ *  from the shelf himself is not added again. */
+let shelving = null;
+function libraryBackfill() {
+  if (!shelving) shelving = (async () => {
+    if (!root || NO_AUDIO) return;
+    const fin = await sub(root, FINAL), done = new Set((await kv("shelved").catch(() => null)) || []);
+    const names = [];
+    for await (const [name, h] of fin.entries()) if (h.kind === "file" && /\.vrbook$/i.test(name) && !done.has(name)) names.push(name);
+    names.sort((a, b) => numOf(a) - numOf(b) || a.localeCompare(b, undefined, { numeric: true }));
+    for (const name of names) {
+      const r = await addToReader(name, await read(fin, name));
+      if (r === "full") { say(`رف القارئ الصوتي مليان (${LIB_MAX} كتاب)، ما أضفت «${name}». شيل كتاب من القارئ وأضيفه.`, true); break; }
+      done.add(name);
+      await kv("shelved", [...done]);
+    }
+  })().finally(() => { shelving = null; });
+  return shelving;
+}
+if (TEST) window.__bsumDeliver = { addToReader, syncDrive, libraryBackfill };
 
 // -------------------------------------------------------------- factory --
 let factoryOn = false, lanes = 0, waiters = [];
