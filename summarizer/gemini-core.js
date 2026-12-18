@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.0";
+  const VERSION = "3.0.1";
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   const sendEvt = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
 
@@ -213,8 +213,11 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (!h) problems.push("ما فيه سطر بداية الجزء");
     else if (+h[1] !== part.index) problems.push("رقم الجزء غلط (" + h[1] + ")");
     if (!TAIL.test(text || "")) problems.push("ما فيه سطر النهاية");
-    if (STOP.test(text || "")) problems.push("جيميناي وقف");
+    const said = (t) => String(t).replace(/\s+/g, " ").trim().slice(0, 160);
+    const stop = /\[\[\s*STOP\s*:?([\s\S]*?)(?:\]\]|$)/i.exec(text || "");
+    if (stop) problems.push("جيميناي وقف وقال: «" + said(stop[1]) + "»");
     if (w < part.target * MIN_SHARE) problems.push("قصير: " + w + " من " + part.target + " كلمة");
+    if (!stop && !h && w < 300 && (text || "").trim()) problems.push("رد جيميناي: «" + said(text) + "»");
     return { ok: problems.length === 0, words: w, problems, pct: Math.round(100 * w / Math.max(1, part.target)) };
   }
 
