@@ -11,17 +11,17 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261218i";
-import { marked } from "./vendor/marked.esm.js?v=20261218i";
-import * as core from "./core.js?v=20261218i";
-import { readBook } from "./pdftext.js?v=20261218i";
-import { findFigures } from "./figures.js?v=20261218i";
-import { buildPdf } from "./pdfbuild.js?v=20261218i";
-import { svgToPng } from "./mathsvg.js?v=20261218i";
-import * as tts from "./tts.js?v=20261218i";
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261218j";
+import { marked } from "./vendor/marked.esm.js?v=20261218j";
+import * as core from "./core.js?v=20261218j";
+import { readBook } from "./pdftext.js?v=20261218j";
+import { findFigures } from "./figures.js?v=20261218j";
+import { buildPdf } from "./pdfbuild.js?v=20261218j";
+import { svgToPng } from "./mathsvg.js?v=20261218j";
+import * as tts from "./tts.js?v=20261218j";
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261218i";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261218j";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";

@@ -60,8 +60,9 @@ export function chunk(t) {
 export const isArabic = (t) => { const s = t.slice(0, 4000); return (s.match(/[\u0600-\u06FF]/g) || []).length > (s.match(/[A-Za-z]/g) || []).length; };
 
 // ------------------------------------------------------------ engines --
-export const gameMode = () => { try { return localStorage.getItem("vr2.game") !== "0"; } catch (e) { return true; } };
-export const setGameMode = (on) => { try { localStorage.setItem("vr2.game", on ? "1" : "0"); } catch (e) { /* ignore */ } };
+// the factory's own switch, on unless turned off here (the voice reader keeps its own)
+export const gameMode = () => { try { return localStorage.getItem("bsum.game") !== "0"; } catch (e) { return true; } };
+export const setGameMode = (on) => { try { localStorage.setItem("bsum.game", on ? "1" : "0"); } catch (e) { /* ignore */ } };
 
 const WSRC = (th) => `import {KokoroTTS} from "${KURL}";let tts=null;
 try{Object.defineProperty(self.navigator,'hardwareConcurrency',{get:()=>${th * 2}})}catch(e){}

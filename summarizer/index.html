@@ -38,8 +38,8 @@ ol{margin:6px 0;padding-inline-start:22px}
 .test{background:#fff3cd;color:#5c4400;border-radius:10px;padding:6px 10px;font-size:14px}
 </style>
 <script>if(!window.crossOriginIsolated&&'serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('../coi.js').then(r=>{if(sessionStorage.getItem('coi'))return;sessionStorage.setItem('coi','1');if(navigator.serviceWorker.controller)location.reload();else navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload())}).catch(()=>{})}</script>
-<script src="vendor/pdf-lib.min.js?v=20261218i"></script>
-<script src="vendor/fontkit.umd.min.js?v=20261218i"></script>
+<script src="vendor/pdf-lib.min.js?v=20261218j"></script>
+<script src="vendor/fontkit.umd.min.js?v=20261218j"></script>
 </head>
 <body>
 <div id="loadFail" class="panel hide" style="background:#fde8e8;color:#7a1010;margin:12px auto;max-width:780px"></div>
@@ -77,7 +77,7 @@ ol{margin:6px 0;padding-inline-start:22px}
       <button id="openGemini" class="primary hide">افتح جيميناي</button>
       <button id="cleanStart" title="يوقف الشغل، يمسح ملفات الشغل في «الأجزاء»، وينظّف جيميناي، ويبدأ من أول كتاب ما له ملخص">بداية نظيفة</button>
     </div>
-    <label class="row muted"><input type="checkbox" id="game"> وضع الألعاب للصوت (نفس إعداد القارئ الصوتي: يخفّف الضغط على كرت الشاشة)</label>
+    <label class="row muted"><input type="checkbox" id="game"> وضع الألعاب للصوت (أسرع، وشغّال من البداية)</label>
     <div class="drop" id="drop" style="margin-top:10px">أضف كتب: اضغط هنا واختر ملفات PDF، أو اسحبها هنا. تنحط في مجلد «الكتب» (أو حطها هناك بنفسك).</div>
     <input type="file" id="bookInput" accept="application/pdf,.pdf" multiple class="hide">
     <div id="log" class="muted"></div>
@@ -106,6 +106,6 @@ addEventListener('error',function(e){window.__bsumFail(e.error||e.message)});
 addEventListener('unhandledrejection',function(e){window.__bsumFail(e.reason)});
 setTimeout(function(){if(!window.__bsumOK)window.__bsumFail('ما اشتغل الكود بعد 20 ثانية')},20000);
 </script>
-<script type="module">import("./app.js?v=20261218i").catch(function(e){window.__bsumFail(e)})</script>
+<script type="module">import("./app.js?v=20261218j").catch(function(e){window.__bsumFail(e)})</script>
 </body>
 </html>

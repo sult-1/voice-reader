@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.0.3";
+  const VERSION = "3.0.4";
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   const sendEvt = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
 
@@ -29,13 +29,13 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   // plain timer still backs each wait, so nothing hangs if the worker can't run.
   const NATIVE_T = window.setTimeout.bind(window);
   let worker = null, seq = 0;
-  const due = new Map();
+  const due = new Map();   // id -> { at, run }
   try {
     const code = "onmessage=function(e){var d=e.data;setTimeout(function(){postMessage(d[0])},d[1])}";
     let url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
     try { if (window.trustedTypes && window.trustedTypes.createPolicy) url = window.trustedTypes.createPolicy("bsum-timer", { createScriptURL: (u) => u }).createScriptURL(url); } catch (e) { /* plain url */ }
     const w = new Worker(url);
-    w.onmessage = (e) => { if (e.data === 0) { worker = w; return; } const f = due.get(e.data); if (f) { due.delete(e.data); f(); } };
+    w.onmessage = (e) => { if (e.data === 0) { worker = w; return; } const f = due.get(e.data); if (f) f.run(); };
     w.onerror = () => { worker = null; };
     w.postMessage([0, 0]);   // the worker answers: from now on it keeps time
   } catch (e) { worker = null; }
@@ -44,10 +44,13 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     let done = false;
     const run = () => { if (done) return; done = true; due.delete(id); fn(); };
     const id = ++seq;
+    due.set(id, { at: Date.now() + (ms || 0), run });
     NATIVE_T(run, ms);
-    if (worker) { due.set(id, run); worker.postMessage([id, ms || 0]); }
+    if (worker) worker.postMessage([id, ms || 0]);
     return id;
   }
+  /** Run every wait whose time has come (a pulse from the factory page calls this). */
+  function fireDue() { const now = Date.now(); for (const f of [...due.values()]) if (f.at <= now) f.run(); }
   function setInterval(fn, ms) {
     const loop = () => { setTimeout(loop, ms); try { fn(); } catch (e) { console.error(e); } };
     setTimeout(loop, ms);
@@ -67,6 +70,10 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     const beat = () => { const t = +GM_getValue("gem_beat", 0); sendEvt("bsum:beat", String(t ? Date.now() - t : 1e12)); };
     GM_addValueChangeListener("gem_beat", beat);
     setInterval(beat, 5000);
+    // The pulse: a Gemini tab in the background or behind other windows gets its
+    // timers slowed by Chrome, but a stored value changing still reaches it at once.
+    // This page keeps time in a worker and changes "pulse" every 2 seconds.
+    setInterval(() => { const t = +GM_getValue("gem_beat", 0); if (t && Date.now() - t < 10 * 60000) GM_setValue("pulse", Date.now()); }, 2000);
     // «بداية نظيفة»: the page wipes its work folder and asks us to forget every run
     document.documentElement.dataset.bsumReset = "1";
     document.addEventListener("bsum:reset", () => {
@@ -534,6 +541,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   // ------------------------------------------------------------- runner --
   let working = false;
   async function tick() {
+    lastTick = Date.now();
     heartbeat();
     if (!isOwner()) return paint();
     if (working || resetting) return;
@@ -895,9 +903,12 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     note("صفحة المصنع مو مفتوحة. افتحها واضغط «بداية نظيفة» هناك."); paint();
   }
 
+  let lastTick = 0;
   async function mount() {
     if (!document.body) return setTimeout(mount, 500);
     GM_addValueChangeListener("reset", () => cleanSlate());
+    // a pulse from the factory page: due waits run, and the work moves on even when Chrome slows this tab
+    GM_addValueChangeListener("pulse", () => { fireDue(); if (Date.now() - lastTick > TICK_MS + 1000) tick(); });
     document.body.appendChild(box);
     heartbeat();
     if (st && isOwner()) {
