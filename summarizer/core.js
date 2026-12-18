@@ -355,19 +355,34 @@ export function partLine(p) {
   return `الجزء ${p.index}: صفحات ${p.start + 1}-${p.end + 1}${where}${gap}، حوالي ${fmt(p.words)} كلمة (${p.pct}% من صفحاته). أول سطر ${first} وآخر سطر ${last}`;
 }
 
+/** Parts written in one Gemini chat. A long chat gets slow and freezes, so
+ *  after this many parts the userscript opens a new chat, attaches only the
+ *  files that hold the next parts' pages, and sends that part's "fresh" message. */
+export const CHAT_PARTS = 4;
+
 /** The messages the userscript sends, one per part, and a redo for each. */
 export function messages(stem, plan, total, nFiles, cfg = CONFIG) {
-  const book = nFiles > 1 ? `الملفات ${nFiles} المرفقة` : "الملف المرفق";
+  const book = "الملفات المرفقة";
   const first = [
     `${book} كتاب واحد (${stem}) بالترتيب، وكل صفحة تبدأ بسطر === PAGE رقمها ===.`,
     `لخّص الكتاب على ${plan.length} أجزاء، جزء في كل رد، كنص فقط.`,
     `الملخص كله حوالي ${fmt(total)} كلمة (${Math.round(cfg.ratio * 100)}% من الكتاب). الخطة:`,
     ...plan.map(partLine), "", RULES, "", "اكتب الحين الجزء 1 فقط ووقف.",
   ].join("\n");
+  const fresh = (k) => {
+    const ps = plan.slice(k - 1, k - 1 + CHAT_PARTS), last = k - 1 + ps.length;
+    return [
+      `الملفات المرفقة صفحات من كتاب واحد (${stem}) بالترتيب، فيها الصفحات اللي تحتاجها لهالأجزاء، وكل صفحة تبدأ بسطر === PAGE رقمها ===.`,
+      `الكتاب ملخص على ${plan.length} أجزاء، جزء في كل رد، كنص فقط. ` +
+        (k > 1 ? `الأجزاء 1 إلى ${k - 1} خلصت في محادثة ثانية، وهنا نكتب الأجزاء ${k} إلى ${last}.` : `هنا نكتب الأجزاء 1 إلى ${last}.`),
+      "خطة هالأجزاء:", ...ps.map(partLine), "", RULES, "", `اكتب الحين الجزء ${k} فقط ووقف.`,
+    ].join("\n");
+  };
   return plan.map((p) => {
     const min = fmt(Math.floor(p.words * 0.9));
     return {
       index: p.index, target: p.words, pct: p.pct,
+      pages: [p.start + 1, p.end + 1], chatParts: CHAT_PARTS, fresh: fresh(p.index),
       message: p.index === 1 ? first
         : `نفس الكتاب المرفق (${stem}، ${book} بالترتيب). اكتب ${partLine(p)}. بس هذي الصفحات، ولا تنزل عن ${min} كلمة. نفس الشروط: ${SHORT_RULES}.`,
       redo: `ردك على الجزء ${p.index} طلع أقصر من المطلوب أو ناقص. نفس الكتاب المرفق (${stem}، ${book} بالترتيب). ` +

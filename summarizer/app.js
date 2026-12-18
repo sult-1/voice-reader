@@ -11,17 +11,17 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261218k";
-import { marked } from "./vendor/marked.esm.js?v=20261218k";
-import * as core from "./core.js?v=20261218k";
-import { readBook } from "./pdftext.js?v=20261218k";
-import { findFigures } from "./figures.js?v=20261218k";
-import { buildPdf } from "./pdfbuild.js?v=20261218k";
-import { svgToPng } from "./mathsvg.js?v=20261218k";
-import * as tts from "./tts.js?v=20261218k";
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261218l";
+import { marked } from "./vendor/marked.esm.js?v=20261218l";
+import * as core from "./core.js?v=20261218l";
+import { readBook } from "./pdftext.js?v=20261218l";
+import { findFigures } from "./figures.js?v=20261218l";
+import { buildPdf } from "./pdfbuild.js?v=20261218l";
+import { svgToPng } from "./mathsvg.js?v=20261218l";
+import * as tts from "./tts.js?v=20261218l";
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261218k";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261218l";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -113,6 +113,7 @@ async function paintFolder() {
     await sub(root, IN); await sub(root, FINAL); await sub(root, WORK);
     await paintQueue();
     await paintDrive();
+    upgradeRunning().catch(console.error);
     libraryBackfill().then(syncDrive).catch((e) => console.error(e));
   }
   return s;
@@ -304,7 +305,18 @@ function paintBridge() {
   $("bridgeInstall").classList.toggle("hide", !!bridge && !older(bridge, US_VERSION));
 }
 const fire = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
-document.addEventListener("bsum:ready", (e) => { bridge = e.detail || "2"; paintBridge(); fire("bsum:pull", ""); poke(); });
+document.addEventListener("bsum:ready", (e) => { bridge = e.detail || "2"; paintBridge(); fire("bsum:pull", ""); poke(); upgradeRunning().catch(console.error); });
+/** A book already in Gemini from before «a new chat every few parts» gets the new messages. */
+async function upgradeRunning() {
+  if (!root || !bridge || older(bridge, "3.0.5")) return;
+  for (const b of await queue()) {
+    const s = b.s;
+    if (!s || s.status !== "gemini" || !s.job || !s.plan || !s.msgs || (s.msgs[0] && s.msgs[0].fresh)) continue;
+    const msgs = core.messages(s.stem, s.plan, s.total, (s.files || []).length);
+    await update(s.stem, (x) => { x.msgs = msgs; });
+    fire("bsum:parts", { id: s.job, parts: msgs });
+  }
+}
 document.addEventListener("bsum:beat", (e) => {
   const was = geminiAlive();
   beatAt = Date.now() - (+e.detail || 0);
@@ -327,8 +339,9 @@ async function sendToGemini(stem) {
   const files = [];
   for (const name of s.files) files.push({ name, text: await readText(dir, name) });
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  await update(stem, (x) => { Object.assign(x, { job: id, status: "gemini", got: {}, gem: { state: "queued", t: Date.now() }, note: "" }); });
-  fire("bsum:send", { id, stem, parts: s.msgs, files, created: Date.now(), auto: true });
+  const msgs = core.messages(stem, s.plan, s.total, s.files.length);   // always the current wording
+  await update(stem, (x) => { Object.assign(x, { job: id, status: "gemini", got: {}, gem: { state: "queued", t: Date.now() }, note: "", msgs }); });
+  fire("bsum:send", { id, stem, parts: msgs, files, created: Date.now(), auto: true });
 }
 
 const savedSig = new Map();

@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.0.4";
+  const VERSION = "3.0.5";
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   const sendEvt = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
 
@@ -64,6 +64,8 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       const job = JSON.parse(e.detail);
       GM_setValue("job", JSON.stringify(job));
     });
+    // new messages for a book already running (a new chat every few parts)
+    document.addEventListener("bsum:parts", (e) => { GM_setValue("parts_upd", e.detail); });
     document.addEventListener("bsum:pull", () => { for (const k of GM_listValues()) if (k.startsWith("prog_")) push(k.slice(5)); });
     document.addEventListener("bsum:forget", (e) => { GM_deleteValue("prog_" + e.detail); });
     GM_addValueChangeListener("last", (name, old, val) => { if (val) push(String(val).split("|")[0]); });
@@ -547,6 +549,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (working || resetting) return;
     working = true;
     try {
+      takePartsUpdate();
       if (st && (st.state === "limit" || st.state === "retry") && Date.now() >= st.until) await resume();
       else if (st && st.state === "run") await step();
       else if (st && st.state === "attach") await attachAgain();
@@ -580,7 +583,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
    *  (files attached again) before it is skipped. */
   function restartBook(s, why) {
     if ((s.restarts || 0) >= 1) return false;
-    Object.assign(s, { restarts: (s.restarts || 0) + 1, got: {}, log: [], k: 1, redo: false, tries: {}, errs: {}, attachTries: 0, failSend: 0, failSince: null, busy: 0, busySince: null,
+    Object.assign(s, { restarts: (s.restarts || 0) + 1, got: {}, log: [], k: 1, chatStart: 1, redo: false, tries: {}, errs: {}, attachTries: 0, failSend: 0, failSince: null, busy: 0, busySince: null,
       phase: "send", state: "attach", chat: "/app", until: null, attachedIn: null });
     note("علق (" + String(why).slice(0, 100) + "). أبدأ الكتاب من أوله في محادثة نظيفة");
     save(s);
@@ -603,6 +606,42 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   /** Put the book's files in an empty input box, once. A box that ends up
    * wrong is dropped for a fresh chat; after 3 tries the user attaches them. */
   let attaching = false;
+  /** A long chat gets slow and freezes, so each chat writes a few parts only:
+   *  the first part of a chat goes with its "fresh" message (plan of these
+   *  parts + full rules), and only the files that hold their pages go along. */
+  const chatParts = (s) => (s.parts[0] && s.parts[0].fresh && s.parts[0].chatParts) || 0;
+  function msgFor(s, part) {
+    if (part.fresh && chatParts(s) && !realChat(s.chat) && s.k === (s.chatStart || 1)) return part.fresh;
+    return s.redo ? part.redo : part.message;
+  }
+  function pageSpan(text) {
+    let a = Infinity, b = -Infinity;
+    for (const m of String(text).matchAll(/=== PAGE (\d+) ===/g)) { a = Math.min(a, +m[1]); b = Math.max(b, +m[1]); }
+    return [a, b];
+  }
+  /** The files this chat needs, from the stored book files. */
+  function chatFiles(s, files) {
+    const cp = chatParts(s);
+    if (!cp || !files) return files;
+    const k = s.chatStart || 1, a = s.parts[k - 1], z = s.parts[Math.min(k + cp - 1, s.parts.length) - 1];
+    if (!a || !a.pages || !z || !z.pages) return files;
+    const from = a.pages[0], to = z.pages[1];
+    const keep = files.filter((f) => { const [x, y] = pageSpan(f.text); return y >= from && x <= to; });
+    return keep.length ? keep : files;
+  }
+  /** After the last part of a chat, the next part starts a new chat. */
+  function newChatDue(s) {
+    const cp = chatParts(s);
+    return !!cp && s.k < s.parts.length && s.k + 1 - (s.chatStart || 1) >= cp;
+  }
+  function takePartsUpdate() {
+    let u = null;
+    try { u = JSON.parse(GM_getValue("parts_upd", "null")); } catch (e) { u = null; }
+    if (!u || !st || u.id !== st.id || !Array.isArray(u.parts) || u.parts.length !== st.parts.length || (st.parts[0] && st.parts[0].fresh)) return;
+    st.parts = u.parts;
+    if (!st.chatStart) st.chatStart = 1;
+    save(st);
+  }
   async function attachAgain(force) {
     if (attaching) return;
     attaching = true;
@@ -611,6 +650,8 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   async function attachOnce(force) {
     let files = null;
     try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
+    files = chatFiles(st, files);
+    if (files) st.files = files.map((f) => f.name);
     st.state = "attach"; st.attachedIn = null; st.chat = "/app"; save(st); paint();
     if (!(await newChat(force))) { note("اضغط «محادثة جديدة» في جيميناي، والأداة تكمّل لحالها"); return save(st); }
     await sleep(3000);   // let a new chat settle before adding files
@@ -618,7 +659,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     st.attachTries = (st.attachTries || 0) + 1;
     if (st.attachTries > 4) { if (restartBook(st, "ما قدرت أرفق الملفات")) return; st.state = "needfiles"; note("ما قدرت أرفق الملفات لحالي."); return save(st); }
     const part = st.parts[st.k - 1];
-    await typeText(st.redo ? part.redo : part.message);   // the message first, then the files
+    await typeText(msgFor(st, part));   // the message first, then the files
     const r = files ? await attachFiles(files) : "none";
     if (r === "ok") {
       Object.assign(st, { state: "run", phase: "send", attachedIn: LOAD, boxWith: boxSize(), countWith: attachedCount(st.files) });
@@ -649,7 +690,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         if (uploading()) { note("أنتظر الملفات تخلص رفع"); return save(s); }
       }
       if (!(await strongModel(s))) return;   // never send with a light model
-      const msg = s.redo ? part.redo : part.message;
+      const msg = msgFor(s, part);
       const before = responses().length;
       s.seen = limitLinesNow();
       const sent = await typeAndSend(msg);
@@ -741,6 +782,11 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         note("خلص «" + s.stem + "». الردود رجعت للمصنع، وأنتظر الكتاب الجاي.");
         return save(s);
       }
+      if (newChatDue(s)) {
+        Object.assign(s, { k: s.k + 1, chatStart: s.k + 1, redo: false, phase: "send", state: "attach", chat: "/app", attachedIn: null, attachTries: 0, failSend: 0, failSince: null, busy: 0, busySince: null });
+        note(`كتبت ${s.chatStart - 1} أجزاء. أفتح محادثة جديدة للجزء ${s.k} عشان جيميناي ما يثقل`);
+        return save(s);
+      }
       Object.assign(s, { k: s.k + 1, redo: false, phase: "send" });
       return save(s);
     }
@@ -783,7 +829,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   }
 
   async function begin(job) {
-    st = { id: job.id, stem: job.stem, parts: job.parts, files: job.files.map((f) => f.name), k: 1, redo: false, phase: "send",
+    st = { id: job.id, stem: job.stem, parts: job.parts, files: job.files.map((f) => f.name), k: 1, chatStart: 1, redo: false, phase: "send",
       state: "attach", got: {}, log: [], chat: location.pathname, started: Date.now() };
     note("أرفق ملفات الكتاب…");
     save(st); paint();
