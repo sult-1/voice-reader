@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.0.7";
+  const VERSION = "3.1.0";
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   const sendEvt = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
 
@@ -69,7 +69,9 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     document.addEventListener("bsum:pull", () => { for (const k of GM_listValues()) if (k.startsWith("prog_")) push(k.slice(5)); });
     document.addEventListener("bsum:forget", (e) => { GM_deleteValue("prog_" + e.detail); });
     GM_addValueChangeListener("last", (name, old, val) => { if (val) push(String(val).split("|")[0]); });
-    const beat = () => { const t = +GM_getValue("gem_beat", 0); sendEvt("bsum:beat", String(t ? Date.now() - t : 1e12)); };
+    // how many Gemini tabs work now (up to two, each in its own chats)
+    const tabsNow = () => ["a", "b"].filter((x) => { try { const o = JSON.parse(GM_getValue("owner_" + x, "null")); return !!o && Date.now() - o.t < 75000; } catch (e) { return false; } }).length;
+    const beat = () => { const t = +GM_getValue("gem_beat", 0); sendEvt("bsum:beat", String(t ? Date.now() - t : 1e12)); sendEvt("bsum:lanes", String(tabsNow())); };
     GM_addValueChangeListener("gem_beat", beat);
     setInterval(beat, 5000);
     // The pulse: a Gemini tab in the background or behind other windows gets its
@@ -79,7 +81,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     // «بداية نظيفة»: the page wipes its work folder and asks us to forget every run
     document.documentElement.dataset.bsumReset = "1";
     document.addEventListener("bsum:reset", () => {
-      for (const k of GM_listValues()) if (["bsum_run_v2", "job", "jobfiles", "last"].includes(k) || k.startsWith("prog_")) GM_deleteValue(k);
+      for (const k of GM_listValues()) if (["bsum_run_v2", "job", "jobfiles", "last", "book", "lane_a", "lane_b", "hold"].includes(k) || k.startsWith("prog_")) GM_deleteValue(k);
       GM_setValue("reset", Date.now());   // the Gemini tab cleans its input box and opens a new chat
     });
     // the Gemini panel's «بداية نظيفة» button asks the page to do it
@@ -113,16 +115,38 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     };
   }
 
-  // ------------------------------------------------- which tab works --
-  // Only one Gemini tab works. It writes a heartbeat every tick; a tab whose
-  // heartbeat is older than 3 minutes is gone and another tab may take over.
+  // ------------------------------------------------- which tabs work --
+  // Two Gemini tabs can work on one book at the same time, each in its own
+  // chats: tab 1 holds lane "a", tab 2 lane "b". A tab keeps its lane while it
+  // writes a heartbeat; a lane whose heartbeat is older than 3 minutes is free
+  // for another tab. A third tab does nothing.
+  const LANES = ["a", "b"];
+  const STALE = 3 * 60000;
   const TAB = sessionStorage.getItem("bsum_tab") || Math.random().toString(36).slice(2);
   sessionStorage.setItem("bsum_tab", TAB);
-  const owner = () => { try { return JSON.parse(GM_getValue("owner", "null")); } catch (e) { return null; } };
-  const isOwner = () => { const o = owner(); return !!o && o.tab === TAB; };
-  const ownerStale = () => { const o = owner(); return !o || Date.now() - o.t > 3 * 60000; };
-  function claim() { GM_setValue("owner", JSON.stringify({ tab: TAB, t: Date.now() })); GM_setValue("gem_beat", Date.now()); }
-  function heartbeat() { if (isOwner() || ownerStale()) claim(); }
+  const ownerOf = (x) => { try { return JSON.parse(GM_getValue("owner_" + x, "null")); } catch (e) { return null; } };
+  const staleOwner = (o) => !o || Date.now() - o.t > STALE;
+  const laneNo = (x) => (x === "b" ? 2 : 1);
+  let SLOT = null, slotAt = 0;
+  const isOwner = () => !!SLOT && (ownerOf(SLOT) || {}).tab === TAB;
+  function claim() { if (!SLOT) return; GM_setValue("owner_" + SLOT, JSON.stringify({ tab: TAB, t: Date.now() })); GM_setValue("gem_beat", Date.now()); }
+  function heartbeat() {
+    if (SLOT) {
+      const o = ownerOf(SLOT);
+      if (!o || o.tab === TAB || staleOwner(o)) return claim();
+      SLOT = null; st = null;   // another tab holds this lane now
+    }
+    const pref = sessionStorage.getItem("bsum_lane");
+    for (const x of [pref, ...LANES]) {
+      if (!LANES.includes(x)) continue;
+      const o = ownerOf(x);
+      if ((o && o.tab === TAB) || staleOwner(o)) {
+        SLOT = x; slotAt = Date.now(); sessionStorage.setItem("bsum_lane", x);
+        claim(); st = loadLane(x);
+        return;
+      }
+    }
+  }
 
   // ---------------------------------------------------------- clipboard --
   let captured = null;
@@ -268,6 +292,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     const said = parseReset(lastMenu);
     const until = Math.min(Math.max(said || 0, Date.now() + 2 * 60000), Date.now() + MODEL_WAIT * 60000);
     Object.assign(s, { state: "limit", until, phase: "send", limits: (s.limits || 0) + 1 });
+    setHold(until, "ما فيه Neon ولا Helium");
     const t = new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     note("ما فيه Neon ولا Helium الحين (الموديل «" + (modelName() || name).slice(0, 40) + "»)، وما أرسل بغيرهم. أشيّك مرة ثانية الساعة " + t + ".");
     save(s);
@@ -367,24 +392,56 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   }
 
   // -------------------------------------------------------------- state --
-  const load = () => { try { return JSON.parse(GM_getValue(KEY, "null")); } catch (e) { return null; } };
-  let st = load();
+  // Each lane keeps its own run ("lane_a", "lane_b"): which parts it is on,
+  // its chat, and every reply it got. The book's replies are both lanes' together.
+  const laneKey = (x) => "lane_" + x;
+  const loadLane = (x) => { try { return JSON.parse(GM_getValue(laneKey(x), "null")); } catch (e) { return null; } };
+  let st = null;
   const active = (s) => !!s && ["attach", "needfiles", "run", "limit", "retry", "paused"].includes(s.state);
   const idle = () => !active(st);
   function save(s) {
-    if (!s || s !== st) return;
-    GM_setValue(KEY, JSON.stringify(s));
+    if (!s || s !== st || !SLOT) return;
+    const cur = loadLane(SLOT);
+    if (cur && cur.id === s.id && (cur.moves || 0) > (s.moves || 0)) { st = cur; return; }   // the other tab took this lane's parts over
+    GM_setValue(laneKey(SLOT), JSON.stringify(s));
     publish(s);
   }
-  // the factory page reads this
+  /** Both lanes' runs of this book. */
+  const lanesOf = (id) => LANES.map((x) => (x === SLOT ? st : loadLane(x))).filter((l) => l && l.id === id);
+  /** Every reply of the book, from both lanes (a good one beats a short one). */
+  function allGot(id) {
+    const got = {};
+    for (const l of lanesOf(id)) for (const [k, v] of Object.entries(l.got || {})) {
+      const g = got[k];
+      if (!g || (v.ok && !g.ok) || (!!v.ok === !!g.ok && v.words > g.words)) got[k] = v;
+    }
+    return got;
+  }
+  const missingOf = (s) => s.parts.map((p) => p.index).filter((i) => !allGot(s.id)[i]);
+  // the factory page reads this: the book as both lanes have it
   function publish(s) {
     if (!s || !s.id) return;
-    const got = {};
-    for (const [k, v] of Object.entries(s.got || {})) got[k] = { text: v.text, words: v.words, pct: v.pct, ok: v.ok };
-    GM_setValue("prog_" + s.id, JSON.stringify({ id: s.id, stem: s.stem, state: s.state, note: s.note || "", k: s.k, n: s.parts.length, until: s.until || null, got, t: Date.now() }));
+    const ls = lanesOf(s.id), got = {};
+    for (const [k, v] of Object.entries(allGot(s.id))) got[k] = { text: v.text, words: v.words, pct: v.pct, ok: v.ok };
+    const n = s.parts.length, missing = s.parts.map((p) => p.index).filter((i) => !got[i]);
+    const has = (...xs) => ls.filter((l) => xs.includes(l.state));
+    let state = "run", until = null;
+    if (has("failed").length) state = "failed";
+    else if (has("stopped").length) state = "stopped";
+    else if (!missing.length) state = "done";
+    else if (has("run", "attach").length) state = has("run").length ? "run" : "attach";
+    else if (has("needfiles").length) state = "needfiles";
+    else if (has("paused").length) state = "paused";
+    else if (has("limit", "retry").length) { const w = has("limit", "retry").sort((a, b) => (a.until || 0) - (b.until || 0))[0]; state = w.state; until = w.until || null; }
+    const said = (state === "failed" ? has("failed") : ls).filter((l) => l.note);
+    const note = said.map((l) => (ls.length > 1 ? "تبويب " + laneNo(l.lane) + ": " : "") + l.note).join(" | ");
+    GM_setValue("prog_" + s.id, JSON.stringify({ id: s.id, stem: s.stem, state, note, k: missing[0] || n, n, until, got, t: Date.now() }));
     GM_setValue("last", s.id + "|" + Date.now());
   }
-  const allText = (s) => Object.keys(s.got).map(Number).sort((a, b) => a - b).map((i) => s.got[i].text.trim()).join("\n\n") + "\n";
+  const allText = (s) => { const g = allGot(s.id); return Object.keys(g).map(Number).sort((a, b) => a - b).map((i) => g[i].text.trim()).join("\n\n") + "\n"; };
+  // When one tab hits Gemini's limit (or no strong model is left), the other waits too.
+  const hold = () => { try { return JSON.parse(GM_getValue("hold", "null")); } catch (e) { return null; } };
+  function setHold(until, why) { const h = hold(); if (!h || h.until < until || h.lane === SLOT) GM_setValue("hold", JSON.stringify({ until, why: String(why || "").slice(0, 120), lane: SLOT })); }
 
   const edText = () => { const e = editor(); return e ? (e.innerText || e.textContent || "").trim() : ""; };
   const norm = (t) => String(t || "").replace(/\s+/g, " ").trim();
@@ -550,14 +607,17 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     lastTick = Date.now();
     heartbeat();
     if (!isOwner()) return paint();
-    if (working || resetting) return;
+    if (working || resetting || attaching || going) return;
     working = true;
     try {
+      if (slotAt) { slotAt = 0; await sleep(2500); heartbeat(); if (!isOwner()) return; }   // two tabs opened together: settle who has which lane
+      st = loadLane(SLOT);   // the other tab may have changed this lane (took its parts over)
       takePartsUpdate();
+      dropOld();
       if (st && (st.state === "limit" || st.state === "retry") && Date.now() >= st.until) await resume();
       else if (st && st.state === "run") await step();
       else if (st && st.state === "attach") await attachAgain();
-      else if (idle()) await nextJob();
+      else if (idle()) await nextWork();
     } catch (e) { note("خطأ: " + e.message); }
     finally { working = false; }
     paint();
@@ -575,6 +635,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     let until = parseReset(text) || Date.now() + LIMIT_WAIT * 60000;
     until = Math.min(Math.max(until, Date.now() + 2 * 60000), Date.now() + 26 * 3600e3);
     s.limits = (s.limits || 0) + 1;
+    setHold(until, text);
     return waitUntil(s, "limit", until, text);
   }
   function onError(s, why) {
@@ -583,13 +644,15 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (n > MAX_ERRORS) return giveUp(s, `جيميناي يطلع خطأ في الجزء ${s.k} (${why})`);
     return waitUntil(s, "retry", Date.now() + BACKOFF[Math.min(n, BACKOFF.length) - 1] * 60000, why);
   }
-  /** A book that got stuck starts once more from part 1 in a clean new chat
-   *  (files attached again) before it is skipped. */
+  /** Parts that got stuck start once more from their first part in a clean new
+   *  chat (files attached again) before the book is skipped. */
   function restartBook(s, why) {
     if ((s.restarts || 0) >= 1) return false;
-    Object.assign(s, { restarts: (s.restarts || 0) + 1, got: {}, log: [], k: 1, chatStart: 1, redo: false, tries: {}, errs: {}, attachTries: 0, failSend: 0, failSince: null, busy: 0, busySince: null,
+    const a = s.from || 1, z = s.to || s.parts.length;
+    for (let i = a; i <= z; i++) delete s.got[i];
+    Object.assign(s, { restarts: (s.restarts || 0) + 1, k: a, chatStart: a, redo: false, tries: {}, errs: {}, attachTries: 0, failSend: 0, failSince: null, busy: 0, busySince: null,
       phase: "send", state: "attach", chat: "/app", until: null, attachedIn: null });
-    note("علق (" + String(why).slice(0, 100) + "). أبدأ الكتاب من أوله في محادثة نظيفة");
+    note("علق (" + String(why).slice(0, 100) + "). أبدأ الأجزاء " + a + " إلى " + z + " من جديد في محادثة نظيفة");
     save(s);
     return true;
   }
@@ -602,6 +665,8 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   async function resume() {
     const s = st;
     Object.assign(s, { state: "run", phase: "send", until: null });
+    const h = hold();
+    if (h && h.lane === SLOT) GM_deleteValue("hold");   // this tab waited for its own limit: it looks again itself
     note("أكمّل الجزء " + s.k);
     save(s);
     // same chat, no reload: old notices are ignored because the send step notes them first
@@ -610,12 +675,13 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   /** Put the book's files in an empty input box, once. A box that ends up
    * wrong is dropped for a fresh chat; after 3 tries the user attaches them. */
   let attaching = false;
-  /** A long chat gets slow and freezes, so each chat writes a few parts only:
-   *  the first part of a chat goes with its "fresh" message (plan of these
-   *  parts + full rules), and only the files that hold their pages go along. */
-  const chatParts = (s) => (s.parts[0] && s.parts[0].fresh && s.parts[0].chatParts) || 0;
+  /** A long chat gets slow and freezes, so each chat writes a few parts only
+   *  (parts from..to of the book): the first part of a chat goes with its
+   *  "fresh" message (plan of these parts + full rules), and only the files
+   *  that hold their pages go along. The two tabs take these groups in turn. */
+  const chunkSize = (parts) => (parts[0] && parts[0].fresh && parts[0].chatParts) || parts.length;
   function msgFor(s, part) {
-    if (part.fresh && chatParts(s) && !realChat(s.chat) && s.k === (s.chatStart || 1)) return part.fresh;
+    if (part.fresh && !realChat(s.chat) && s.k === (s.chatStart || 1)) return part.fresh;
     return s.redo ? part.redo : part.message;
   }
   function pageSpan(text) {
@@ -625,18 +691,12 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   }
   /** The files this chat needs, from the stored book files. */
   function chatFiles(s, files) {
-    const cp = chatParts(s);
-    if (!cp || !files) return files;
-    const k = s.chatStart || 1, a = s.parts[k - 1], z = s.parts[Math.min(k + cp - 1, s.parts.length) - 1];
+    if (!files) return files;
+    const a = s.parts[(s.chatStart || 1) - 1], z = s.parts[(s.to || s.parts.length) - 1];
     if (!a || !a.pages || !z || !z.pages) return files;
     const from = a.pages[0], to = z.pages[1];
     const keep = files.filter((f) => { const [x, y] = pageSpan(f.text); return y >= from && x <= to; });
     return keep.length ? keep : files;
-  }
-  /** After the last part of a chat, the next part starts a new chat. */
-  function newChatDue(s) {
-    const cp = chatParts(s);
-    return !!cp && s.k < s.parts.length && s.k + 1 - (s.chatStart || 1) >= cp;
   }
   function takePartsUpdate() {
     let u = null;
@@ -644,7 +704,18 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (!u || !st || u.id !== st.id || !Array.isArray(u.parts) || u.parts.length !== st.parts.length || (st.parts[0] && st.parts[0].fresh)) return;
     st.parts = u.parts;
     if (!st.chatStart) st.chatStart = 1;
+    if (!st.from) st.from = st.chatStart;
+    st.to = Math.min(st.chatStart + chunkSize(u.parts) - 1, u.parts.length);
+    const b = book();
+    if (b && b.id === st.id) { b.parts = u.parts; GM_setValue("book", JSON.stringify(b)); }
     save(st);
+  }
+  /** My run is for a book the factory moved on from, or the other tab stopped it. */
+  function dropOld() {
+    if (!st || !active(st)) return;
+    const j = pendingJob();
+    const o = lanesOf(st.id).find((l) => l.lane !== SLOT);
+    if ((j && j.id !== st.id) || (o && ["failed", "stopped"].includes(o.state))) { st.state = "stopped"; note("وقفت: الكتاب انتهى في التبويب الثاني أو المصنع انتقل للي بعده"); save(st); }
   }
   async function attachAgain(force) {
     if (attaching) return;
@@ -693,6 +764,8 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         if (lost) { note("الملفات مو موجودة في مربع الكتابة. أرفقها من جديد"); save(s); return attachAgain(); }
         if (uploading()) { note("أنتظر الملفات تخلص رفع"); return save(s); }
       }
+      const h = hold();
+      if (h && h.lane !== SLOT && h.until > Date.now() + 1000) return waitUntil(s, "limit", h.until, "التبويب الثاني وصل للحد" + (h.why ? ": " + h.why : ""));
       if (!(await strongModel(s))) return;   // never send with a light model
       const msg = msgFor(s, part);
       const before = responses().length;
@@ -781,14 +854,10 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         }
         if (!usable) return giveUp(s, `الجزء ${s.k} ما زبط بعد ${n} محاولات (${j.problems.join("، ")})`);
       }
-      if (s.k >= s.parts.length) {
-        s.state = "done";
-        note("خلص «" + s.stem + "». الردود رجعت للمصنع، وأنتظر الكتاب الجاي.");
-        return save(s);
-      }
-      if (newChatDue(s)) {
-        Object.assign(s, { k: s.k + 1, chatStart: s.k + 1, redo: false, phase: "send", state: "attach", chat: "/app", attachedIn: null, attachTries: 0, failSend: 0, failSince: null, busy: 0, busySince: null });
-        note(`كتبت ${s.chatStart - 1} أجزاء. أفتح محادثة جديدة للجزء ${s.k} عشان جيميناي ما يثقل`);
+      if (s.k >= (s.to || s.parts.length)) {
+        // this chat's parts are done; the next ones go in a new chat (here or in the other tab)
+        if (!missingOf(s).length) { s.state = "done"; note("خلص «" + s.stem + "». الردود رجعت للمصنع، وأنتظر الكتاب الجاي."); }
+        else { s.state = "free"; note(`كتبت الأجزاء ${s.chatStart || 1} إلى ${s.k}. آخذ اللي بعدها في محادثة جديدة`); }
         return save(s);
       }
       Object.assign(s, { k: s.k + 1, redo: false, phase: "send" });
@@ -797,48 +866,74 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   }
 
   // --------------------------------------------------------------- jobs --
+  // The factory hands over one book at a time ("job"). It becomes "book", and
+  // each tab takes the next group of parts nobody has: tab 1 parts 1-3, tab 2
+  // parts 4-6, then whoever is free takes 7-9, and so on.
   const pendingJob = () => { try { const j = JSON.parse(GM_getValue("job", "null")); return j && !j.claimed && j.parts ? j : null; } catch (e) { return null; } };
-  function claimJob(job) {
-    GM_setValue("job", JSON.stringify({ id: job.id, stem: job.stem, claimed: true, created: job.created }));
+  const book = () => { try { return JSON.parse(GM_getValue("book", "null")); } catch (e) { return null; } };
+  function takeJob(job) {
+    GM_setValue("book", JSON.stringify({ id: job.id, stem: job.stem, parts: job.parts, created: job.created || Date.now() }));
     GM_setValue("jobfiles", JSON.stringify(job.files));
-    claim();
+    GM_setValue("job", JSON.stringify({ id: job.id, stem: job.stem, claimed: true, created: job.created }));
   }
-  async function takeJob() {
-    const want = (location.hash.match(/bsum=([\w-]+)/) || [])[1];
-    for (const w = waiter(60000); !w.over;) {
-      const job = pendingJob();
-      if (job && (job.id === want || (!want && Date.now() - job.created < 10 * 60000))) {
-        if (!want && !(isOwner() || ownerStale())) return null;      // another Gemini tab is the worker
-        claimJob(job);
-        if (want) history.replaceState(null, "", location.pathname + location.search);
-        return job;
-      }
-      if (!want) return null;
-      await w.nap(1000);
-    }
-    return null;
-  }
-  /** The worker tab, when free, takes the factory's next book in a new chat. */
+  const overlap = (l, a, z) => !!l.from && l.from <= z && (l.to || l.parts.length) >= a;
   let going = false;
-  async function nextJob() {
-    if (going || !isOwner() || !idle()) return;
+  async function nextWork() {
+    if (going || !isOwner()) return;
     const job = pendingJob();
-    if (!job) return;
+    if (job) takeJob(job);
+    const b = book();
+    if (!b || !b.parts || !b.parts.length) return;
+    if (st && st.id === b.id && ["done", "failed", "stopped"].includes(st.state)) return;
+    const o = lanesOf(b.id).find((l) => l.lane !== SLOT);   // the other tab's run of this book
+    if (o && ["failed", "stopped"].includes(o.state)) return;
     going = true;
     try {
-      if (!(await newChat())) { note("اضغط «محادثة جديدة» في جيميناي عشان أبدأ «" + job.stem + "»"); return; }
-      claimJob(job);
-      await begin(job);
+      if (!st || st.id !== b.id) st = { id: b.id, stem: b.stem, lane: SLOT, parts: b.parts, files: [], got: {}, log: [], k: 1, state: "free", started: Date.now(), moves: 0 };
+      const got = allGot(b.id), n = b.parts.length, cp = chunkSize(b.parts);
+      if (b.parts.every((p) => got[p.index])) { st.state = "done"; note("خلص «" + b.stem + "». الردود رجعت للمصنع، وأنتظر الكتاب الجاي."); return save(st); }
+      const oLive = !!o && !staleOwner(ownerOf(o.lane));
+      for (let a = 1; a <= n; a += cp) {
+        const z = Math.min(a + cp - 1, n);
+        const left = b.parts.slice(a - 1, z).map((p) => p.index).filter((i) => !got[i]);
+        if (!left.length) continue;
+        if (o && active(o) && overlap(o, a, z)) {
+          if (oLive) continue;   // the other tab is on these
+          // the other tab is gone (silent for 3 minutes): take its parts over
+          GM_setValue(laneKey(o.lane), JSON.stringify(Object.assign({}, o, { state: "moved", moves: (o.moves || 0) + 1, note: "كمّلها التبويب الثاني" })));
+        }
+        Object.assign(st, { lane: SLOT, from: left[0], to: z, k: left[0], chatStart: left[0], redo: false, tries: {}, errs: {}, restarts: 0, attachTries: 0, autoAgain: false,
+          failSend: 0, failSince: null, busy: 0, busySince: null, phase: "send", state: "attach", chat: "/app", until: null, attachedIn: null });
+        note(`آخذ الأجزاء ${left[0]} إلى ${z}…`);
+        save(st); paint();
+        if (SLOT === "b") {
+          // both tabs may pick the same parts at the same moment: tab 1 keeps them
+          await sleep(2500);
+          const o2 = loadLane("a");
+          if (o2 && o2.id === st.id && active(o2) && overlap(o2, st.from, st.to)) { st.state = "free"; note("التبويب الأول أخذ هالأجزاء. آخذ اللي بعدها"); return save(st); }
+        }
+        going = false;
+        return attachAgain();
+      }
+      const wait = o ? `باقي الأجزاء في التبويب ${laneNo(o.lane)}. أنتظره يخلص` : "أنتظر";
+      if (st.state !== "free" || st.note !== wait) { st.state = "free"; note(wait); save(st); }
     } finally { going = false; }
   }
-
-  async function begin(job) {
-    st = { id: job.id, stem: job.stem, parts: job.parts, files: job.files.map((f) => f.name), k: 1, chatStart: 1, redo: false, phase: "send",
-      state: "attach", got: {}, log: [], chat: location.pathname, started: Date.now() };
-    note("أرفق ملفات الكتاب…");
-    save(st); paint();
-    await attachAgain();
-    paint();
+  /** A run kept by the one-tab version (before 3.1) becomes lane "a". */
+  function migrate() {
+    let old = null, o = null;
+    try { old = JSON.parse(GM_getValue(KEY, "null")); o = JSON.parse(GM_getValue("owner", "null")); } catch (e) { /* nothing to move */ }
+    if (!old) return;
+    if (o && o.tab !== TAB && Date.now() - o.t < STALE) return;   // an older Gemini tab still runs it
+    const la = loadLane("a");
+    if ((!la || !active(la)) && old.id && Array.isArray(old.parts) && old.parts.length) {
+      const n = old.parts.length, from = old.chatStart || 1;
+      GM_setValue(laneKey("a"), JSON.stringify(Object.assign({}, old, { lane: "a", from, chatStart: from, to: Math.min(from + chunkSize(old.parts) - 1, n), moves: 0 })));
+      const b = book();
+      if (!b || b.id !== old.id) GM_setValue("book", JSON.stringify({ id: old.id, stem: old.stem, parts: old.parts, created: old.started || Date.now() }));
+      sessionStorage.setItem("bsum_lane", "a");
+    }
+    GM_deleteValue(KEY); GM_deleteValue("owner");
   }
 
   // ------------------------------------------------------- collect chat --
@@ -889,16 +984,18 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   }
   function paint() {
     body.replaceChildren();
-    line("مصنع الكتب · " + VERSION + (BSUM_LOAD && BSUM_LOAD.mode === "require" ? " (نسخة احتياط)" : ""), "font-weight:bold");
+    line("مصنع الكتب · " + VERSION + (SLOT ? " · تبويب " + laneNo(SLOT) : "") + (BSUM_LOAD && BSUM_LOAD.mode === "require" ? " (نسخة احتياط)" : ""), "font-weight:bold");
+    if (!SLOT) { line("فيه تبويبين جيميناي شغالين، وهذا الثالث ما يشتغل. تقدر تسكّره.", "margin-top:4px;opacity:.9"); return; }
     if (st && st.stem) {
-      const done = Object.keys(st.got || {}).length;
-      line(st.stem + ": " + done + " من " + st.parts.length + " جزء. " + (st.note || msg || ""));
+      const done = Object.keys(allGot(st.id)).length;
+      line(st.stem + ": خلص " + done + " من " + st.parts.length + " جزء" + (active(st) && st.from ? " (هالتبويب على الأجزاء " + st.from + " إلى " + st.to + ")" : "") + ". " + (st.note || msg || ""));
     } else line(msg || "ينتظر كتاب من صفحة «مصنع الكتب».");
     if (st && st.noPicker && active(st)) line("ما شفت زر اختيار الموديل. تأكد إنه Neon أو Helium.", "margin-top:4px;color:#f6aea9");
-    if (!isOwner() && active(st)) line("الشغل ماشي في تبويب جيميناي ثاني.", "opacity:.75;margin-top:4px");
+    const otherLane = SLOT === "a" ? "b" : "a";
+    if (st && (active(st) || st.state === "free") && staleOwner(ownerOf(otherLane))) line("عشان يخلص أسرع: افتح تبويب جيميناي ثاني من زر «افتح جيميناي» في صفحة المصنع.", "opacity:.75;margin-top:4px");
     if (st && (st.state === "limit" || st.state === "retry") && st.until) line("باقي " + left(st.until), "margin-top:4px;font-weight:bold");
     if (st && st.state === "needfiles") {
-      line("أرفق الملفات بنفسك: اضغط + تحت مربع الكتابة ← «رفع ملفات»، وروح لمجلد المصنع ← «الأجزاء» ← «" + st.stem + "»، واختر الملفات اللي تنتهي بـ ‎- 1.txt‎ إلى ‎- " + st.files.length + ".txt‎ (" + st.files.length + " ملفات). بعدين اضغط «رفعتها، ابدأ».", "margin-top:6px;opacity:.9");
+      line("أرفق الملفات بنفسك: اضغط + تحت مربع الكتابة ← «رفع ملفات»، وروح لمجلد المصنع ← «الأجزاء» ← «" + st.stem + "»، واختر هالملفات (" + st.files.length + "): " + st.files.map((f) => f.replace(/^.* - (\d+)\.txt$/i, "‎- $1.txt‎")).join("، ") + ". بعدين اضغط «رفعتها، ابدأ».", "margin-top:6px;opacity:.9");
       body.appendChild(btn("أرفقها لحالك مرة ثانية", () => { claim(); st.attachTries = 0; save(st); attachAgain().then(paint); }));
       body.appendChild(btn("رفعتها، ابدأ", () => { claim(); st.state = "run"; st.chat = location.pathname; Object.assign(st, { phase: "send", attachedIn: LOAD, boxWith: boxSize(), countWith: Math.min(attachedCount(st.files), st.files.length), attachTries: 0 }); note("أبدأ بالجزء " + st.k); save(st); paint(); tick(); }));
       body.appendChild(btn("إلغاء الكتاب", () => { st.state = "stopped"; note("انلغى"); save(st); paint(); }));
@@ -910,7 +1007,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     } else if (st.state === "run") {
       body.appendChild(btn("إيقاف", () => { st.state = "paused"; note("موقف. اضغط كمّل"); save(st); paint(); }));
     } else if (st.state === "limit" || st.state === "retry") {
-      body.appendChild(btn("جرّب الحين", () => { claim(); st.until = Date.now(); save(st); tick(); }));
+      body.appendChild(btn("جرّب الحين", () => { claim(); GM_deleteValue("hold"); st.until = Date.now(); save(st); tick(); }));
       body.appendChild(btn("إيقاف", () => { st.state = "paused"; note("موقف. اضغط كمّل"); save(st); paint(); }));
     } else if (st.state === "paused") {
       body.appendChild(btn("كمّل", async () => {
@@ -938,7 +1035,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       st = null;
       await emptyBox([]);
       if (edText() && editor()) { editor().focus(); document.execCommand("selectAll", false, null); document.execCommand("delete", false, null); }
-      if (isOwner() || ownerStale()) { claim(); await newChat(true); }
+      if (isOwner()) { claim(); await newChat(true); }
       note("بداية نظيفة ✓ أنتظر أول كتاب من المصنع.");
     } finally { resetting = false; }
     paint();
@@ -960,7 +1057,10 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     // a pulse from the factory page: due waits run, and the work moves on even when Chrome slows this tab
     GM_addValueChangeListener("pulse", () => { fireDue(); if (Date.now() - lastTick > TICK_MS + 1000) tick(); });
     document.body.appendChild(box);
-    heartbeat();
+    if (/bsum=/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search);   // from older factory pages
+    migrate();
+    heartbeat(); paint();
+    await sleep(2500); heartbeat(); slotAt = 0;   // two tabs opened together: settle who has which lane
     if (st && isOwner()) {
       // back to the book's chat after a reload somewhere else
       if (["run", "limit", "retry"].includes(st.state) && realChat(st.chat) && location.pathname !== st.chat && !/bsum=/.test(location.hash) && !(await goChat(st.chat))) {
@@ -970,11 +1070,6 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       else if (st.state === "needfiles" && !st.autoAgain && !Object.keys(st.got || {}).length) { st.autoAgain = true; st.attachTries = 0; save(st); paint(); await attachAgain(); }
     }
     paint();
-    const job = await takeJob();
-    if (job) {
-      if (active(st) && st.id !== job.id && !["needfiles", "paused"].includes(st.state) && !confirm("فيه كتاب شغال («" + st.stem + "»). أوقفه وأبدأ «" + job.stem + "»؟")) return;
-      await begin(job);
-    }
     setInterval(() => {
       if (st && st.state === "run" && !realChat(st.chat) && realChat(location.pathname)) {
         st.chat = location.pathname;   // the new chat got its address after message 1

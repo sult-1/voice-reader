@@ -358,7 +358,7 @@ export function partLine(p) {
 /** Parts written in one Gemini chat. A long chat gets slow and freezes, so
  *  after this many parts the userscript opens a new chat, attaches only the
  *  files that hold the next parts' pages, and sends that part's "fresh" message. */
-export const CHAT_PARTS = 4;
+export const CHAT_PARTS = 3;
 
 /** The messages the userscript sends, one per part, and a redo for each. */
 export function messages(stem, plan, total, nFiles, cfg = CONFIG) {
@@ -374,7 +374,7 @@ export function messages(stem, plan, total, nFiles, cfg = CONFIG) {
     return [
       `الملفات المرفقة صفحات من كتاب واحد (${stem}) بالترتيب، فيها الصفحات اللي تحتاجها لهالأجزاء، وكل صفحة تبدأ بسطر === PAGE رقمها ===.`,
       `الكتاب ملخص على ${plan.length} أجزاء، جزء في كل رد، كنص فقط. ` +
-        (k > 1 ? `الأجزاء 1 إلى ${k - 1} خلصت في محادثة ثانية، وهنا نكتب الأجزاء ${k} إلى ${last}.` : `هنا نكتب الأجزاء 1 إلى ${last}.`),
+        `باقي الأجزاء تنكتب في محادثة ثانية، وهنا نكتب الأجزاء ${k} إلى ${last} بس.`,
       "خطة هالأجزاء:", ...ps.map(partLine), "", RULES, "", `اكتب الحين الجزء ${k} فقط ووقف.`,
     ].join("\n");
   };
