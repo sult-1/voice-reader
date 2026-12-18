@@ -527,12 +527,15 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       s.failSend = (s.failSend || 0) + 1;
       const n = notice(null, true);
       if (n && n.kind === "limit") { s.failSend = 0; return onLimit(s, n.text); }
-      if (s.failSend >= 12) {                                               // about 2 minutes stuck
+      // A fresh chat starts over only on a plain stop: Gemini shows an error, or the
+      // message hasn't gone for 10 minutes. A short delay never throws the files away.
+      if (!realChat(s.chat) && ((n && n.kind === "error") || s.failSend >= 60)) {
         s.failSend = 0;
-        if (!realChat(s.chat)) { note("ما انرسلت. أفتح محادثة جديدة وأعيد"); save(s); return attachAgain(true); }
-        return onError(s, "ما قدرت أرسل");                                  // a started chat: wait and try again
+        note("ما انرسلت" + (n ? " («" + n.text.slice(0, 80) + "»)" : " من 10 دقايق") + ". أفتح محادثة جديدة وأعيد");
+        save(s);
+        return attachAgain(true);
       }
-      if (s.failSend >= 60) { s.failSend = 0; return onError(s, "ما قدرت أرسل"); }
+      if (realChat(s.chat) && s.failSend >= 12) { s.failSend = 0; return onError(s, "ما قدرت أرسل"); }   // a started chat: wait and try again there
       note("أنتظر زر الإرسال (يمكن الملفات لسا ترتفع)");
       return save(s);
     }
