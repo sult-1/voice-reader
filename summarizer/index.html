@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ملخّص الكتب</title>
+<title>مصنع الكتب</title>
 <meta name="theme-color" content="#8c1c3a">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
@@ -34,21 +34,23 @@ button:disabled{opacity:.45;cursor:default}
 #log{white-space:pre-wrap;font-size:14px;min-height:1.4em}
 textarea{width:100%;min-height:140px;font:14px/1.4 monospace;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:8px;direction:ltr}
 ol{margin:6px 0;padding-inline-start:22px}
+.count{font-weight:700}
 .test{background:#fff3cd;color:#5c4400;border-radius:10px;padding:6px 10px;font-size:14px}
 </style>
+<script>if(!window.crossOriginIsolated&&'serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('../coi.js').then(r=>{if(sessionStorage.getItem('coi'))return;sessionStorage.setItem('coi','1');if(navigator.serviceWorker.controller)location.reload();else navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload())}).catch(()=>{})}</script>
 <script src="vendor/pdf-lib.min.js"></script>
 <script src="vendor/fontkit.umd.min.js"></script>
 </head>
 <body>
 <div class="top">
-  <h1>ملخّص الكتب</h1>
+  <h1>مصنع الكتب</h1>
   <a href="../">← القارئ الصوتي</a>
 </div>
 <div class="wrap">
   <div id="testNote" class="test hide">وضع التجربة: الملفات تنحفظ داخل المتصفح بس، مو في مجلدك.</div>
 
   <section class="panel" id="folderPanel">
-    <h2>مجلد الملخصات</h2>
+    <h2>مجلد المصنع</h2>
     <div id="folderState" class="muted">…</div>
     <div class="row">
       <button id="pickFolder" class="primary hide">اختر المجلد</button>
@@ -61,21 +63,28 @@ ol{margin:6px 0;padding-inline-start:22px}
     <h2>أداة جيميناي</h2>
     <div id="bridgeState" class="muted">…</div>
     <div class="row" id="bridgeInstall">
-      <a class="btn primary" href="gemini-auto.user.js">ثبّت الأداة في Tampermonkey</a>
+      <a class="btn" href="gemini-auto.user.js" target="_blank">كود الأداة</a>
     </div>
   </section>
 
-  <section class="panel" id="newPanel">
-    <h2>كتاب جديد</h2>
-    <div class="drop" id="drop">اضغط هنا واختر ملف الكتاب (PDF)، أو اسحبه وأفلته هنا</div>
-    <input type="file" id="bookInput" accept="application/pdf,.pdf" class="hide">
+  <section class="panel hide" id="factoryPanel">
+    <h2>المصنع</h2>
+    <div id="factoryState" class="muted"></div>
+    <div class="row">
+      <button id="startFactory" class="primary">شغّل المصنع</button>
+      <button id="stopFactory" class="hide">وقّف المصنع</button>
+      <button id="openGemini" class="primary hide">افتح جيميناي</button>
+    </div>
+    <label class="row muted"><input type="checkbox" id="game"> وضع الألعاب للصوت (نفس إعداد القارئ الصوتي: يخفّف الضغط على كرت الشاشة)</label>
+    <div class="drop" id="drop" style="margin-top:10px">أضف كتب: اضغط هنا واختر ملفات PDF، أو اسحبها هنا. تنحط في مجلد «الكتب» (أو حطها هناك بنفسك).</div>
+    <input type="file" id="bookInput" accept="application/pdf,.pdf" multiple class="hide">
     <div id="log" class="muted"></div>
-    <div class="bar hide" id="bar"><i></i></div>
   </section>
 
-  <section class="panel">
-    <h2>مكتبتي</h2>
-    <div id="library" class="muted">ما فيه كتب للحين.</div>
+  <section class="panel hide" id="queuePanel">
+    <h2>الطابور</h2>
+    <div class="muted">بترتيب الرقم اللي في أول اسم الكتاب. كل كتاب يطلع في «الكتب النهائية»: الملخص PDF وتحته على طول ملف الصوت بنفس الاسم.</div>
+    <div id="queue" class="muted">…</div>
   </section>
 
   <section class="panel hide" id="pastePanel">

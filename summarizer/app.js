@@ -1,11 +1,16 @@
-// ملخّص الكتب: the whole tool in the browser. Nothing is uploaded anywhere;
-// the book stays on this computer, in the one folder the user picked:
-//   <folder>/الملخصات/<book> Short.pdf        finished summaries, nothing else
-//   <folder>/الأجزاء/<book>/                    work files of one book:
-//        <book>.pdf (copy of the book), <book> - N.txt (text parts for Gemini),
-//        الحالة.json, ردود جيميناي.txt, تقرير.txt
-// Gemini is reached only through the user's own Gemini tab and the
-// Tampermonkey script, which passes the plan there and the replies back.
+// ملخّص الكتب: a book factory in the browser. Nothing is uploaded anywhere;
+// everything stays in the one folder the user picked:
+//   <folder>/الكتب/            the books to do, each name starts with its number
+//   <folder>/الكتب النهائية/    for each book: "<book> Short.pdf" and right under
+//                              it "<book> Short.vrbook" (audio for the voice reader)
+//   <folder>/الأجزاء/<book>/    work files: text parts for Gemini, الحالة.json,
+//                              ردود جيميناي.txt, تقرير.txt
+// Two lanes run side by side while the factory is on:
+//   Gemini lane: book by book in number order: plan, Gemini (through the
+//     user's own Gemini tab and the Tampermonkey script), build the PDF.
+//   Audio lane: turns each finished PDF into a .vrbook with the voice
+//     reader's own converter (tts.js).
+// Every step is saved, so a reload carries on where it stopped.
 import * as pdfjs from "./vendor/pdf.min.mjs";
 import { marked } from "./vendor/marked.esm.js";
 import * as core from "./core.js";
@@ -13,15 +18,21 @@ import { readBook } from "./pdftext.js";
 import { findFigures } from "./figures.js";
 import { buildPdf } from "./pdfbuild.js";
 import { svgToPng } from "./mathsvg.js";
+import * as tts from "./tts.js";
 
 const HERE = new URL("./", import.meta.url).href;
 pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
-const TEST = new URLSearchParams(location.search).has("test");
-const OUT = "الملخصات", WORK = "الأجزاء", STATE = "الحالة.json", REPLIES = "ردود جيميناي.txt", REPORT = "تقرير.txt";
+const Q = new URLSearchParams(location.search);
+const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
+const IN = "الكتب", FINAL = "الكتب النهائية", WORK = "الأجزاء";
+const STATE = "الحالة.json", REPLIES = "ردود جيميناي.txt", REPORT = "تقرير.txt";
 const GEMINI = "https://gemini.google.com/app";
+const US_VERSION = "2.1";                       // the Gemini script this page expects
+const BEAT_FRESH = 4 * 60000;                   // a Gemini tab is alive if it spoke within this
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter((k) => k != null)); return e; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ------------------------------------------------------------- storage --
 function idb() {
@@ -37,7 +48,7 @@ async function kv(key, value) {
   return new Promise((res, rej) => {
     const tx = db.transaction("kv", value === undefined ? "readonly" : "readwrite");
     const st = tx.objectStore("kv");
-    const r = value === undefined ? st.get(key) : st.put(value, key);
+    const r = value === undefined ? st.get(key) : value === null ? st.delete(key) : st.put(value, key);
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
   });
@@ -53,9 +64,21 @@ async function write(d, name, data) {
 }
 async function read(d, name) { return (await d.getFileHandle(name)).getFile(); }
 async function readText(d, name) { try { return await (await read(d, name)).text(); } catch (e) { return null; } }
+async function exists(d, name) { try { await d.getFileHandle(name); return true; } catch (e) { return false; } }
 async function workDir(stem, create = true) { return sub(await sub(root, WORK, create), stem, create); }
-async function loadState(stem) { const t = await readText(await workDir(stem, false), STATE); return t ? JSON.parse(t) : null; }
+async function loadState(stem) { try { const t = await readText(await workDir(stem, false), STATE); return t ? JSON.parse(t) : null; } catch (e) { return null; } }
 async function saveState(s) { await write(await workDir(s.stem), STATE, JSON.stringify(s, null, 1)); }
+// every change to a book's state goes through here, one at a time
+let chain = Promise.resolve();
+function locked(fn) { const p = chain.then(fn); chain = p.catch(() => {}); return p; }
+function update(stem, fn) {
+  return locked(async () => {
+    const s = await loadState(stem);
+    if (!s) return null;
+    if ((await fn(s)) !== false) await saveState(s);
+    return s;
+  });
+}
 
 async function folderStatus() {
   if (TEST) { root = await navigator.storage.getDirectory(); return "ok"; }
@@ -70,13 +93,13 @@ async function paintFolder() {
   const s = await folderStatus();
   const txt = $("folderState");
   for (const b of ["pickFolder", "allowFolder", "changeFolder"]) $(b).classList.add("hide");
-  $("newPanel").classList.toggle("hide", s !== "ok");
+  for (const p of ["factoryPanel", "queuePanel"]) $(p).classList.toggle("hide", s !== "ok");
   if (s === "unsupported") {
     txt.className = "bad";
-    txt.textContent = "هالمتصفح ما يقدر يحفظ في مجلد على جهازك. افتح الصفحة في Chrome أو Edge على الكمبيوتر.";
+    txt.textContent = "هالمتصفح ما يقدر يحفظ في مجلد على جهازك. افتح الصفحة في Chrome على الكمبيوتر.";
   } else if (s === "none") {
     txt.className = "muted";
-    txt.textContent = "اختر مجلد واحد للأداة (مثلاً سوّ مجلد جديد في المستندات اسمه «ملخصات الكتب»). الأداة تحط فيه مجلدين بس: «الملخصات» و«الأجزاء»، وما تلمس التنزيلات.";
+    txt.textContent = "اختر مجلد واحد للأداة (مثلاً سوّ مجلد جديد في المستندات اسمه «مصنع الكتب»). الأداة تحط فيه ثلاث مجلدات: «الكتب» تحط فيه كتبك، و«الكتب النهائية» يطلع فيه الملخص والصوت، و«الأجزاء» لملفات الشغل.";
     $("pickFolder").classList.remove("hide");
   } else if (s === "ask") {
     txt.className = "muted";
@@ -85,10 +108,10 @@ async function paintFolder() {
     $("changeFolder").classList.remove("hide");
   } else {
     txt.className = "ok";
-    txt.textContent = TEST ? "مجلد التجربة جاهز." : `المجلد: «${root.name}» ✓`;
+    txt.textContent = TEST ? "مجلد التجربة جاهز." : `المجلد: «${root.name}» ✓ فيه «${IN}» و«${FINAL}» و«${WORK}».`;
     if (!TEST) $("changeFolder").classList.remove("hide");
-    await sub(root, OUT); await sub(root, WORK);
-    await paintLibrary();
+    await sub(root, IN); await sub(root, FINAL); await sub(root, WORK);
+    await paintQueue();
   }
   return s;
 }
@@ -100,185 +123,228 @@ async function pickFolder() {
   } catch (e) {
     if (e.name !== "AbortError") say("ما قدرت أفتح هالمجلد: " + e.message + ". جرّب مجلد ثاني (مو التنزيلات نفسها ولا سطح المكتب نفسه).", true);
   }
-  await paintFolder();
+  if ((await paintFolder()) === "ok" && factoryOn) startLanes();
 }
 $("pickFolder").onclick = pickFolder;
 $("changeFolder").onclick = pickFolder;
-$("allowFolder").onclick = async () => { await root.requestPermission({ mode: "readwrite" }); await paintFolder(); };
+$("allowFolder").onclick = async () => { await root.requestPermission({ mode: "readwrite" }); if ((await paintFolder()) === "ok" && factoryOn) startLanes(); };
 
 // ----------------------------------------------------------------- log --
 function say(t, bad = false) { const l = $("log"); l.textContent = t; l.className = bad ? "bad" : "muted"; }
-function bar(frac) {
-  const b = $("bar");
-  if (frac == null) return b.classList.add("hide");
-  b.classList.remove("hide");
-  b.firstElementChild.style.width = Math.round(frac * 100) + "%";
-}
-let busy = false;
-async function job(fn) {
-  if (busy) { say("انتظر، فيه شغل ماشي."); return; }
-  busy = true;
-  try { await fn(); } catch (e) { console.error(e); say("صار خطأ: " + (e && e.message || e), true); } finally { busy = false; bar(null); }
-}
 
-// ------------------------------------------------------------ new book --
-const drop = $("drop"), input = $("bookInput");
-drop.onclick = () => { input.value = ""; input.click(); };
-input.onchange = () => input.files[0] && job(() => addBook(input.files[0]));
-drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
-drop.ondragleave = () => drop.classList.remove("over");
-drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) job(() => addBook(f)); };
+// ---------------------------------------------------------------- queue --
+const isBook = (name) => /\.pdf$/i.test(name) && !/ Short\.pdf$/i.test(name);
+const stemOf = (name) => name.replace(/\.pdf$/i, "");
+const numOf = (name) => { const m = /^\s*(\d+)/.exec(name); return m ? +m[1] : Infinity; };
+const titleOf = (stem) => stem.replace(/^\s*\d+[\s._-]*/, "").replace(/_/g, " ").trim() || stem;
 
-const stemOf = (name) => name.replace(/\.pdf$/i, "").replace(/ Short$/, "").replace(/[\\/:*?"<>|]/g, "-").trim();
-
-async function openPdf(data) { return pdfjs.getDocument({ ...PDF_OPTS, data }).promise; }
-
-async function addBook(file) {
-  if (!/\.pdf$/i.test(file.name)) return say("اختر ملف PDF.", true);
-  const stem = stemOf(file.name);
-  const old = await loadState(stem).catch(() => null);
-  if (old && !confirm(`«${stem}» موجود في مكتبتك. أبدأ له خطة جديدة من الصفر؟ (ملفات الشغل القديمة حقته تنحذف، والملخص الجاهز يبقى)`)) return;
-  if (old) await (await sub(root, WORK)).removeEntry(stem, { recursive: true });
-  say("أقرأ الكتاب…");
-  const data = new Uint8Array(await file.arrayBuffer());
-  const pdf = await openPdf(data.slice());
-  const book = await readBook(pdf, (i, n) => { bar(i / n); say(`أقرأ الكتاب: صفحة ${i} من ${n}`); });
-  const toc = core.tocHeadings(book);
-  const w = core.pageRatios(book, toc);
-  const words = w.counts.reduce((a, b) => a + b, 0);
-  if (words < 300) return say("هالكتاب صور بدون نص (مسحوب سكانر)، والأداة تحتاج نص. جرّب نسخة ثانية منه.", true);
-  const { plan, total } = core.makePlan(book, toc, w);
-  const files = core.textFiles(book, toc, w.skip, stem);
-  const msgs = core.messages(stem, plan, total, files.length);
-  const dir = await workDir(stem);
-  say("أحفظ ملفات الشغل…");
-  await write(dir, stem + ".pdf", data);
-  for (const f of files) await write(dir, f.name, f.text);
-  const state = {
-    v: 1, stem, pages: book.n, total, created: Date.now(), status: "planned",
-    plan, msgs, files: files.map((f) => f.name),
-    skipped: core.skippedRanges(w.skip).map(([a, b, why]) => [a + 1, b + 1, why]),
-    job: null, got: {}, note: "",
-  };
-  await saveState(state);
-  say(`جاهز: «${stem}»، ${book.n} صفحة، ${plan.length} ردود من جيميناي، والملخص حوالي ${core.fmt(total)} كلمة. اضغط «ابدأ في جيميناي» تحت.`);
-  await paintLibrary();
-}
-
-// -------------------------------------------------------------- library --
-const STATUS = {
-  planned: "جاهز يبدأ في جيميناي",
-  gemini: "يشتغل في جيميناي",
-  replies: "الردود وصلت، باقي بناء الملخص",
-  built: "الملخص جاهز ✓",
-};
-
-async function listBooks() {
+/** The books in «الكتب» in number order, each with its saved state. */
+async function queue() {
   const out = [];
-  const w = await sub(root, WORK);
-  for await (const [name, h] of w.entries()) {
-    if (h.kind !== "directory") continue;
-    const t = await readText(h, STATE);
-    if (!t) continue;
-    try { out.push(JSON.parse(t)); } catch (e) { /* skip */ }
+  for await (const [name, h] of (await sub(root, IN)).entries()) {
+    if (h.kind !== "file" || !isBook(name)) continue;
+    const stem = stemOf(name);
+    out.push({ name, stem, num: numOf(name), s: await loadState(stem) });
   }
-  return out.sort((a, b) => b.created - a.created);
+  return out.sort((a, b) => a.num - b.num || a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
 
-async function hasSummary(stem) { try { await (await sub(root, OUT)).getFileHandle(stem + core.SHORT_SUFFIX + ".pdf"); return true; } catch (e) { return false; } }
+const live = {};             // stem -> {text, frac}: what a lane is doing right now
+function setLive(stem, text, frac = null) { if (text == null) delete live[stem]; else live[stem] = { text, frac }; paintSoon(); }
 
-async function paintLibrary() {
-  if (!root) return;
-  const lib = $("library");
-  const books = await listBooks();
-  lib.replaceChildren();
-  if (!books.length) { lib.textContent = "ما فيه كتب للحين."; return; }
-  lib.className = "";
-  for (const s of books) {
-    const n = s.plan.length, got = Object.keys(s.got || {}).length;
-    const card = el("div", { className: "book" });
-    card.append(el("b", { textContent: s.stem }),
-      el("div", { className: "muted", textContent: `${s.pages} صفحة، ${n} ردود، الملخص حوالي ${core.fmt(s.total)} كلمة` }),
-      el("div", { textContent: (STATUS[s.status] || s.status) + (s.status === "gemini" ? `: ${got} من ${n}` : "") + (s.note ? ` — ${s.note}` : "") }));
-    if (s.status === "gemini" || s.status === "replies") {
-      const b = el("div", { className: "bar" }, el("i"));
-      b.firstChild.style.width = Math.round(100 * got / n) + "%";
-      card.append(b);
+function countdown(until) {
+  const s = Math.max(0, Math.round((until - Date.now()) / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return h ? `${h} ساعة و${m} دقيقة` : m ? `${m} دقيقة و${x} ثانية` : `${x} ثانية`;
+}
+
+function statusOf(b) {
+  const s = b.s, L = live[b.stem];
+  if (L) return { text: L.text, frac: L.frac };
+  if (!s) return { text: "ينتظر دوره", cls: "muted" };
+  const n = s.plan ? s.plan.length : 0, got = Object.keys(s.got || {}).length;
+  switch (s.status) {
+    case "planned": return { text: "جاهز يدخل جيميناي", cls: "muted" };
+    case "gemini": {
+      const g = s.gem || {};
+      const k = Math.max(1, Math.min(n, g.k || got + 1));
+      if (g.state === "limit") return { text: "خلص حد جيميناي. يكمّل لحاله بعد ", until: g.until, frac: got / n };
+      if (g.state === "retry") return { text: "جيميناي علّق، يعيد المحاولة بعد ", until: g.until, frac: got / n };
+      if (g.state === "needfiles") return { text: "يحتاجك: في جيميناي ارفع ملفات الكتاب واضغط «رفعتها، ابدأ» (التفاصيل في لوحة الأداة هناك).", cls: "bad" };
+      if (g.state === "paused") return { text: "موقف في جيميناي. اضغط «كمّل» في لوحة الأداة هناك.", cls: "bad" };
+      if (g.state === "run") return { text: `يلخّص في جيميناي: الجزء ${k} من ${n}`, frac: got / n };
+      if (g.state === "attach") return { text: "يرفق ملفات الكتاب في محادثة جديدة…", frac: 0 };
+      return { text: geminiAlive() ? "يفتح محادثة جديدة في جيميناي…" : "ينتظر تبويب جيميناي (اضغط «افتح جيميناي» فوق).", frac: 0 };
     }
+    case "replies": return { text: "يبني الـPDF…", frac: 1 };
+    case "built": return { text: NO_AUDIO ? "الملخص جاهز" : "الملخص جاهز، ينتظر تحويل الصوت", cls: "muted" };
+    case "done": return { text: "جاهز ✓" + (s.note ? ` (${s.note})` : ""), cls: "ok" };
+    case "failed": return { text: "ما زبط: " + (s.note || "خطأ") + ". تخطيته.", cls: "bad" };
+  }
+  return { text: s.status };
+}
+
+let painting = null, paintAgain = false;
+function paintSoon() { if (painting) { paintAgain = true; return; } painting = setTimeout(async () => { await paintQueue().catch(() => {}); painting = null; if (paintAgain) { paintAgain = false; paintSoon(); } }, 150); }
+async function paintQueue() {
+  if (!root) return;
+  const list = $("queue");
+  const books = await queue();
+  list.replaceChildren();
+  if (!books.length) { list.className = "muted"; list.textContent = `ما فيه كتب. حط ملفات PDF في مجلد «${IN}» (يبدأ اسم كل كتاب برقمه)، أو أضفها من فوق.`; return; }
+  list.className = "";
+  for (const b of books) {
+    const st = statusOf(b);
+    const card = el("div", { className: "book" });
+    const line = el("div", { className: st.cls || "" }, st.text);
+    if (st.until) { const c = el("span", { className: "count", textContent: countdown(st.until) }); c.dataset.until = st.until; line.append(c); }
+    card.append(el("b", { textContent: b.stem }), line);
+    if (b.s && b.s.plan && b.s.status !== "done") card.append(el("div", { className: "muted", textContent: `${b.s.pages} صفحة، ${b.s.plan.length} ردود من جيميناي، الملخص حوالي ${core.fmt(b.s.total)} كلمة` }));
+    if (st.frac != null) { const bar = el("div", { className: "bar" }, el("i")); bar.firstChild.style.width = Math.round(100 * st.frac) + "%"; card.append(bar); }
     const row = el("div", { className: "row" });
-    const btn = (t, fn, primary) => { const b = el("button", { textContent: t, className: primary ? "primary" : "" }); b.onclick = fn; row.append(b); return b; };
-    if (s.status !== "built") btn(s.status === "planned" ? "ابدأ في جيميناي" : "افتح جيميناي مرة ثانية", () => startGemini(s.stem), s.status === "planned");
-    if (got) btn(s.status === "built" ? "ابنِ الملخص من جديد" : "ابنِ الملخص باللي وصل", () => job(() => build(s.stem)), s.status === "replies");
-    if (await hasSummary(s.stem)) btn("افتح الملخص", () => openSummary(s.stem), s.status === "built");
-    btn("الصق الردود يدوياً", () => showPaste(s.stem));
-    if (TEST) btn("جرّب بدون جيميناي", () => job(() => fakeRun(s.stem)));
-    card.append(row);
-    lib.append(card);
+    const btn = (t, fn) => { const x = el("button", { textContent: t }); x.onclick = fn; row.append(x); };
+    if (b.s && ["built", "done"].includes(b.s.status)) btn("افتح الملخص", () => openSummary(b.stem));
+    if (b.s && b.s.status === "failed") btn("أعد المحاولة", () => retry(b.stem));
+    if (b.s && b.s.status === "gemini") btn("الصق الردود يدوياً", () => showPaste(b.stem));
+    if (row.childElementCount) card.append(row);
+    list.append(card);
   }
 }
+setInterval(() => { for (const c of document.querySelectorAll(".count[data-until]")) c.textContent = countdown(+c.dataset.until); }, 1000);
 
 async function openSummary(stem) {
-  const f = await read(await sub(root, OUT), stem + core.SHORT_SUFFIX + ".pdf");
+  const f = await read(await sub(root, FINAL), stem + core.SHORT_SUFFIX + ".pdf");
   window.open(URL.createObjectURL(new Blob([await f.arrayBuffer()], { type: "application/pdf" })), "_blank");
+}
+async function retry(stem) {
+  await update(stem, (s) => { s.status = s.failedAt === "audio" ? "built" : s.failedAt === "build" ? "replies" : "planned"; s.note = ""; s.gem = null; });
+  await kv("audio", null).catch(() => {});
+  poke(); paintSoon();
+}
+
+// add books: copied into «الكتب», never over a file that is already there
+const drop = $("drop"), input = $("bookInput");
+drop.onclick = () => { input.value = ""; input.click(); };
+input.onchange = () => addBooks([...input.files]);
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); addBooks([...e.dataTransfer.files]); };
+async function addBooks(files) {
+  const dir = await sub(root, IN);
+  let added = 0, skipped = 0;
+  for (const f of files) {
+    if (!isBook(f.name) || await exists(dir, f.name)) { skipped++; continue; }
+    await write(dir, f.name, f);
+    added++;
+  }
+  say(`أضفت ${added} كتاب لمجلد «${IN}».` + (skipped ? ` تخطيت ${skipped} (موجود من قبل أو مو PDF).` : ""));
+  poke(); paintSoon();
+}
+
+// ---------------------------------------------------------------- plan --
+async function openPdf(data) { return pdfjs.getDocument({ ...PDF_OPTS, data }).promise; }
+async function bookData(name) { return new Uint8Array(await (await read(await sub(root, IN), name)).arrayBuffer()); }
+
+async function plan(b) {
+  const stem = b.stem;
+  setLive(stem, "أقرأ الكتاب وأجهّز الخطة…", 0);
+  const pdf = await openPdf(await bookData(b.name));
+  const book = await readBook(pdf, (i, n) => setLive(stem, `أقرأ الكتاب: صفحة ${i} من ${n}`, i / n));
+  await pdf.destroy();
+  const toc = core.tocHeadings(book);
+  const w = core.pageRatios(book, toc);
+  const words = w.counts.reduce((a, c) => a + c, 0);
+  const s = { v: 2, stem, book: b.name, pages: book.n, created: Date.now(), got: {}, note: "" };
+  if (words < 300) Object.assign(s, { status: "failed", failedAt: "plan", note: "الكتاب صور بدون نص (مسحوب سكانر)، والأداة تحتاج نص" });
+  else {
+    const { plan: pl, total } = core.makePlan(book, toc, w);
+    const files = core.textFiles(book, toc, w.skip, stem);
+    const dir = await workDir(stem);
+    for (const f of files) await write(dir, f.name, f.text);
+    Object.assign(s, {
+      status: "planned", total, plan: pl, msgs: core.messages(stem, pl, total, files.length), files: files.map((f) => f.name),
+      skipped: core.skippedRanges(w.skip).map(([a, c, why]) => [a + 1, c + 1, why]), job: null,
+    });
+  }
+  await locked(() => saveState(s));
+  setLive(stem, null);
 }
 
 // --------------------------------------------------------------- bridge --
 // The Tampermonkey script marks the page and talks through DOM events.
-let bridge = null;
+let bridge = null, beatAt = 0;
+const geminiAlive = () => Date.now() - beatAt < BEAT_FRESH;
+const older = (a, b) => { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
 function paintBridge() {
   const v = document.documentElement.dataset.bsumBridge;
   if (v) bridge = v;
-  $("bridgeState").className = bridge ? "ok" : "muted";
-  $("bridgeState").textContent = bridge
-    ? `الأداة متصلة ✓ (نسخة ${bridge})، وتتحدث لحالها.`
-    : "الأداة مو مثبتة أو Tampermonkey طافي. اضغط الزر تحت، وفي صفحة Tampermonkey اضغط «Install» (أو «Reinstall»)، بعدين حدّث هالصفحة.";
-  $("bridgeInstall").classList.toggle("hide", !!bridge);
+  const st = $("bridgeState");
+  $("openGemini").classList.toggle("hide", FAKE || !factoryOn || !bridge || geminiAlive());
+  if (FAKE) { st.className = "ok"; st.textContent = "وضع التجربة: ردود جيميناي مصطنعة."; $("bridgeInstall").classList.add("hide"); return; }
+  if (!bridge) {
+    st.className = "muted";
+    st.textContent = "أداة جيميناي مو شغالة هنا. تأكد إن Tampermonkey شغال وفيه الأداة، بعدين حدّث الصفحة.";
+  } else if (older(bridge, US_VERSION)) {
+    st.className = "bad";
+    st.textContent = `الأداة عندك نسخة ${bridge}، والمصنع يحتاج نسخة ${US_VERSION}. افتح كود الأداة من الرابط تحت، انسخه كله، والصقه مكان الكود القديم في Tampermonkey واحفظ، بعدين حدّث الصفحة.`;
+  } else {
+    st.className = "ok";
+    st.textContent = `الأداة متصلة ✓ (نسخة ${bridge}).` + (geminiAlive() ? " تبويب جيميناي مفتوح ✓" : " تبويب جيميناي مو مفتوح.");
+  }
+  $("bridgeInstall").classList.toggle("hide", !!bridge && !older(bridge, US_VERSION));
 }
 const fire = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
-document.addEventListener("bsum:ready", (e) => { bridge = e.detail || "2"; paintBridge(); fire("bsum:pull", ""); });
+document.addEventListener("bsum:ready", (e) => { bridge = e.detail || "2"; paintBridge(); fire("bsum:pull", ""); poke(); });
+document.addEventListener("bsum:beat", (e) => {
+  const was = geminiAlive();
+  beatAt = Date.now() - (+e.detail || 0);
+  if (was !== geminiAlive()) { paintBridge(); paintSoon(); poke(); }
+});
 document.addEventListener("bsum:progress", (e) => { try { onProgress(JSON.parse(e.detail)); } catch (err) { console.error(err); } });
+setInterval(paintBridge, 15000);
 
-async function startGemini(stem) {
-  if (!bridge) { paintBridge(); return say("ثبّت أداة جيميناي أول (الخطوة اللي فوق)، بعدين حدّث الصفحة.", true); }
-  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  // open the tab while the click still counts, then hand over the job
-  const tab = window.open(GEMINI + "#bsum=" + id, "_blank");
+/** Open Gemini in a tab. Needs a click, so it only runs from a button. */
+async function openGemini() {
+  const books = root ? await queue() : [];
+  const g = books.find((b) => b.s && b.s.status === "gemini" && b.s.job && (!b.s.gem || b.s.gem.state === "queued"));
+  window.open(GEMINI + (g ? "#bsum=" + g.s.job : ""), "_blank");
+}
+$("openGemini").onclick = openGemini;
+
+async function sendToGemini(stem) {
   const s = await loadState(stem);
   const dir = await workDir(stem);
   const files = [];
   for (const name of s.files) files.push({ name, text: await readText(dir, name) });
-  fire("bsum:send", { id, stem, parts: s.msgs, files, created: Date.now() });
-  Object.assign(s, { job: id, status: "gemini", got: {}, note: tab ? "" : "افتح جيميناي بنفسك" });
-  await saveState(s);
-  say(tab ? "فتحت جيميناي في تبويب جديد. الأداة ترفق ملفات الكتاب وترسل الرسائل لحالها. خلّ هالصفحة مفتوحة، والملخص ينبني لحاله أول ما يخلص."
-    : "المتصفح منع فتح تبويب جديد. افتح gemini.google.com بنفسك، والأداة تبدأ لحالها.");
-  await paintLibrary();
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  await update(stem, (x) => { Object.assign(x, { job: id, status: "gemini", got: {}, gem: { state: "queued", t: Date.now() }, note: "" }); });
+  fire("bsum:send", { id, stem, parts: s.msgs, files, created: Date.now(), auto: true });
 }
 
 const savedSig = new Map();
 async function onProgress(p) {
   if (!root || !p || !p.stem) return;
-  const s = await loadState(p.stem).catch(() => null);
-  if (!s) return;
   const collected = String(p.id || "").startsWith("collect-");
-  if (!collected && p.id !== s.job) return;               // an older run of this book
-  if (collected && (p.t || 0) < s.created) return;
   const got = p.got || {};
-  const sig = p.id + "|" + Object.entries(got).map(([k, v]) => k + ":" + (v.text || "").length).join(",") + "|" + p.state + "|" + p.note;
+  const sig = p.id + "|" + Object.entries(got).map(([k, v]) => k + ":" + (v.text || "").length).join(",") + "|" + p.state + "|" + p.note + "|" + p.until;
   if (savedSig.get(p.stem) === sig) return;
   savedSig.set(p.stem, sig);
-  // keep earlier parts we already have unless this copy has them too
-  const old = splitByPart(await readText(await workDir(s.stem), REPLIES) || "");
-  for (const [k, v] of Object.entries(got)) if (v && v.text) old[k] = v.text.trim();
-  await write(await workDir(s.stem), REPLIES, Object.keys(old).map(Number).sort((a, b) => a - b).map((k) => old[k]).join("\n\n") + "\n");
-  s.got = Object.fromEntries(Object.keys(old).map((k) => [k, { words: core.countWords(old[k]) }]));
-  s.note = p.note || "";
-  const all = Object.keys(s.got).length >= s.plan.length;
-  if (s.status !== "built") s.status = (p.state === "done" || collected) && all ? "replies" : (s.status === "planned" ? "gemini" : s.status);
-  if (p.state === "done" && !all) s.note = "خلص جيميناي بس فيه أجزاء ناقصة";
-  await saveState(s);
-  await paintLibrary();
-  if (s.status === "replies" && p.state === "done" && !busy) await job(() => build(s.stem, true));
+  const dir = await workDir(p.stem, false).catch(() => null);
+  if (!dir) return;
+  await update(p.stem, async (s) => {
+    if (!collected && p.id !== s.job) return false;               // an older run of this book
+    if (collected && ((p.t || 0) < s.created || !["gemini", "planned", "failed"].includes(s.status))) return false;
+    if (!collected && s.status !== "gemini") return false;        // already past Gemini
+    const old = splitByPart(await readText(dir, REPLIES) || "");
+    for (const [k, v] of Object.entries(got)) if (v && v.text) old[k] = v.text.trim();
+    await write(dir, REPLIES, Object.keys(old).map(Number).sort((a, b) => a - b).map((k) => old[k]).join("\n\n") + "\n");
+    s.got = Object.fromEntries(Object.keys(old).map((k) => [k, { words: core.countWords(old[k]) }]));
+    s.gem = { state: p.state, k: p.k, n: p.n, until: p.until || null, note: p.note || "", t: Date.now() };
+    const all = Object.keys(s.got).length >= s.plan.length;
+    if ((p.state === "done" || collected) && Object.keys(s.got).length) { s.status = "replies"; s.note = all ? "" : "فيه أجزاء ناقصة"; }
+    else if (p.state === "failed" || p.state === "stopped") { s.status = "failed"; s.failedAt = "gemini"; s.note = p.state === "stopped" ? "انلغى في جيميناي" : (p.note || "جيميناي ما زبط"); }
+  });
+  poke(); paintSoon();
 }
 
 /** Each part's raw reply, from its [[PART ...]] line to the next one; a later copy wins. */
@@ -293,20 +359,14 @@ function splitByPart(text) {
 let pasteStem = null;
 function showPaste(stem) { pasteStem = stem; $("pasteFor").textContent = stem; $("pasteBox").value = ""; $("pastePanel").classList.remove("hide"); $("pasteBox").focus(); }
 $("pasteCancel").onclick = () => $("pastePanel").classList.add("hide");
-$("pasteSave").onclick = () => job(async () => {
-  const text = $("pasteBox").value;
-  const raw = splitByPart(text);
+$("pasteSave").onclick = async () => {
+  const raw = splitByPart($("pasteBox").value);
   const parts = Object.keys(raw);
   if (!parts.length) return say("ما لقيت ردود فيها سطر [[PART ...]] في اللي لصقته.", true);
-  const got = Object.fromEntries(parts.map((k) => [k, { text: raw[k] }]));
-  const s = await loadState(pasteStem);
   $("pastePanel").classList.add("hide");
-  busy = false;
-  await onProgress({ id: "collect-paste", stem: pasteStem, got, state: "collected", t: Date.now() + 1, note: "" });
-  if (Object.keys(got).length < s.plan.length) say(`حفظت ${parts.length} أجزاء. الناقص يطلع في الملخص كسطر «ناقص».`);
-  busy = true;
-  await build(pasteStem);
-});
+  await onProgress({ id: "collect-paste-" + Date.now(), stem: pasteStem, got: Object.fromEntries(parts.map((k) => [k, { text: raw[k] }])), state: "collected", t: Date.now() + 1, note: "" });
+  say(`حفظت ${parts.length} أجزاء لـ«${pasteStem}». المصنع يبني الملخص لما يجي دوره.`);
+};
 
 // ---------------------------------------------------------------- build --
 let mathReady = null;
@@ -348,15 +408,14 @@ async function loadFonts() {
   return (fonts = { regular, bold, italic, bolditalic, mono, sans, sansbold });
 }
 
-async function build(stem, auto = false) {
+async function build(stem) {
   const s = await loadState(stem);
   const dir = await workDir(stem);
   const text = await readText(dir, REPLIES);
-  if (!text || !text.trim()) return say("ما فيه ردود محفوظة لهالكتاب للحين.", true);
-  say(`أبني ملخص «${stem}»: أقرأ الكتاب…`);
-  const data = new Uint8Array(await (await read(dir, stem + ".pdf")).arrayBuffer());
-  const pdf = await openPdf(data);
-  const book = await readBook(pdf, (i, n) => { bar(i / n * 0.4); });
+  if (!text || !text.trim()) throw new Error("ما فيه ردود محفوظة");
+  setLive(stem, "أبني الـPDF: أقرأ الكتاب…", 0);
+  const pdf = await openPdf(await bookData(s.book || stem + ".pdf"));
+  const book = await readBook(pdf, (i, n) => setLive(stem, "أبني الـPDF: أقرأ الكتاب…", i / n * 0.4));
   const toc = core.tocHeadings(book);
   const w = core.pageRatios(book, toc);
   const found = core.resolvePages(core.splitReplies(text), book);
@@ -368,26 +427,26 @@ async function build(stem, auto = false) {
   parts.sort((a, b) => a.index - b.index);
   const pages = new Set();
   for (const p of parts) if (p.clean) for (let q = p.start; q <= p.end; q++) if (!w.skip[q]) pages.add(q);
-  say("أدوّر على صور الكتاب…");
   const figures = await findFigures(pdf, book, [...pages].sort((a, b) => a - b), {
     canvas: (a, b) => el("canvas", { width: a, height: b }), png: pngOf,
-    onPage: (i, n) => { bar(0.4 + 0.4 * i / n); if (i % 5 === 0 || i === n) say(`أدوّر على صور الكتاب: ${i} من ${n} صفحة`); },
+    onPage: (i, n) => setLive(stem, `أبني الـPDF: أدوّر على صور الكتاب (${i} من ${n} صفحة)`, 0.4 + 0.4 * i / n),
   });
-  say("أجهّز المعادلات والخطوط…");
+  await pdf.destroy();
+  setLive(stem, "أبني الـPDF: المعادلات والخطوط…", 0.82);
   await Promise.all([loadMath(), loadFonts()]);
   const heads = parts.flatMap((p) => [...(p.clean || "").matchAll(/^#\s+(.+)$/gm)].map((m) => m[1].trim()));
   const overview = core.overviewRows(core.chapterList(book, w.skip, heads), parts.filter((p) => p.clean));
-  const rtl = (book.texts.join(" ").match(/[\u0600-\u06FF]/g) || []).length > (book.texts.join(" ").match(/[A-Za-z]/g) || []).length;
-  say("أكتب ملف الملخص…");
-  bar(0.85);
+  const all = book.texts.join(" ");
+  const rtl = (all.match(/[\u0600-\u06FF]/g) || []).length > (all.match(/[A-Za-z]/g) || []).length;
+  setLive(stem, "أبني الـPDF: أكتب الملف…", 0.9);
   const { bytes, report } = await buildPdf(
     { PDFLib: window.PDFLib, fontkit: window.fontkit, marked, fonts, renderMath },
     { title: stem + core.SHORT_SUFFIX, parts, figures, edges: core.edgeWords(book), overview, rtl, toc });
   const name = stem + core.SHORT_SUFFIX + ".pdf";
-  await write(await sub(root, OUT), name, bytes);
+  await write(await sub(root, FINAL), name, bytes);
   const missing = parts.filter((p) => !p.clean).map((p) => p.index);
   const lines = [
-    `الملخص: ${OUT}/${name}`, `الصفحات: ${report.pages}`,
+    `الملخص: ${FINAL}/${name}`, `الصفحات: ${report.pages}`,
     `الصور: ${figures.length} لقيتها، ${report.placed.length} حطيتها` + (report.unknown.length ? `، وما عرفت ${report.unknown.length} علامة: ${report.unknown.join("، ")}` : ""),
     `المعادلات: ${report.mathOk} تمام` + (report.mathFailed ? `، ${report.mathFailed} ما انرسمت (طلعت كنص)` : ""),
     missing.length ? `أجزاء ناقصة: ${missing.join("، ")}` : "كل الأجزاء موجودة",
@@ -395,19 +454,125 @@ async function build(stem, auto = false) {
     ...parts.filter((p) => p.clean).map((p) => `الجزء ${p.index}: ${core.fmt(p.words || 0)} كلمة من ${core.fmt(p.targetWords || 0)}` + (p.problems && p.problems.length ? ` (${p.problems.join("، ")})` : "")),
   ];
   await write(dir, REPORT, lines.join("\n") + "\n");
-  Object.assign(s, { status: missing.length ? "replies" : "built", built: Date.now(), note: missing.length ? `أجزاء ناقصة: ${missing.join("، ")}` : "",
-    report: { pages: report.pages, figures: figures.length, placed: report.placed.length, math: report.mathOk, mathFailed: report.mathFailed } });
-  await saveState(s);
-  if (s.job && !missing.length) fire("bsum:forget", s.job);
-  bar(1);
-  say(`خلص: «${name}» في مجلد «${OUT}». ${report.pages} صفحة، ${report.placed.length} صورة، ${report.mathOk} معادلة.` + (missing.length ? ` ناقص الأجزاء ${missing.join("، ")}.` : ""));
-  await paintLibrary();
-  if (auto) document.title = "✓ " + stem;
+  await update(stem, (x) => {
+    Object.assign(x, { status: NO_AUDIO ? "done" : "built", built: Date.now(), note: missing.length ? `أجزاء ناقصة: ${missing.join("، ")}` : "",
+      report: { pages: report.pages, figures: figures.length, placed: report.placed.length, math: report.mathOk, mathFailed: report.mathFailed } });
+  });
+  if (s.job) fire("bsum:forget", s.job);
+  setLive(stem, null);
 }
 
+// ---------------------------------------------------------------- audio --
+async function makeAudio(stem) {
+  const short = stem + core.SHORT_SUFFIX;
+  let j = await kv("audio").catch(() => null);
+  if (!j || j.stem !== stem) {
+    setLive(stem, "أجهّز نص الصوت…", 0);
+    const data = new Uint8Array(await (await read(await sub(root, FINAL), short + ".pdf")).arrayBuffer());
+    const pdf = await openPdf(data);
+    const { text, pages } = await tts.pdfText(pdf, titleOf(stem));
+    await pdf.destroy();
+    if (tts.isArabic(text)) {
+      await update(stem, (s) => { s.status = "done"; s.note = "بدون صوت: الملخص عربي والصوت الطبيعي إنجليزي بس"; });
+      return setLive(stem, null);
+    }
+    j = tts.newJob(stem, titleOf(stem) + core.SHORT_SUFFIX, text, pages);
+    await kv("audio", j);
+  }
+  const blob = await tts.convert(j, {
+    save: (x) => kv("audio", x),
+    onStatus: (t, f) => setLive(stem, t, f),
+    shouldStop: () => !factoryOn,
+  });
+  if (!blob) return setLive(stem, null);                        // factory stopped; carries on later
+  await write(await sub(root, FINAL), short + ".vrbook", blob);
+  await kv("audio", null);
+  await update(stem, (s) => { s.status = "done"; s.audioMB = +(blob.size / 1048576).toFixed(1); });
+  setLive(stem, null);
+}
+
+// -------------------------------------------------------------- factory --
+let factoryOn = false, lanes = 0, waiters = [];
+function poke() { const w = waiters; waiters = []; for (const f of w) f(); }
+const nap = (ms) => new Promise((r) => { const go = () => { clearTimeout(t); r(); }; const t = setTimeout(() => { waiters = waiters.filter((x) => x !== go); r(); }, ms); waiters.push(go); });
+
+async function fail(stem, at, e) {
+  console.error(e);
+  await update(stem, (s) => { s.status = "failed"; s.failedAt = at; s.note = (e && e.message) || String(e); });
+  setLive(stem, null);
+}
+
+async function geminiLane() {
+  while (factoryOn) {
+    const books = await queue().catch(() => []);
+    const b = books.find((x) => !x.s || ["planned", "gemini", "replies"].includes(x.s.status));
+    if (!b) { await nap(30000); continue; }
+    const stem = b.stem;
+    const at = !b.s ? "plan" : b.s.status === "replies" ? "build" : "gemini";
+    try {
+      if (!b.s) { await plan(b); continue; }
+      const s = b.s;
+      if (s.status === "planned") {
+        if (FAKE) { await fakeRun(stem); continue; }
+        if (!bridge || older(bridge, US_VERSION)) { paintBridge(); await nap(15000); continue; }
+        await sendToGemini(stem);
+        continue;
+      }
+      if (s.status === "gemini") { await nap(20000); continue; }   // the Gemini tab reports back
+      if (s.status === "replies") await build(stem);
+    } catch (e) { await fail(stem, at, e); }
+  }
+}
+
+async function audioLane() {
+  while (factoryOn) {
+    const books = await queue().catch(() => []);
+    const saved = await kv("audio").catch(() => null);             // a book whose audio was half done goes first
+    const b = books.find((x) => saved && x.stem === saved.stem && x.s && x.s.status === "built") || books.find((x) => x.s && x.s.status === "built");
+    if (!b) { await nap(30000); continue; }
+    try { await makeAudio(b.stem); } catch (e) { await fail(b.stem, "audio", e); }
+  }
+}
+
+let wl = null;
+async function wake(on) { try { if (on && !wl && navigator.wakeLock) { wl = await navigator.wakeLock.request("screen"); wl.addEventListener("release", () => (wl = null)); } else if (!on && wl) { await wl.release(); wl = null; } } catch (e) { /* not allowed now */ } }
+document.addEventListener("visibilitychange", () => { if (!document.hidden && factoryOn) wake(true); });
+
+function startLanes() {
+  if (lanes || !root) return;
+  const done = () => { if (--lanes === 0) paintFactory(); };
+  lanes = NO_AUDIO ? 1 : 2;
+  geminiLane().finally(done);
+  if (!NO_AUDIO) audioLane().finally(done);
+}
+function paintFactory() {
+  $("startFactory").classList.toggle("hide", factoryOn);
+  $("stopFactory").classList.toggle("hide", !factoryOn);
+  $("factoryState").textContent = factoryOn ? "المصنع شغال. خلّ هالصفحة وتبويب جيميناي مفتوحين، والكمبيوتر ما ينام."
+    : lanes ? "أوقّف بعد الخطوة الحالية…" : "المصنع واقف.";
+  $("factoryState").className = factoryOn ? "ok" : "muted";
+  paintBridge();
+}
+$("startFactory").onclick = async () => {
+  factoryOn = true;
+  // the click lets the page open a Gemini tab; later books go to the same tab
+  if (!FAKE && bridge && !geminiAlive()) openGemini();
+  await kv("factory", true);
+  wake(true); paintFactory(); startLanes(); poke();
+};
+$("stopFactory").onclick = async () => {
+  factoryOn = false;
+  await kv("factory", false);
+  wake(false); poke(); paintFactory();
+  say("وقّفت المصنع. اللي في جيميناي الحين يكمّل هناك لين يخلص الكتاب، ولما تشغّل المصنع يكمّل من مكانه.");
+};
+$("game").checked = tts.gameMode();
+$("game").onchange = () => tts.setGameMode($("game").checked);
+
 // ----------------------------------------------------------- test mode --
-// Makes replies from the book's own text so the whole page can be tried
-// without Gemini. Only with ?test=1.
+// Makes replies from the book's own text so the whole factory can be tried
+// without Gemini. Only with ?test=1&fake=1 (fake=limit also shows a short
+// Gemini-limit countdown first).
 async function fakeRun(stem) {
   const s = await loadState(stem);
   const dir = await workDir(stem);
@@ -418,30 +583,30 @@ async function fakeRun(stem) {
   const got = {};
   for (const p of s.plan) {
     const out = [`[[PART ${p.index} | PAGES ${p.start + 1}-${p.end + 1}]]`];
-    let words = 0;
     for (let q = p.start + 1; q <= p.end + 1 && pages[q] != null; q++) {
       const t = pages[q];
       const head = /^(\d+(?:\.\d+)*)\s+([A-Z][^\n]{2,60})$/m.exec(t);
       if (head) out.push(`${head[1].includes(".") ? "##" : "#"} ${head[1]} ${head[2]}`);
-      const take = t.replace(/\s+/g, " ").split(" ").slice(0, Math.max(20, Math.round(p.words / (p.end - p.start + 1)))).join(" ");
-      out.push(take);
-      words += take.split(" ").length;
+      out.push(t.replace(/\s+/g, " ").split(" ").slice(0, Math.max(20, Math.round(p.words / (p.end - p.start + 1)))).join(" "));
       for (const f of t.matchAll(/^(?:Figure|Fig\.)\s+(\d+(?:\.\d+)*)/gm)) out.push(`[FIGURE ${f[1]}]`);
       if (q === p.start + 1) out.push(`$$ \\frac{d^2 r}{d\\tau^2} = -\\frac{GM}{r^2} \\tag{${p.index}.1} $$`);
     }
     out.push(p.finished ? `[[END PART ${p.index} | BOOK FINISHED]]` : `[[END PART ${p.index} | NEXT PAGE ${p.end + 2}]]`);
     got[p.index] = { text: out.join("\n\n") };
   }
-  s.job = "fake-" + Date.now();
-  await saveState(s);
-  busy = false;
-  await onProgress({ id: s.job, stem, got, state: "done", note: "" });
-  busy = true;
+  const id = "fake-" + Date.now();
+  await update(stem, (x) => { Object.assign(x, { job: id, status: "gemini", got: {} }); });
+  if (FAKE === "limit") {
+    await onProgress({ id, stem, got: {}, state: "limit", k: 1, n: s.plan.length, until: Date.now() + 15000, note: "" });
+    await sleep(15000);
+  }
+  await onProgress({ id, stem, got, state: "done", k: s.plan.length, n: s.plan.length, note: "" });
 }
 
 // ---------------------------------------------------------------- start --
 if (TEST) $("testNote").classList.remove("hide");
-paintBridge();
-await paintFolder();
+factoryOn = !!(await kv("factory").catch(() => false));
+paintFactory();
+if ((await paintFolder()) === "ok" && factoryOn) { wake(true); startLanes(); }
 setTimeout(paintBridge, 1500);
 if (bridge) fire("bsum:pull", "");
