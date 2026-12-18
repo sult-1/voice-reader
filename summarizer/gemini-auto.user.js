@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ملخص الكتب - إرسال تلقائي لجيميناي
 // @namespace    book-summarizer
-// @version      2.4
+// @version      2.5
 // @description  يوصل «مصنع الكتب» بجيميناي: محادثة جديدة لكل كتاب، يرفق ملفاته، يرسل الرسائل وحدة ورا الثانية، وإذا خلص الحد ينتظر التجديد ويكمّل. ما ينزّل شيء في التنزيلات.
 // @match        https://gemini.google.com/*
 // @match        https://sult-1.github.io/voice-reader/summarizer/*
@@ -34,7 +34,7 @@
 */
 (function () {
   "use strict";
-  const VERSION = "2.4";
+  const VERSION = "2.5";
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   const sendEvt = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
 
@@ -115,6 +115,35 @@
   const isSend = (b) => ((/send|إرسال|ارسال/i.test(label(b)) && !/feedback|ملاحظات|share|مشاركة/i.test(label(b))) || iconOf(b) === "send" || /\bsend-button\b/.test(b.className || ""));
   const sendButton = () => { const box = composer(); return (box && $$("button", box).find(isSend)) || $$("button").find((b) => isSend(b) && !b.closest("user-query, model-response, #bsum-panel")); };
   const LOAD = Math.random().toString(36).slice(2);   // this page load: attachments don't survive a reload
+  // The script never reloads Gemini: a fresh start is Gemini's own "New chat" button.
+  const NEWCHAT = /new chat|محادثة جديدة|دردشة جديدة/i;
+  function newChatButton() {
+    const all = $$("[data-test-id], button, a, [role=button]").filter((b) => !b.closest("#bsum-panel, user-query, model-response"));
+    const txt = (b) => { const t = (b.innerText || "").trim(); return t.length < 40 ? t : ""; };
+    return all.find((b) => /new[-_]?chat/i.test(b.getAttribute("data-test-id") || "")) ||
+      all.find((b) => NEWCHAT.test(label(b) + " " + txt(b))) ||
+      all.find((b) => b.tagName === "A" && /^(https:\/\/gemini\.google\.com)?\/app\/?$/.test(b.getAttribute("href") || ""));
+  }
+  const freshChat = () => !realChat(location.pathname) && !$$("user-query").length && !responses().length;
+  /** Open a new, empty chat with Gemini's button. `force` clicks even on an empty chat (to clear the input box). */
+  async function newChat(force) {
+    if (!force && freshChat() && editor()) return true;
+    const b = newChatButton();
+    if (!b) return false;
+    b.click();
+    for (let t = 0; t < 30; t++) { await sleep(500); if (freshChat() && editor()) { await sleep(1500); return true; } }
+    return false;
+  }
+  /** Go back to a chat by its link in Gemini's list (no reload). */
+  async function goChat(path) {
+    if (location.pathname === path) return true;
+    const id = path.split("/").pop();
+    const a = $$("a[href]").find((x) => !x.closest("#bsum-panel") && (x.getAttribute("href") || "").split(/[?#]/)[0].endsWith("/" + id));
+    if (!a) return false;
+    a.click();
+    for (let t = 0; t < 20; t++) { await sleep(500); if (location.pathname === path) { await sleep(1500); return true; } }
+    return false;
+  }
 
   // --------------------------------------------- limit and error notices --
   const LIMIT = /\blimits?\b|quota|out of (?:free )?(?:messages|prompts|requests)|الحد|حدّ|استنفد|نفد|حصتك/i;
@@ -145,7 +174,8 @@
     const seen = new Set((st && st.seen) || []);
     const cb = loose && composer() ? composer().innerText || "" : "";
     const fresh = pageLines().filter((l) => !seen.has(l) || (loose && cb.includes(l)));
-    const near = [...(own && own.length < 900 ? [own] : []), ...alerts()];
+    const newAlert = (a) => loose || a.split("\n").some((x) => x.trim() && !seen.has(x.trim()));
+    const near = [...(own && own.length < 900 ? [own] : []), ...alerts().filter(newAlert)];
     for (const l of near) if (isLimit(l)) return { kind: "limit", text: l };
     for (const l of fresh) if (LIMIT_PLAIN.test(l)) return { kind: "limit", text: l };
     for (const l of near) if (ERROR.test(l)) return { kind: "error", text: l };
@@ -374,6 +404,7 @@
     try {
       if (st && (st.state === "limit" || st.state === "retry") && Date.now() >= st.until) await resume();
       else if (st && st.state === "run") await step();
+      else if (st && st.state === "attach") await attachAgain();
       else if (idle()) await nextJob();
     } catch (e) { note("خطأ: " + e.message); }
     finally { working = false; }
@@ -410,16 +441,22 @@
     Object.assign(s, { state: "run", phase: "send", until: null });
     note("أكمّل الجزء " + s.k);
     save(s);
-    if (realChat(s.chat)) { location.assign(s.chat); return; }   // reload the chat: clears old notices
-    // the chat had not started: the send step checks the files are still there
+    // same chat, no reload: old notices are ignored because the send step notes them first
+    if (realChat(s.chat) && location.pathname !== s.chat && !(await goChat(s.chat))) { s.state = "paused"; note("ارجع لمحادثة الكتاب من قائمة جيميناي واضغط «كمّل»."); save(s); }
   }
   /** Put the book's files in an empty input box, once. A box that ends up
    * wrong is dropped for a fresh chat; after 3 tries the user attaches them. */
-  async function attachAgain() {
+  let attaching = false;
+  async function attachAgain(force) {
+    if (attaching) return;
+    attaching = true;
+    try { await attachOnce(force); } finally { attaching = false; }
+  }
+  async function attachOnce(force) {
     let files = null;
     try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
-    if (realChat(location.pathname)) { st.chat = "/app"; st.state = "attach"; save(st); location.assign("/app"); return; }
-    st.state = "attach"; st.attachedIn = null; save(st); paint();
+    st.state = "attach"; st.attachedIn = null; st.chat = "/app"; save(st); paint();
+    if (!(await newChat(force))) { note("اضغط «محادثة جديدة» في جيميناي، والأداة تكمّل لحالها"); return save(st); }
     await sleep(3000);   // let a new chat settle before adding files
     st.attachTries = (st.attachTries || 0) + 1;
     if (st.attachTries > 4) { st.state = "needfiles"; note("ما قدرت أرفق الملفات لحالي."); return save(st); }
@@ -432,7 +469,7 @@
     }
     else if (r === "wrong" && st.attachTries < 4) {
       note("الملفات ما انرفعت صح. أفتح محادثة جديدة وأرفقها من جديد");
-      st.chat = "/app"; st.state = "attach"; save(st); location.assign("/app"); return;
+      save(st); return attachOnce(true);
     } else { st.state = "needfiles"; note("ما قدرت أرفق الملفات لحالي."); }
     save(st);
   }
@@ -467,9 +504,10 @@
       s.failSend = (s.failSend || 0) + 1;
       const n = notice(null, true);
       if (n && n.kind === "limit") { s.failSend = 0; return onLimit(s, n.text); }
-      if (s.failSend === 12) {                                              // about 2 minutes stuck
-        if (!realChat(s.chat)) { s.failSend = 0; note("ما انرسلت. أفتح محادثة جديدة وأعيد"); s.chat = "/app"; s.state = "attach"; save(s); location.assign("/app"); return; }
-        save(s); location.reload(); return;                                 // a started chat: reload once
+      if (s.failSend >= 12) {                                               // about 2 minutes stuck
+        s.failSend = 0;
+        if (!realChat(s.chat)) { note("ما انرسلت. أفتح محادثة جديدة وأعيد"); save(s); return attachAgain(true); }
+        return onError(s, "ما قدرت أرسل");                                  // a started chat: wait and try again
       }
       if (s.failSend >= 60) { s.failSend = 0; return onError(s, "ما قدرت أرسل"); }
       note("أنتظر زر الإرسال (يمكن الملفات لسا ترتفع)");
@@ -570,9 +608,11 @@
     const job = pendingJob();
     if (!job) return;
     going = true;
-    if (realChat(location.pathname)) { location.assign("/app#bsum=" + job.id); return; }
-    claimJob(job);
-    try { await begin(job); } finally { going = false; }
+    try {
+      if (!(await newChat())) { note("اضغط «محادثة جديدة» في جيميناي عشان أبدأ «" + job.stem + "»"); return; }
+      claimJob(job);
+      await begin(job);
+    } finally { going = false; }
   }
 
   async function begin(job) {
@@ -655,7 +695,11 @@
       body.appendChild(btn("جرّب الحين", () => { claim(); st.until = Date.now(); save(st); tick(); }));
       body.appendChild(btn("إيقاف", () => { st.state = "paused"; note("موقف. اضغط كمّل"); save(st); paint(); }));
     } else if (st.state === "paused") {
-      body.appendChild(btn("كمّل", () => { claim(); st.state = "run"; if (realChat(st.chat) && location.pathname !== st.chat) { save(st); location.assign(st.chat); return; } save(st); paint(); tick(); }));
+      body.appendChild(btn("كمّل", async () => {
+        claim();
+        if (realChat(st.chat) && location.pathname !== st.chat && !(await goChat(st.chat))) { note("ما لقيت محادثة الكتاب. افتحها من قائمة جيميناي واضغط «كمّل»."); return paint(); }
+        st.state = "run"; save(st); paint(); tick();
+      }));
       body.appendChild(btn("انسخ الردود", () => { navigator.clipboard.writeText(allText(st)); note("نسختها."); paint(); }));
       body.appendChild(btn("إلغاء الكتاب", () => { if (confirm("ألغي هالكتاب؟ المصنع يتخطاه ويكمّل اللي بعده. الأجزاء اللي خلصت باقية.")) { st.state = "stopped"; note("انلغى"); save(st); paint(); } }));
     }
@@ -667,9 +711,10 @@
     heartbeat();
     if (st && isOwner()) {
       // back to the book's chat after a reload somewhere else
-      if (["run", "limit", "retry"].includes(st.state) && realChat(st.chat) && location.pathname !== st.chat && !/bsum=/.test(location.hash)) { location.assign(st.chat); return; }
-      if (st.state === "attach" && !realChat(location.pathname)) { paint(); await attachAgain(); }
-      else if (st.state === "attach") { st.state = "needfiles"; save(st); }
+      if (["run", "limit", "retry"].includes(st.state) && realChat(st.chat) && location.pathname !== st.chat && !/bsum=/.test(location.hash) && !(await goChat(st.chat))) {
+        st.state = "paused"; note("التلخيص في محادثة ثانية. افتحها من قائمة جيميناي واضغط «كمّل»."); save(st);
+      }
+      if (st.state === "attach") { paint(); await attachAgain(); }
       else if (st.state === "needfiles" && !st.autoAgain && !Object.keys(st.got || {}).length) { st.autoAgain = true; st.attachTries = 0; save(st); paint(); await attachAgain(); }
     }
     paint();
