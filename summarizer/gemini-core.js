@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.0.6";
+  const VERSION = "3.0.7";
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   const sendEvt = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
 
@@ -193,6 +193,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   // their credit runs out Gemini drops to a lighter model (Flash); nothing is
   // ever sent with that one.
   const STRONG = /\b(neon|helium)/i;
+  const KNOWN = /\b(neon|helium|hydrogen|flash)/i;
   const MODEL_NAME = /\b(neon|helium|hydrogen|flash)|\b(pro|thinking|fast|ultra)\b|gemini\s*\d/i;
   const outsideChat = (e) => !e.closest("#bsum-panel, user-query, model-response");
   const shown = (e) => typeof e.getClientRects !== "function" || e.getClientRects().length !== 0;
@@ -202,12 +203,15 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   /** Strong when the first model named is Neon or Helium (a description may mention another). */
   const strongName = (t) => { const m = /\b(neon|helium|hydrogen|flash)/i.exec(t || ""); return !!m && STRONG.test(m[1]); };
   /** Gemini's model picker (the button that shows the model's name). */
+  // buttons next to the picker that are never it (Gemini's "Upload and tools", the mic, send)
+  const NOT_PICKER = /upload|attach|tools?\b|files?\b|microphone|\bmic\b|voice|send|إرفاق|ارفاق|أدوات|ادوات|ملف|ميكروفون|إرسال|ارسال/i;
   function modelButton() {
-    const bs = $$("button, [role=button]").filter((b) => outsideChat(b) && shown(b));
+    const bs = $$("button, [role=button]").filter((b) => outsideChat(b) && shown(b) && !NOT_PICKER.test(label(b)));
     const tag = (b) => (b.getAttribute("data-test-id") || "") + " " + (b.getAttribute("class") || "") +
       (b.closest("bard-mode-switcher, [class*='mode-switch' i], [class*='model-select' i], [class*='model-picker' i], [data-test-id*='mode-switch' i]") ? " mode-switch" : "");
     const short = (b) => { const t = txtOf(b); return t.length < 60 ? t : ""; };
-    return bs.find((b) => /mode[-_]?(menu|switch|picker|select)|model[-_]?(menu|switch|picker|select)/i.test(tag(b)))
+    const named = (b) => MODEL_NAME.test(short(b)) || MODEL_NAME.test(b.getAttribute("aria-label") || "");
+    return bs.find((b) => /mode[-_]?(menu|switch|picker|select)|model[-_]?(menu|switch|picker|select)/i.test(tag(b)) && named(b))
       || bs.find((b) => b.getAttribute("aria-haspopup") && MODEL_NAME.test(short(b)))
       || bs.find((b) => MODEL_NAME.test(short(b)) && composer() && composer().contains(b));
   }
@@ -250,7 +254,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   async function strongModel(s) {
     let name = modelName();
     if (name == null) { await sleep(2000); name = modelName(); }
-    if (name == null) { s.noPicker = true; return true; }   // the picker isn't on the page: nothing to check
+    if (name == null || !KNOWN.test(name)) { s.noPicker = true; return true; }   // no picker, or it names no model we know: don't block
     s.noPicker = false;
     if (strongName(name)) { GM_setValue("strong_model", (STRONG.exec(name) || [""])[0].toLowerCase()); return true; }
     note("الموديل الحين «" + name.slice(0, 40) + "». أحوّله لـ Neon أو Helium"); paint();
