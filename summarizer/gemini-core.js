@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.4.1";
+  const VERSION = "3.4.2";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -929,11 +929,22 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   // Two parts per chat at most: each part is a long reply full of equations, and Gemini's
   // page gets slower to draw with every one (Dec 19: a chat of 4 froze Chrome and Gemini
   // had to resume replies). A new chat costs nothing; a frozen one costs redos.
-  const CHAT_MAX = Math.max(1, +GM_getValue("chat_max", 2) || 2);
+  // Dec 19, later: one part per chat. With two parts' pages in the file, Gemini summed up the
+  // whole file in the first reply (part 6 of book 18 ran into chapters 6 and 7), so the next
+  // part repeated it and every reply came out thin. Now the file holds just the part's pages.
+  const CHAT_MAX = Math.max(1, +GM_getValue("chat_max", 1) || 1);
   const chunkSize = (parts) => (parts[0] && parts[0].fresh ? Math.min(CHAT_MAX, parts[0].chatParts || CHAT_MAX) : parts.length);
   function msgFor(s, part) {
-    const m = (part.fresh && !s.started && s.k === (s.chatStart || 1) ? part.fresh : s.redo ? part.redo : part.message) + lengthPlan(s, part);
+    let m = part.fresh && !s.started && s.k === (s.chatStart || 1) ? onlyParts(part.fresh, part.index, (s.to || part.index)) : s.redo ? part.redo : part.message;
+    m += lengthPlan(s, part);
     return fileMode() && !s.noFile ? m + "\n\n" + FILE_LINE(part.index) : m;
+  }
+  /** A "fresh" message names only the parts this chat writes (a factory page from before
+   *  one part per chat lists two). */
+  function onlyParts(m, a, z) {
+    const lines = String(m).split("\n").filter((l) => { const x = /^الجزء (\d+): صفحات/.exec(l); return !x || (+x[1] >= a && +x[1] <= z); });
+    const n = lines.filter((l) => /^الجزء \d+: صفحات/.test(l)).length;
+    return lines.join("\n").replace(/لخّصها على [^،:\n]*?(?:أجزاء|جزء واحد)/, "لخّصها على " + (n > 1 ? n + " أجزاء" : "جزء واحد"));
   }
   /** Gemini writes about a third of a long target when it gets one number (Dec 19, book 18:
    *  first replies 27-43%, redos 53-76%), but it keeps to a short number for each stretch

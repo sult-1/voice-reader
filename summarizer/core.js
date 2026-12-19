@@ -408,7 +408,7 @@ export function partLine(p) {
 /** Parts written in one Gemini chat. A long chat gets slow and freezes, so
  *  after this many parts the userscript opens a new chat, attaches only the
  *  files that hold the next parts' pages, and sends that part's "fresh" message. */
-export const CHAT_PARTS = 2;
+export const CHAT_PARTS = 1;   // Dec 19: two parts' pages in one file made Gemini sum up both in the first reply
 
 /** The messages the userscript sends, one per part, and a redo for each. */
 export function messages(stem, plan, total, nFiles, cfg = CONFIG) {
