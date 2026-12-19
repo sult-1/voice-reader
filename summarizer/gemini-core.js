@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.2.1";
+  const VERSION = "3.3.0";
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   const sendEvt = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
 
@@ -278,6 +278,76 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     a.click();
     for (const w = waiter(10000); !w.over;) { await w.nap(500); if (location.pathname === path) { await sleep(1500); return true; } }
     return false;
+  }
+
+  // ---------------------------------------------------- reply as a file --
+  // Gemini freezes on a very long reply written in the chat, but not when it
+  // writes the reply into a file. So each part is asked for as a Markdown file
+  // (part-N.md), which keeps the LaTeX and the [FIGURE] lines as they are. The
+  // tool presses the file's download button and catches the file before it is
+  // saved, so nothing lands in Downloads. If no file can be caught twice in a
+  // book, that book goes on with the reply written in the chat.
+  const fileMode = () => GM_getValue("file_mode", "1") !== "0";
+  const FILE_LINE = (k) => `اكتب الجزء ${k} كله في ملف Markdown واحد (.md) اسمه part-${k}.md، من أول سطر [[PART ${k} ...]] لآخر سطر، وفي المحادثة اكتب بس: تم.`;
+  let grabbing = false, grabbed = null;
+  const blobs = new Map();
+  try {
+    const U = W.URL, make = U.createObjectURL.bind(U);
+    U.createObjectURL = function (o) {
+      const u = make(o);
+      try { if (o && typeof o.text === "function") { blobs.set(u, o); if (grabbing) grabbed = { blob: o }; } } catch (e) { /* not a file */ }
+      return u;
+    };
+    const AP = W.HTMLAnchorElement.prototype, aClick = AP.click;
+    AP.click = function () {
+      if (grabbing && (this.download || /^blob:/.test(this.href || ""))) { const b = blobs.get(this.href); grabbed = b ? { blob: b } : { url: this.href }; return; }
+      return aClick.call(this);
+    };
+    const wOpen = W.open;
+    W.open = function (u, ...r) { if (grabbing && u) { grabbed = { url: String(u) }; return null; } return wOpen.call(W, u, ...r); };
+    document.addEventListener("click", (e) => {
+      const a = grabbing && e.target && e.target.closest && e.target.closest("a[download], a[href^='blob:']");
+      if (!a) return;
+      e.preventDefault(); e.stopPropagation();
+      const b = blobs.get(a.href); grabbed = b ? { blob: b } : { url: a.href };
+    }, true);
+  } catch (e) { /* no catching: replies are read from the chat */ }
+  const DOWNLOAD = /download|تنزيل|تحميل|file_download|save_alt|حفظ/i;
+  const dlButtons = (root, outside) => $$("button, a, [role=button], [role=menuitem]", root)
+    .filter((b) => shown(b) && !b.closest("#bsum-panel") && (!outside || outsideChat(b)) && DOWNLOAD.test(label(b) + " " + iconOf(b) + " " + ((b.innerText || "").length < 40 ? b.innerText : "")));
+  /** The text of the .md file in this reply, or null. */
+  async function grabFile(resp) {
+    grabbing = true; grabbed = null;
+    const read = async () => {
+      if (!grabbed) return null;
+      if (grabbed.blob) return await grabbed.blob.text();
+      try { const r = await W.fetch(grabbed.url, { credentials: "include" }); if (r.ok) return await r.text(); } catch (e) { /* cross-site */ }
+      return null;
+    };
+    const press = async (b) => {
+      b.click();
+      for (const w = waiter(4000); !w.over && !grabbed;) await w.nap(300);
+      if (!grabbed) {   // a menu of formats or a "Download" item
+        const it = menuItems().find((i) => /markdown|\.md\b/i.test(txtOf(i))) || menuItems().find((i) => DOWNLOAD.test(txtOf(i)));
+        if (it) { it.click(); for (const w = waiter(15000); !w.over && !grabbed;) await w.nap(300); }
+      }
+      return read();
+    };
+    try {
+      // 1) the download button on the file in the reply
+      for (const b of dlButtons(resp).slice(0, 2)) { const t = await press(b); if (t) return t; }
+      // 2) open the file (its name in the reply) and use the viewer's download or copy button
+      const chip = $$("*", resp).find((e) => !e.children.length && /\.md\b/i.test(e.textContent || "") && (e.textContent || "").length < 80);
+      if (chip) {
+        (chip.closest("button, a, [role=button]") || chip).click();
+        await sleep(2500);
+        for (const b of dlButtons(document, true).slice(0, 2)) { const t = await press(b); if (t) return t; }
+        const cp = $$("button").find((b) => outsideChat(b) && shown(b) && /^(copy|نسخ)/i.test(label(b).trim() || iconOf(b)));
+        if (cp) { captured = null; cp.click(); await sleep(1500); if (captured && HEAD.test(captured)) { const t = captured; captured = null; return t; } }
+        closeMenu();
+      }
+      return null;
+    } finally { grabbing = false; if (menuItems().length) closeMenu(); }
   }
 
   // -------------------------------------------------------------- model --
@@ -788,8 +858,8 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
    *  that hold their pages go along. The two tabs take these groups in turn. */
   const chunkSize = (parts) => (parts[0] && parts[0].fresh && parts[0].chatParts) || parts.length;
   function msgFor(s, part) {
-    if (part.fresh && !s.started && s.k === (s.chatStart || 1)) return part.fresh;
-    return s.redo ? part.redo : part.message;
+    const m = part.fresh && !s.started && s.k === (s.chatStart || 1) ? part.fresh : s.redo ? part.redo : part.message;
+    return fileMode() && !s.noFile ? m + "\n\n" + FILE_LINE(part.index) : m;
   }
   function pageSpan(text) {
     let a = Infinity, b = -Infinity;
@@ -893,7 +963,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       }
       if (sent === true) {
         if (!s.started) Object.assign(s, { tempMiss: 0, started: true, mark: keyOf(msg).slice(0, 60), chat: realChat(location.pathname) ? location.pathname : "temp" });
-        Object.assign(s, { phase: "wait", before, sentAt: Date.now(), idle: 0, quiet: 0, failSend: 0, failSince: null, attachTries: 0, busy: 0, busySince: null });
+        Object.assign(s, { phase: "wait", before, sentAt: Date.now(), idle: 0, quiet: 0, fileTried: false, failSend: 0, failSince: null, attachTries: 0, busy: 0, busySince: null });
         note((s.redo ? "أرسلت طلب إعادة الجزء " : "أرسلت الجزء ") + s.k);
         return save(s);
       }
@@ -929,6 +999,15 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         if (mins > 3) return onError(s, n ? n.text : "ما جا رد");
         note("أنتظر رد جيميناي على الجزء " + s.k);
         return save(s);
+      }
+      if (fileMode() && !s.noFile && !s.fileTried) {
+        if (++s.idle < 2) return save(s);          // the reply has settled
+        s.fileTried = true; s.idle = 0;
+        note("آخذ ملف الجزء " + s.k + " من جيميناي"); paint();
+        const t = await grabFile(r);
+        if (t && HEAD.test(t)) { captured = t; s.gotFile = (s.gotFile || 0) + 1; s.phase = "copy"; return save(s); }
+        s.fileFails = (s.fileFails || 0) + 1;
+        if (s.fileFails >= 2 && !s.gotFile) { s.noFile = true; note("ما قدرت آخذ الملف من جيميناي مرتين، فأكمّل هالكتاب بالنص العادي"); }
       }
       if (!copyButton(r)) {
         if (++s.quiet < 3) return save(s);
@@ -1002,6 +1081,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     const b = book();
     if (!b || !b.parts || !b.parts.length) return;
     if (st && st.id === b.id && ["done", "failed", "stopped"].includes(st.state)) return;
+    try { const pg = JSON.parse(GM_getValue("prog_" + b.id, "null")); if (pg && pg.state === "done") return; } catch (e) { /* no record */ }   // a book already handed back
     const o = lanesOf(b.id).find((l) => l.lane !== SLOT);   // the other tab's run of this book
     if (o && ["failed", "stopped"].includes(o.state)) return;
     going = true;
@@ -1139,6 +1219,10 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     const tmp = btn(wantTemp() ? "المحادثة العابرة: شغالة" : "المحادثة العابرة: طافية", () => { GM_setValue("temp_chat", wantTemp() ? "0" : "1"); tempSaid = ""; paint(); });
     tmp.style.background = "#3c4043"; tmp.style.color = "#fff";
     body.appendChild(tmp);
+    const fm = btn(fileMode() ? "الرد: ملف md" : "الرد: نص بالمحادثة", () => { GM_setValue("file_mode", fileMode() ? "0" : "1"); paint(); });
+    fm.style.background = "#3c4043"; fm.style.color = "#fff";
+    body.appendChild(fm);
+    if (st && st.noFile && active(st)) line("هالكتاب بالنص العادي لأن الملف ما انأخذ.", "opacity:.75;margin-top:4px");
     const clean = btn("بداية نظيفة", askCleanStart);
     clean.style.background = "#f6aea9";
     body.appendChild(clean);
