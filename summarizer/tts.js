@@ -62,7 +62,12 @@ export const isArabic = (t) => { const s = t.slice(0, 4000); return (s.match(/[\
 // ------------------------------------------------------------ engines --
 // the factory's own switch, on unless turned off here (the voice reader keeps its own)
 export const gameMode = () => { try { return localStorage.getItem("bsum.game") !== "0"; } catch (e) { return true; } };
-export const setGameMode = (on) => { try { localStorage.setItem("bsum.game", on ? "1" : "0"); } catch (e) { /* ignore */ } };
+export const setGameMode = (on) => { try { localStorage.setItem("bsum.game", on ? "1" : "0"); if (on) localStorage.setItem("bsum.super", "0"); } catch (e) { /* ignore */ } };
+// Super charge: for when he's asleep or away. Several voice engines, each in
+// its own worker on the graphics chip, are kept fed so the chip stays near full
+// load without stops. Off unless turned on; it turns game mode off.
+export const superMode = () => { try { return localStorage.getItem("bsum.super") === "1"; } catch (e) { return false; } };
+export const setSuperMode = (on) => { try { localStorage.setItem("bsum.super", on ? "1" : "0"); if (on) localStorage.setItem("bsum.game", "0"); } catch (e) { /* ignore */ } };
 
 const WSRC = (th) => `import {KokoroTTS} from "${KURL}";let tts=null;
 try{Object.defineProperty(self.navigator,'hardwareConcurrency',{get:()=>${th * 2}})}catch(e){}
@@ -70,6 +75,58 @@ self.onmessage=async e=>{const m=e.data;
   if(m.type==='load'){try{const files={};tts=await KokoroTTS.from_pretrained('${KMODEL}',{dtype:'q8',device:'wasm',progress_callback:p=>{if(p.status==='progress'&&p.file){files[p.file]=[p.loaded||0,p.total||0];let a=0,b=0;for(const k in files){a+=files[k][0];b+=files[k][1]}self.postMessage({type:'progress',loaded:a,total:b})}}});
     self.postMessage({type:'ready'})}catch(err){self.postMessage({type:'fail',err:String(err)})}}
   else if(m.type==='gen'){try{const a=await tts.generate(m.text,{voice:m.voice});self.postMessage({type:'audio',id:m.id,pcm:a.audio,sr:a.sampling_rate},[a.audio.buffer])}catch(err){self.postMessage({type:'audio',id:m.id,err:String(err)})}}};`;
+
+// one voice engine on the graphics chip, in a worker (jobs run one after another inside it)
+const GSRC = `import {KokoroTTS} from "${KURL}";let tts=null,chain=Promise.resolve();
+self.onmessage=e=>{const m=e.data;
+  if(m.type==='load'){(async()=>{try{if(!self.navigator.gpu||!(await self.navigator.gpu.requestAdapter()))throw new Error('no gpu in worker');
+    tts=await KokoroTTS.from_pretrained('${KMODEL}',{dtype:'fp32',device:'webgpu'});self.postMessage({type:'ready'})}catch(err){self.postMessage({type:'fail',err:String(err)})}})()}
+  else if(m.type==='gen'){chain=chain.then(async()=>{try{const a=await tts.generate(m.text,{voice:m.voice});self.postMessage({type:'audio',id:m.id,pcm:a.audio,sr:a.sampling_rate},[a.audio.buffer])}catch(err){self.postMessage({type:'audio',id:m.id,err:String(err)})}})}};`;
+function gpuWorker() {
+  return new Promise((res, rej) => {
+    let w;
+    try { w = new Worker(URL.createObjectURL(new Blob([GSRC], { type: "text/javascript" })), { type: "module" }); } catch (e) { return rej(e); }
+    const wait = new Map();
+    let n = 0;
+    const me = { busy: 0, kill: () => w.terminate(),
+      run: (t) => new Promise((r) => { const id = ++n; me.busy++; wait.set(id, r); w.postMessage({ type: "gen", id, text: t, voice: VOICE }); }) };
+    w.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === "ready") res(me);
+      else if (m.type === "fail") { w.terminate(); rej(new Error(m.err)); }
+      else if (m.type === "audio") { me.busy--; const f = wait.get(m.id); wait.delete(m.id); if (f) f(m.err ? null : { pcm: m.pcm, sr: m.sr }); }
+    };
+    w.onerror = (e) => { w.terminate(); rej(e); };
+    w.postMessage({ type: "load" });
+  });
+}
+/** A set of engines; each job goes to the one with the fewest jobs waiting. */
+async function gpuPool(size) {
+  const ws = [];
+  for (let i = 0; i < size; i++) ws.push(await gpuWorker());
+  return {
+    dev: "gpu", pool: true, ws,
+    get size() { return ws.length; },
+    run: (t) => ws.reduce((a, b) => (b.busy < a.busy ? b : a)).run(t),
+    add: async () => { ws.push(await gpuWorker()); },
+    drop: () => { if (ws.length > 1) { const w = ws.pop(); const end = () => (w.busy ? setTimeout(end, 500) : w.kill()); end(); } },
+    kill: () => { for (const w of ws.splice(0)) w.kill(); },
+  };
+}
+/** mp3 encoding in its own worker, so the page keeps up with several engines. */
+function encWorker(sr, kb) {
+  const src = `importScripts("${CDN}lamejs/1.2.1/lame.min.js");let enc=new lamejs.Mp3Encoder(1,${sr},${kb});
+onmessage=e=>{const m=e.data;if(m.type==='enc'){const out=[];for(let k=0;k<m.s16.length;k+=1152){const d=enc.encodeBuffer(m.s16.subarray(k,k+1152));if(d.length)out.push(new Uint8Array(d))}postMessage({type:'data',out})}
+  else if(m.type==='flush'){const d=enc.flush();postMessage({type:'flushed',out:d.length?[new Uint8Array(d)]:[]});enc=new lamejs.Mp3Encoder(1,${sr},${kb})}};`;
+  const w = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+  const got = [], flushes = [];
+  w.onmessage = (e) => { got.push(...e.data.out); if (e.data.type === "flushed") { const f = flushes.shift(); const all = got.splice(0); if (f) f(all); } };
+  return {
+    enc: (s16) => w.postMessage({ type: "enc", s16 }, [s16.buffer]),
+    flush: () => new Promise((r) => { flushes.push(r); w.postMessage({ type: "flush" }); }),
+    kill: () => w.terminate(),
+  };
+}
 
 let onLoadMsg = () => {};
 function progUI() {
@@ -145,20 +202,48 @@ export async function convert(j, { save, onStatus, shouldStop }) {
   const T = j.text, C = chunk(T);
   onLoadMsg = (m) => onStatus(m, j.next / C.length);
   onStatus("أجهّز الصوت الطبيعي…", j.next / C.length);
-  const eng = await kLoad();
+  let eng = null, ew = null;
+  if (superMode()) {
+    onStatus("سوبر تشارج: أشغّل محركات الصوت على كرت الشاشة…", j.next / C.length);
+    try { eng = await gpuPool(2); ew = encWorker(SR, KB); } catch (e) { console.warn("super charge off:", e); eng = null; }
+  }
+  if (!eng) eng = await kLoad();
   if (!window.lamejs) await loadScript(CDN + "lamejs/1.2.1/lame.min.js");
   const slow = eng.dev !== "gpu" ? " (على المعالج لأن ما فيه كرت شاشة متاح، فبيكون بطيء)" : "";
   let enc = new window.lamejs.Mp3Encoder(1, SR, KB), bufs = [], fed = 0, since = 0, i = j.next;
   const t0 = performance.now(), i0 = i;
   const cut = async (next) => {
-    const d = enc.flush();
-    if (d.length) bufs.push(new Uint8Array(d));
+    if (ew) bufs.push(...(await ew.flush()));
+    else { const d = enc.flush(); if (d.length) bufs.push(new Uint8Array(d)); }
     const bl = new Blob(bufs, { type: "audio/mpeg" });
     j.parts.push(bl); j.partStart += bl.size * 8 / (KB * 1000);
     bufs = []; fed = 0; since = 0; j.next = next;
     enc = new window.lamejs.Mp3Encoder(1, SR, KB);
     await save(j);
   };
+  // super charge: find how many engines the chip takes before it stops getting
+  // faster, and keep the smallest number that gives about 92% of the best speed
+  const ramp = { at: performance.now() + 20000, chars: 0, rates: {}, fixed: !eng.pool };
+  const measure = async (n) => {
+    if (ramp.fixed) return;
+    ramp.chars += n;
+    const now = performance.now();
+    if (now < ramp.at) return;
+    if (ramp.from === undefined) { ramp.from = now; ramp.chars = 0; ramp.at = now + 60000; return; }
+    ramp.rates[eng.size] = ramp.chars / ((now - ramp.from) / 1000);
+    const best = Math.max(...Object.values(ramp.rates)), prev = ramp.rates[eng.size - 1];
+    if (prev !== undefined && ramp.rates[eng.size] < prev * 1.08) {
+      eng.drop(); ramp.fixed = true;   // one more didn't help: back to the one before
+    } else if (eng.size < 4) {
+      try { await eng.add(); } catch (e) { ramp.fixed = true; }
+    } else ramp.fixed = true;
+    if (ramp.fixed) {
+      const keep = Math.min(...Object.keys(ramp.rates).map(Number).filter((k) => ramp.rates[k] >= best * 0.92));
+      while (eng.size > keep) eng.drop();
+    }
+    ramp.from = undefined; ramp.at = performance.now() + 15000; ramp.chars = 0;   // let the new number settle, then measure again
+  };
+  const depth = () => (eng.pool ? eng.size * 2 : 1);   // jobs waiting on the chip, so it never stops between sentences
   function* units(from) {
     for (let k = from; k < C.length; k++) {
       const st = T.slice(C[k][0], C[k][1]);
@@ -168,10 +253,14 @@ export async function convert(j, { save, onStatus, shouldStop }) {
     }
   }
   const it = units(i), start = () => { const x = it.next(); return x.done ? null : { u: x.value, pr: eng.run(x.value.text) }; };
-  let fl = start(), acc = [], asr = 24000;
-  while (fl) {
-    const u = fl.u, r = await fl.pr;
-    fl = start();
+  const q = [];
+  const fill = () => { while (q.length < depth()) { const x = start(); if (!x) break; q.push(x); } };
+  fill();
+  let acc = [], asr = 24000;
+  while (q.length) {
+    const fl0 = q.shift(), u = fl0.u, r = await fl0.pr;
+    fill();
+    if (r) await measure(u.text.length);
     if (r) { acc.push(r.pcm); asr = r.sr || asr; }
     if (!u.last) continue;
     i = u.k;
@@ -191,17 +280,26 @@ export async function convert(j, { save, onStatus, shouldStop }) {
         x = x > 1 ? 1 : x < -1 ? -1 : (x || 0);
         s16[k] = x < 0 ? x * 32768 : x * 32767;
       }
-      for (let k = 0; k < n; k += 1152) { const d = enc.encodeBuffer(s16.subarray(k, k + 1152)); if (d.length) bufs.push(new Uint8Array(d)); if (k % 23040 === 0) await tick(); }
+      if (ew) ew.enc(s16);
+      else for (let k = 0; k < n; k += 1152) { const d = enc.encodeBuffer(s16.subarray(k, k + 1152)); if (d.length) bufs.push(new Uint8Array(d)); if (k % 23040 === 0) await tick(); }
       fed += n; since++;
       if (since >= 150) await cut(i + 1);
     }
     const done = i + 1;
     let eta = "";
     if (done - i0 >= 5) { const per = (performance.now() - t0) / 1000 / (done - i0); eta = "، باقي تقريباً " + Math.ceil((per * (C.length - done) + 30) / 60) + " دقيقة"; }
-    onStatus(`أحوّله لصوت: ${Math.floor(done / C.length * 100)}%${eta}${slow}`, done / C.length);
-    if (shouldStop() && done < C.length) { if (fl) await fl.pr.catch(() => {}); if (since) await cut(done); return null; }
+    onStatus(`أحوّله لصوت${eng.pool ? " (سوبر تشارج، " + eng.size + " محركات)" : ""}: ${Math.floor(done / C.length * 100)}%${eta}${slow}`, done / C.length);
+    if (shouldStop() && done < C.length) {
+      for (const x of q.splice(0)) await x.pr.catch(() => {});
+      if (since) await cut(done);
+      if (eng.pool) eng.kill();
+      if (ew) ew.kill();
+      return null;
+    }
   }
   if (since) await cut(C.length);
+  if (eng.pool) eng.kill();
+  if (ew) ew.kill();
   const meta = { v: 1, title: j.title, lang: "en", text: T, pages: j.pages, pairs: j.pairs, voice: j.voice, sr: SR, kbps: KB };
   const js = new TextEncoder().encode(JSON.stringify(meta)), head = new Uint8Array(8);
   head.set([86, 82, 66, 49]);

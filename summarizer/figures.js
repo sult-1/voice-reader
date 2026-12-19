@@ -174,7 +174,7 @@ export async function findFigures(pdf, book, pages, env) {
     const cv = env.canvas(Math.ceil(vp.width), Math.ceil(vp.height));
     const ctx = cv.getContext("2d");
     ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
-    await page.render({ canvasContext: ctx, viewport: vp }).promise;
+    await page.render({ canvasContext: ctx, viewport: vp, intent: "print" }).promise;
     const img = ctx.getImageData(0, 0, cv.width, cv.height);
     const [pw, ph] = book.sizes[p];
     for (const f of pageFigures(p, img, pw, ph, book.boxes[p])) found.push(f);
@@ -205,7 +205,7 @@ export async function findFigures(pdf, book, pages, env) {
       const cv = env.canvas(w, h);
       const ctx = cv.getContext("2d");
       ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h);
-      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      await page.render({ canvasContext: ctx, viewport: vp, intent: "print" }).promise;
       f.png = await env.png(cv);
       f.w = W(f.rect); f.h = H(f.rect);
     }

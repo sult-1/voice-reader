@@ -11,17 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261218n";
-import { marked } from "./vendor/marked.esm.js?v=20261218n";
-import * as core from "./core.js?v=20261218n";
-import { readBook } from "./pdftext.js?v=20261218n";
-import { findFigures } from "./figures.js?v=20261218n";
-import { buildPdf } from "./pdfbuild.js?v=20261218n";
-import { svgToPng } from "./mathsvg.js?v=20261218n";
-import * as tts from "./tts.js?v=20261218n";
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261219a";
+import { marked } from "./vendor/marked.esm.js?v=20261219a";
+import * as core from "./core.js?v=20261219a";
+import { readBook } from "./pdftext.js?v=20261219a";
+import { findFigures } from "./figures.js?v=20261219a";
+import { buildPdf } from "./pdfbuild.js?v=20261219a";
+import { svgToPng } from "./mathsvg.js?v=20261219a";
+import * as tts from "./tts.js?v=20261219a";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261219a";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261218n";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261219a";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -411,8 +412,8 @@ async function rasterSvg(svg, pw, ph) {
   const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
   try {
     const img = new Image();
-    img.src = url;
-    await img.decode();
+    // onload, not decode(): decode() can wait until the tab is shown again
+    await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error("svg")); img.src = url; });
     const c = el("canvas", { width: pw, height: ph });
     c.getContext("2d").drawImage(img, 0, 0, pw, ph);
     return await pngOf(c);
@@ -490,6 +491,7 @@ async function build(stem) {
 }
 
 // ---------------------------------------------------------------- audio --
+const audioMode = () => (tts.superMode() ? "super" : tts.gameMode() ? "game" : "normal");
 async function makeAudio(stem) {
   const short = stem + core.SHORT_SUFFIX;
   let j = await kv("audio").catch(() => null);
@@ -506,10 +508,11 @@ async function makeAudio(stem) {
     j = tts.newJob(stem, titleOf(stem) + core.SHORT_SUFFIX, text, pages);
     await kv("audio", j);
   }
+  const mode = audioMode();
   const blob = await tts.convert(j, {
     save: (x) => kv("audio", x),
     onStatus: (t, f) => setLive(stem, t, f),
-    shouldStop: () => !factoryOn,
+    shouldStop: () => !factoryOn || audioMode() !== mode,
   });
   if (!blob) return setLive(stem, null);                        // factory stopped; carries on later
   await write(await sub(root, FINAL), short + ".vrbook", blob);
@@ -725,8 +728,11 @@ $("stopFactory").onclick = async () => {
   wake(false); poke(); paintFactory();
   say("وقّفت المصنع. اللي في جيميناي الحين يكمّل هناك لين يخلص الكتاب، ولما تشغّل المصنع يكمّل من مكانه.");
 };
-$("game").checked = tts.gameMode();
-$("game").onchange = () => tts.setGameMode($("game").checked);
+const audioModes = () => { $("game").checked = tts.gameMode(); $("superCharge").checked = tts.superMode(); };
+audioModes();
+// a change takes effect at once: the audio in hand stops at the sentence it is on and goes on in the new mode
+$("game").onchange = () => { tts.setGameMode($("game").checked); audioModes(); };
+$("superCharge").onchange = () => { tts.setSuperMode($("superCharge").checked); audioModes(); };
 
 // --------------------------------------------------------- clean start --
 // Stops everything, empties «الأجزاء», has the Gemini tab forget its run and
@@ -804,4 +810,5 @@ paintFactory();
 if ((await paintFolder()) === "ok" && factoryOn) { wake(true); startLanes(); }
 setTimeout(paintBridge, 1500);
 if (bridge) fire("bsum:pull", "");
+keepAwake("bsum-factory");   // Chrome doesn't freeze the factory while it sits behind other tabs
 window.__bsumOK = true;

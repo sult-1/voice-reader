@@ -127,6 +127,7 @@ textarea{min-height:140px;resize:vertical;direction:ltr;text-align:left}
       <p id="crWarn" class="err"></p>
       <div class="col" id="gameBox">
         <label class="game"><input type="checkbox" id="crGame"> 🎮 وضع اللعب<small>يقسّم الكلام لقطع صغيرة متساوية ويغذّي كرت الشاشة بدون توقف، عشان الحمل يكون ثابت بدل ما يطلع وينزل. تقدر تغيّره وهو يحوّل</small></label>
+        <label class="game"><input type="checkbox" id="crSuper"> ⚡ سوبر تشارج<small>لما تكون نايم أو بعيد عن الكمبيوتر: يشغّل كرت الشاشة قريب من طاقته الكاملة (حول 90٪) ويغذّيه بدون توقف، فيخلص أسرع بكثير. يطفي وضع اللعب. تقدر تغيّره وهو يحوّل</small></label>
       </div>
       <button class="primary big" id="crGo">ابدأ التحويل</button>
       <button id="crBack">اختر كتاب ثاني</button>
@@ -356,8 +357,32 @@ let hasGpu=null;const gpuCheck=(async()=>{try{hasGpu=!!(navigator.gpu&&await nav
 
 /* Game mode: rest between sentences so the graphics chip and CPU get free moments for the game. */
 const gameMode=()=>{try{return localStorage.getItem('vr2.game')!=='0'}catch(e){return true}};
-function gameUI(){$('crGame').checked=gameMode()}
-$('crGame').onchange=()=>{try{localStorage.setItem('vr2.game',$('crGame').checked?'1':'0')}catch(e){}};gameUI();
+/* Super charge: for when he's asleep or away. Several voice engines, each in its own worker on the graphics chip, are kept fed so the chip stays near full load. */
+const superMode=()=>{try{return localStorage.getItem('vr2.super')==='1'}catch(e){return false}};
+function gameUI(){$('crGame').checked=gameMode();$('crSuper').checked=superMode()}
+$('crGame').onchange=()=>{try{localStorage.setItem('vr2.game',$('crGame').checked?'1':'0');if($('crGame').checked)localStorage.setItem('vr2.super','0')}catch(e){}gameUI()};
+$('crSuper').onchange=()=>{try{localStorage.setItem('vr2.super',$('crSuper').checked?'1':'0');if($('crSuper').checked)localStorage.setItem('vr2.game','0')}catch(e){}gameUI()};gameUI();
+const GSRC=`import {KokoroTTS} from "${KURL}";let tts=null,chain=Promise.resolve();
+self.onmessage=e=>{const m=e.data;
+  if(m.type==='load'){(async()=>{try{if(!self.navigator.gpu||!(await self.navigator.gpu.requestAdapter()))throw new Error('no gpu in worker');
+    tts=await KokoroTTS.from_pretrained('${KMODEL}',{dtype:'fp32',device:'webgpu'});self.postMessage({type:'ready'})}catch(err){self.postMessage({type:'fail',err:String(err)})}})()}
+  else if(m.type==='gen'){chain=chain.then(async()=>{try{const a=await tts.generate(m.text,{voice:m.voice});self.postMessage({type:'audio',id:m.id,pcm:a.audio,sr:a.sampling_rate},[a.audio.buffer])}catch(err){self.postMessage({type:'audio',id:m.id,err:String(err)})}})}};`;
+function gpuWorker(){return new Promise((res,rej)=>{let w;try{w=new Worker(URL.createObjectURL(new Blob([GSRC],{type:'text/javascript'})),{type:'module'})}catch(e){return rej(e)}
+  const wait=new Map();let n=0;const me={busy:0,kill:()=>w.terminate(),run:t=>new Promise(r=>{const id=++n;me.busy++;wait.set(id,r);w.postMessage({type:'gen',id,text:t,voice:VOICE})})};
+  w.onmessage=e=>{const m=e.data;if(m.type==='ready')res(me);else if(m.type==='fail'){w.terminate();rej(new Error(m.err))}
+    else if(m.type==='audio'){me.busy--;const f=wait.get(m.id);wait.delete(m.id);if(f)f(m.err?null:{pcm:m.pcm,sr:m.sr})}};
+  w.onerror=e=>{w.terminate();rej(e)};w.postMessage({type:'load'})})}
+/* A set of engines; each job goes to the one with the fewest jobs waiting. */
+async function gpuPool(size){const ws=[];for(let i=0;i<size;i++)ws.push(await gpuWorker());
+  return {dev:'gpu',pool:true,ws,get size(){return ws.length},run:t=>ws.reduce((a,b)=>b.busy<a.busy?b:a).run(t),add:async()=>{ws.push(await gpuWorker())},
+    drop:()=>{if(ws.length>1){const w=ws.pop();const end=()=>w.busy?setTimeout(end,500):w.kill();end()}},kill:()=>{for(const w of ws.splice(0))w.kill()}}}
+/* mp3 encoding in its own worker, so the page keeps up with several engines. */
+function encWorker(sr,kb){const src=`importScripts("${CDN}lamejs/1.2.1/lame.min.js");let enc=new lamejs.Mp3Encoder(1,${sr},${kb});
+onmessage=e=>{const m=e.data;if(m.type==='enc'){const out=[];for(let k=0;k<m.s16.length;k+=1152){const d=enc.encodeBuffer(m.s16.subarray(k,k+1152));if(d.length)out.push(new Uint8Array(d))}postMessage({type:'data',out})}
+  else if(m.type==='flush'){const d=enc.flush();postMessage({type:'flushed',out:d.length?[new Uint8Array(d)]:[]});enc=new lamejs.Mp3Encoder(1,${sr},${kb})}};`;
+  const w=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));const got=[],fl=[];
+  w.onmessage=e=>{got.push(...e.data.out);if(e.data.type==='flushed'){const f=fl.shift();const all=got.splice(0);if(f)f(all)}};
+  return {enc:s16=>w.postMessage({type:'enc',s16},[s16.buffer]),flush:()=>new Promise(r=>{fl.push(r);w.postMessage({type:'flush'})}),kill:()=>w.terminate()}}
 /* Game mode: split each sentence into short, even pieces (at commas, then spaces) so every job on the graphics chip costs about the same. */
 function pieces(t){const out=[];for(let p of t.split(/(?<=[,;:])\s+/)){while(p.length>70){let k=p.lastIndexOf(' ',55);if(k<25)k=p.indexOf(' ',55);if(k<0)break;out.push(p.slice(0,k));p=p.slice(k+1)}if(out.length&&(p.length<20||out[out.length-1].length<20)&&out[out.length-1].length+p.length<75)out[out.length-1]+=' '+p;else out.push(p)}return out.filter(x=>/[A-Za-z0-9]/.test(x))}
 /* Hand the main thread back for a moment (not a timer, so it isn't slowed when the tab is behind a game). */
@@ -393,19 +418,31 @@ async function convert(){if(running||!job)return;running=true;convStop=false;$('
   $('cuTitle').textContent=j.title;cShow('cRun');$('cuTxt').textContent='أجهّز الصوت الطبيعي…';$('cuEta').textContent='';wake(true);setBar(j.next/C.length);
   try{
     await iput('job',j);
-    const eng=await kLoad();
+    const sup=superMode();let eng=null,ew=null;
+    if(sup){$('cuTxt').textContent='سوبر تشارج: أشغّل محركات الصوت على كرت الشاشة…';try{eng=await gpuPool(2);ew=encWorker(SR,KB)}catch(e){console.warn('super charge off:',e);eng=null}}
+    if(!eng)eng=await kLoad();
     if(!window.lamejs)await loadScript(CDN+'lamejs/1.2.1/lame.min.js');
     if(eng.dev!=='gpu')$('cuEta').textContent='يشتغل على المعالج لأن ما فيه كرت شاشة متاح، فبيكون بطيء.';
     let enc=new lamejs.Mp3Encoder(1,SR,KB),bufs=[],fed=0,since=0,i=j.next;const t0=performance.now(),i0=i;
-    const cut=async next=>{const d=enc.flush();if(d.length)bufs.push(new Uint8Array(d));const bl=new Blob(bufs,{type:'audio/mpeg'});
+    const cut=async next=>{if(ew)bufs.push(...(await ew.flush()));else{const d=enc.flush();if(d.length)bufs.push(new Uint8Array(d))}const bl=new Blob(bufs,{type:'audio/mpeg'});
       j.parts.push(bl);j.partStart+=bl.size*8/(KB*1000);bufs=[];fed=0;since=0;j.next=next;enc=new lamejs.Mp3Encoder(1,SR,KB);await iput('job',j)};
     /* The next piece is always started before the current one is encoded, so the graphics chip never waits between sentences. */
     function* units(from){for(let k=from;k<C.length;k++){const st=T.slice(C[k][0],C[k][1]);let ps=eng.dev==='gpu'&&gameMode()?pieces(st):[];if(ps.length<2)ps=[st];
       for(let m=0;m<ps.length;m++)yield {k,text:ps[m],last:m===ps.length-1}}}
+    /* Super charge: find how many engines the chip takes before it stops getting faster, and keep the smallest number that gives about 92% of the best speed. */
+    const ramp={at:performance.now()+20000,chars:0,rates:{},fixed:!eng.pool};
+    const measure=async n=>{if(ramp.fixed)return;ramp.chars+=n;const now=performance.now();if(now<ramp.at)return;
+      if(ramp.from===undefined){ramp.from=now;ramp.chars=0;ramp.at=now+60000;return}
+      ramp.rates[eng.size]=ramp.chars/((now-ramp.from)/1000);const best=Math.max(...Object.values(ramp.rates)),prev=ramp.rates[eng.size-1];
+      if(prev!==undefined&&ramp.rates[eng.size]<prev*1.08){eng.drop();ramp.fixed=true}else if(eng.size<4){try{await eng.add()}catch(e){ramp.fixed=true}}else ramp.fixed=true;
+      if(ramp.fixed){const keep=Math.min(...Object.keys(ramp.rates).map(Number).filter(k=>ramp.rates[k]>=best*.92));while(eng.size>keep)eng.drop()}
+      ramp.from=undefined;ramp.at=performance.now()+15000;ramp.chars=0};
+    const depth=()=>eng.pool?eng.size*2:1;
     const it=units(i),start=()=>{const x=it.next();return x.done?null:{u:x.value,pr:eng.run(x.value.text)}};
-    let fl=start(),acc=[],asr=24000,stopped=false;
-    while(fl){const u=fl.u,r=await fl.pr;fl=start();
-      if(r){acc.push(r.pcm);asr=r.sr||asr}
+    const q=[],fill=()=>{while(q.length<depth()){const x=start();if(!x)break;q.push(x)}};fill();
+    let acc=[],asr=24000,stopped=false,again=false;
+    while(q.length){const fl0=q.shift(),u=fl0.u,r=await fl0.pr;fill();
+      if(r){acc.push(r.pcm);asr=r.sr||asr;await measure(u.text.length)}
       if(!u.last)continue;
       i=u.k;const got=acc;acc=[];
       if(got.length){let len=0;for(const g of got)len+=g.length;const src=got.length===1?got[0]:new Float32Array(len);if(got.length>1){len=0;for(const g of got){src.set(g,len);len+=g.length}}
@@ -413,11 +450,14 @@ async function convert(){if(running||!job)return;running=true;convStop=false;$('
         // lamejs makes silent output when it resamples 24k itself, so resample to 22050 here
         const q=asr/SR,n=Math.floor(src.length/q),s16=new Int16Array(n);
         for(let k=0;k<n;k++){const y=k*q,a=y|0,f=y-a;let x=src[a]*(1-f)+(a+1<src.length?src[a+1]:0)*f;x=x>1?1:x<-1?-1:(x||0);s16[k]=x<0?x*32768:x*32767}
-        for(let k=0;k<n;k+=1152){const d=enc.encodeBuffer(s16.subarray(k,k+1152));if(d.length)bufs.push(new Uint8Array(d));if(k%23040===0)await tick()}
+        if(ew)ew.enc(s16);else for(let k=0;k<n;k+=1152){const d=enc.encodeBuffer(s16.subarray(k,k+1152));if(d.length)bufs.push(new Uint8Array(d));if(k%23040===0)await tick()}
         fed+=n;since++;if(since>=150)await cut(i+1)}
-      const done=i+1;setBar(done/C.length);$('cuTxt').textContent=`سجّلت ${ar(done)} من ${ar(C.length)} جملة`;
+      const done=i+1;setBar(done/C.length);$('cuTxt').textContent=`سجّلت ${ar(done)} من ${ar(C.length)} جملة`+(eng.pool?` · سوبر تشارج (${ar(eng.size)} محركات)`:'');
       if(done-i0>=5){const per=(performance.now()-t0)/1000/(done-i0);$('cuEta').textContent='باقي تقريباً '+hms(per*(C.length-done)+30)}
-      if(convStop&&done<C.length){if(fl)await fl.pr.catch(()=>{});if(since)await cut(done);stopped=true;break}}
+      /* switching super charge on or off while it converts: it stops at this sentence and goes on in the new mode */
+      if((convStop||superMode()!==sup)&&done<C.length){for(const x of q.splice(0))await x.pr.catch(()=>{});if(since)await cut(done);if(convStop)stopped=true;else again=true;break}}
+    if(eng.pool)eng.kill();if(ew)ew.kill();
+    if(again){setTimeout(()=>{job=j;convert()},0);return}
     if(stopped){running=false;wake(false);cShow('cPick');checkResume();toast('وقّفته. اضغط "كمّله" متى ما بغيت ويكمّل من مكانه',6000);return}
     if(since)await cut(C.length);
     const meta={v:1,title:j.title,lang:'en',text:T,pages:j.pages,pairs:j.pairs,voice:j.voice,sr:SR,kbps:KB};
