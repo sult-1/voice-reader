@@ -38,8 +38,8 @@ ol{margin:6px 0;padding-inline-start:22px}
 .test{background:#fff3cd;color:#5c4400;border-radius:10px;padding:6px 10px;font-size:14px}
 </style>
 <script>if(!window.crossOriginIsolated&&'serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('../coi.js').then(r=>{if(sessionStorage.getItem('coi'))return;sessionStorage.setItem('coi','1');if(navigator.serviceWorker.controller)location.reload();else navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload())}).catch(()=>{})}</script>
-<script src="vendor/pdf-lib.min.js?v=20261219e"></script>
-<script src="vendor/fontkit.umd.min.js?v=20261219e"></script>
+<script src="vendor/pdf-lib.min.js?v=20261219f"></script>
+<script src="vendor/fontkit.umd.min.js?v=20261219f"></script>
 </head>
 <body>
 <div id="loadFail" class="panel hide" style="background:#fde8e8;color:#7a1010;margin:12px auto;max-width:780px"></div>
@@ -119,6 +119,6 @@ addEventListener('error',function(e){window.__bsumFail(e.error||e.message)});
 addEventListener('unhandledrejection',function(e){window.__bsumFail(e.reason)});
 setTimeout(function(){if(!window.__bsumOK)window.__bsumFail('ما اشتغل الكود بعد 20 ثانية')},20000);
 </script>
-<script type="module">import("./app.js?v=20261219e").catch(function(e){window.__bsumFail(e)})</script>
+<script type="module">import("./app.js?v=20261219f").catch(function(e){window.__bsumFail(e)})</script>
 </body>
 </html>

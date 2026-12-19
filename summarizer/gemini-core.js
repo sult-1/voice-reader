@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.3.6";
+  const VERSION = "3.3.7";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -926,7 +926,11 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
    *  (parts from..to of the book): the first part of a chat goes with its
    *  "fresh" message (plan of these parts + full rules), and only the files
    *  that hold their pages go along. The two tabs take these groups in turn. */
-  const chunkSize = (parts) => (parts[0] && parts[0].fresh && parts[0].chatParts) || parts.length;
+  // Two parts per chat at most: each part is a long reply full of equations, and Gemini's
+  // page gets slower to draw with every one (Dec 19: a chat of 4 froze Chrome and Gemini
+  // had to resume replies). A new chat costs nothing; a frozen one costs redos.
+  const CHAT_MAX = Math.max(1, +GM_getValue("chat_max", 2) || 2);
+  const chunkSize = (parts) => (parts[0] && parts[0].fresh ? Math.min(CHAT_MAX, parts[0].chatParts || CHAT_MAX) : parts.length);
   function msgFor(s, part) {
     const m = part.fresh && !s.started && s.k === (s.chatStart || 1) ? part.fresh : s.redo ? part.redo : part.message;
     return fileMode() && !s.noFile ? m + "\n\n" + FILE_LINE(part.index) : m;
@@ -1087,7 +1091,9 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       if (busy()) {
         s.idle = 0;
         if (mins > BUSY_MAX) { const b = stopButton(); if (b) b.click(); s.phase = "copy"; note("الرد طوّل كثير، وقّفته"); return save(s); }
-        note("جيميناي يكتب الجزء " + s.k + " (" + Math.round(mins) + " دقيقة)" + (mins > SLOW_NOTE_MIN ? "، متأخر بس أنتظره" : ""));
+        const said = "جيميناي يكتب الجزء " + s.k + " (" + Math.round(mins) + " دقيقة)" + (mins > SLOW_NOTE_MIN ? "، متأخر بس أنتظره" : "");
+        if (s.note === said) return;   // nothing new: don't rewrite the whole book's state while Gemini is drawing
+        note(said);
         return save(s);
       }
       if (!r) {
