@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.3.8";
+  const VERSION = "3.3.9";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -1441,6 +1441,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         for (const f of files || []) for (const piece of String(f.text).split(/(?==== PAGE \d+ ===)/)) { const m = /^=== PAGE (\d+) ===/.exec(piece); if (m && +m[1] >= from && +m[1] <= to) out.push(piece.slice(0, 600)); }
         return out;
       },
+      prog: () => GM_listValues().filter((k) => k.startsWith("prog_")).map((k) => { try { const p = JSON.parse(GM_getValue(k, "{}")); return { stem: p.stem, state: p.state, k: p.k, n: p.n, note: String(p.note || "").slice(0, 400), stops: Object.entries(p.got || {}).filter(([, g]) => /\[\[\s*STOP|copyright|حقوق/i.test(g.text || "") && (g.text || "").length < 3000).map(([i, g]) => i + ": " + String(g.text).slice(0, 400)) }; } catch (e) { return k; } }),
       perf: () => {
         const t = (f) => { const a = performance.now(); let v; try { v = f(); } catch (e) { v = "err " + e.message; } return { ms: Math.round(performance.now() - a), v: typeof v === "string" ? v.length : (Array.isArray(v) ? v.length : !!v) }; };
         const last = () => responses()[responses().length - 1];
