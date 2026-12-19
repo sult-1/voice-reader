@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261219a";
-import { marked } from "./vendor/marked.esm.js?v=20261219a";
-import * as core from "./core.js?v=20261219a";
-import { readBook } from "./pdftext.js?v=20261219a";
-import { findFigures } from "./figures.js?v=20261219a";
-import { buildPdf } from "./pdfbuild.js?v=20261219a";
-import { svgToPng } from "./mathsvg.js?v=20261219a";
-import * as tts from "./tts.js?v=20261219a";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261219a";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261219b";
+import { marked } from "./vendor/marked.esm.js?v=20261219b";
+import * as core from "./core.js?v=20261219b";
+import { readBook } from "./pdftext.js?v=20261219b";
+import { findFigures } from "./figures.js?v=20261219b";
+import { buildPdf } from "./pdfbuild.js?v=20261219b";
+import { svgToPng } from "./mathsvg.js?v=20261219b";
+import * as tts from "./tts.js?v=20261219b";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261219b";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261219a";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261219b";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -146,12 +146,13 @@ const titleOf = (stem) => stem.replace(/^\s*\d+[\s._-]*/, "").replace(/_/g, " ")
 async function queue() {
   const out = [];
   const fin = await sub(root, FINAL);
+  const redo = new Set((await kv("redo").catch(() => null)) || []);   // books he asked to summarize again
   for await (const [name, h] of (await sub(root, IN)).entries()) {
     if (h.kind !== "file" || !isBook(name)) continue;
     const stem = stemOf(name);
     let s = await loadState(stem);
     // no work files (say after «بداية نظيفة») but the summary is already in «الكتب النهائية»: it's done
-    if (!s && !cleaning && await exists(fin, stem + core.SHORT_SUFFIX + ".pdf")) {
+    if (!s && !cleaning && !redo.has(stem) && await exists(fin, stem + core.SHORT_SUFFIX + ".pdf")) {
       const audio = NO_AUDIO || await exists(fin, stem + core.SHORT_SUFFIX + ".vrbook");
       s = { v: 2, stem, book: name, created: Date.now(), got: {}, note: "", status: audio ? "done" : "built" };
       await locked(() => saveState(s));
@@ -217,6 +218,7 @@ async function paintQueue() {
     const btn = (t, fn) => { const x = el("button", { textContent: t }); x.onclick = fn; row.append(x); };
     if (b.s && ["built", "done"].includes(b.s.status)) btn("افتح الملخص", () => openSummary(b.stem));
     if (b.s && b.s.status === "failed") btn("أعد المحاولة", () => retry(b.stem));
+    if (b.s && ["built", "done"].includes(b.s.status)) btn("أعد التلخيص", () => redoBook(b.stem));
     if (b.s && b.s.status === "gemini") btn("الصق الردود يدوياً", () => showPaste(b.stem));
     if (row.childElementCount) card.append(row);
     list.append(card);
@@ -231,6 +233,23 @@ async function openSummary(stem) {
 async function retry(stem) {
   await update(stem, (s) => { s.status = s.failedAt === "audio" ? "built" : s.failedAt === "build" ? "replies" : "planned"; s.note = ""; s.gem = null; });
   await kv("audio", null).catch(() => {});
+  poke(); paintSoon();
+}
+
+/** Summarize a finished book again from the start, with the factory's current
+ *  rules. Its work files go; the old summary and audio stay in «الكتب النهائية»
+ *  until the new ones take their place. */
+async function redoBook(stem) {
+  if (!confirm(`أعيد تلخيص «${stem}» من البداية؟\nالملخص والصوت القديمين يبقون لين يخلص الجديد ويتبدلون فيه.`)) return;
+  const redo = new Set((await kv("redo").catch(() => null)) || []);
+  redo.add(stem);
+  await kv("redo", [...redo]);
+  const a = await kv("audio").catch(() => null);
+  if (a && a.stem === stem) await kv("audio", null);
+  await locked(async () => { try { await (await sub(root, WORK)).removeEntry(stem, { recursive: true }); } catch (e) { /* no work files */ } });
+  const shelved = ((await kv("shelved").catch(() => null)) || []).filter((x) => x !== stem + core.SHORT_SUFFIX + ".vrbook");
+  await kv("shelved", shelved);   // the new audio goes on the reader's shelf in place of the old one
+  say(`«${stem}» رجع للطابور، والمصنع يلخصه من جديد بدوره.`);
   poke(); paintSoon();
 }
 
@@ -279,6 +298,8 @@ async function plan(b) {
     });
   }
   await locked(() => saveState(s));
+  const redo = ((await kv("redo").catch(() => null)) || []).filter((x) => x !== stem);
+  await kv("redo", redo);
   setLive(stem, null);
 }
 
@@ -617,7 +638,9 @@ async function addToReader(name, file) {
   const j = JSON.parse(await file.slice(8, 8 + n).text());
   const fp = j.text.length + ":" + j.pairs.length + ":" + j.title;
   if (shelf().some((b) => b.fp === fp)) return "have";
-  if (shelf().length >= LIB_MAX) return "full";
+  const title = name.replace(/\.vrbook$/i, "");
+  const old = shelf().find((b) => b.title === title);   // a book summarized again: its new audio takes the old one's place
+  if (!old && shelf().length >= LIB_MAX) return "full";
   const id = "b" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   const db = await readerDb();
   try {
@@ -627,8 +650,13 @@ async function addToReader(name, file) {
       t.oncomplete = res; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
     });
   } finally { db.close(); }
-  const books = shelf();                       // read again right before writing: the reader may have saved meanwhile
-  books.push({ id, title: name.replace(/\.vrbook$/i, ""), fp, len: j.text.length, pos: 0, rate: 1, dur: (file.size - 8 - n) * 8 / ((j.kbps || 32) * 1000), updated: Date.now() });
+  let books = shelf();                         // read again right before writing: the reader may have saved meanwhile
+  if (old) {
+    books = books.filter((b) => b.id !== old.id);
+    const db2 = await readerDb();
+    try { await new Promise((res) => { const t = db2.transaction("b", "readwrite"); t.objectStore("b").delete(old.id); t.oncomplete = res; t.onerror = res; t.onabort = res; }); } finally { db2.close(); }
+  }
+  books.push({ id, title, fp, len: j.text.length, pos: 0, rate: 1, dur: (file.size - 8 - n) * 8 / ((j.kbps || 32) * 1000), updated: Date.now() });
   localStorage.setItem("vr2.books", JSON.stringify(books));
   return "added";
 }
@@ -667,7 +695,8 @@ async function fail(stem, at, e) {
 async function geminiLane() {
   while (factoryOn) {
     const books = await queue().catch(() => []);
-    const b = books.find((x) => !x.s || ["planned", "gemini", "replies"].includes(x.s.status));
+    // a book already in Gemini goes on first, so a book put back in the queue (or added with a lower number) waits its turn
+    const b = books.find((x) => x.s && x.s.status === "gemini") || books.find((x) => !x.s || ["planned", "gemini", "replies"].includes(x.s.status));
     if (!b) { await nap(30000); continue; }
     const stem = b.stem;
     const at = !b.s ? "plan" : b.s.status === "replies" ? "build" : "gemini";

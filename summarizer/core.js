@@ -57,8 +57,17 @@ function pageHeading(ls) {
 const looksLike = (ls, rx, share) => ls.length >= 8 && ls.filter((l) => rx.test(l)).length >= share * ls.length;
 const cites = (ls) => ls.length >= 8 && ls.filter((l) => CITE.test(l)).length >= 0.4 * ls.length;
 
+/** The book's bookmarks, unless they are a few labels repeated over and over
+ *  (a chart's headings bookmarked again and again): those say nothing about
+ *  where the book starts or where its chapters are. */
+export function outlineOf(book) {
+  const o = (book.outline || []).filter(([, t]) => (t || "").trim());
+  if (o.length >= 8 && new Set(o.map(([, t]) => norm(t))).size < 0.5 * o.length) return [];
+  return book.outline || [];
+}
+
 export function tocHeadings(book) {
-  return book.outline.filter(([, t]) => t.trim() && !SKIP_TITLES.test(t) && !NOT_CONTENT.test(t))
+  return outlineOf(book).filter(([, t]) => t.trim() && !SKIP_TITLES.test(t) && !NOT_CONTENT.test(t))
     .map(([l, t, p]) => [l, t.trim(), p]);
 }
 
@@ -67,7 +76,7 @@ export function findNonContent(book, counts) {
   const n = book.n;
   const skip = new Array(n).fill(null);
   const ls = book.texts.map(lines);
-  const outline = book.outline.filter(([, t, p]) => t.trim() && p >= 0 && p < n)
+  const outline = outlineOf(book).filter(([, t, p]) => t.trim() && p >= 0 && p < n)
     .map(([l, t, p]) => [p, l, t.trim()]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 
   // 1) Outline sections with a non-content title, up to the next heading at its level or above.
@@ -82,8 +91,18 @@ export function findNonContent(book, counts) {
   // 2) Front matter: everything before the first real heading.
   let start = null;
   const startsHere = (p) => ls[p].slice(0, 4).some((l) => CONTENT_START.test(l) && l.length < 80) && !pageHeading(ls[p]);
-  if (real.length) start = Math.min(...real);
-  else {
+  if (real.length) {
+    start = Math.min(...real);
+    // The first bookmark is far into the book: the pages before it may be the
+    // book itself (bookmarks that miss the first chapters), not its cover and
+    // contents. Start where the text says it starts, or at the first full page.
+    if (start > Math.max(15, 0.1 * n)) {
+      let t = null;
+      for (let p = 0; p < start && t === null; p++) if (startsHere(p) && (counts[p] > 120 || (p + 1 < n && counts[p + 1] > 120))) t = p;
+      if (t === null) for (let p = 0; p < start && t === null; p++) if (counts[p] > 200 && !pageHeading(ls[p]) && !looksLike(ls[p], TOC_LINE, 0.5)) t = p;
+      if (t !== null) start = t;
+    }
+  } else {
     for (let p = 0; p < Math.min(n, Math.max(12, Math.floor(n / 6))); p++) {
       if (startsHere(p) && (counts[p] > 120 || (p + 1 < n && counts[p + 1] > 120))) { start = p; break; }
     }
@@ -137,7 +156,7 @@ const BARE_NUM = new RegExp(`^\\s*(?:\\d{1,2}|${NUM_WORDS})\\s*$`, "i");
 /** [{title, first, last, pages}] for the book's chapters. */
 export function chapterList(book, skip, titles = []) {
   const n = book.n;
-  const outline = book.outline.filter(([, t, p]) => t.trim() && p >= 0 && p < n && !NOT_CONTENT.test(t) && !skip[p]);
+  const outline = outlineOf(book).filter(([, t, p]) => t.trim() && p >= 0 && p < n && !NOT_CONTENT.test(t) && !skip[p]);
   let rows = [];
   if (outline.length) {
     const levels = [...new Set(outline.map((x) => x[0]))].sort((a, b) => a - b);
@@ -183,17 +202,46 @@ export function chapterList(book, skip, titles = []) {
   return out;
 }
 
+// "Chapter One: The Behavior", "1. The Behavior" and "One - The Behavior" are the same chapter
+const NUMW = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
+const ROMAN = (r) => { const v = { i: 1, v: 5, x: 10, l: 50, c: 100 }; let x = 0; for (let k = 0; k < r.length; k++) { const a = v[r[k]], b = v[r[k + 1]] || 0; x += a < b ? -a : a; } return x; };
+/** A title as {num, words}: its chapter number (if it starts with one) and the rest, letters only. */
+export function titleKey(t) {
+  let s = String(t || "").normalize("NFKC").toLowerCase().replace(/[*_`#]/g, " ").trim();
+  s = s.replace(/^(?:chapter|ch\.?|الفصل)\s*/, "");
+  let num = null;
+  const m = /^(\d{1,3})(?!\d)|^((?=[ivx])x{0,3}(?:ix|iv|v?i{0,3}))(?=[\s.:)\-–—]|$)/.exec(s);
+  if (m) { num = m[1] ? +m[1] : ROMAN(m[2]); s = s.slice(m[0].length); }
+  else {
+    const w = /^([a-z]+)(?=[\s.:)\-–—]|$)/.exec(s);
+    const k = w ? NUMW.indexOf(w[1]) : -1;
+    if (k > 0) { num = k; s = s.slice(w[0].length); }
+  }
+  return { num, words: norm(s) };
+}
+/** Same chapter: the numbers agree when both have one, and the words agree when both have some. */
+export function sameTitle(a, b) {
+  if (a.num !== null && b.num !== null && a.num !== b.num) return false;
+  if (a.words && b.words) {
+    const x = a.words.slice(0, 30), y = b.words.slice(0, 30);
+    return x.startsWith(y.slice(0, Math.min(y.length, 20))) || y.startsWith(x.slice(0, Math.min(x.length, 20)));
+  }
+  return a.num !== null && a.num === b.num;
+}
+
 /** Rows for the one overview page: chapter, pages in book, share, words in summary. */
 export function overviewRows(chapters, parts) {
   if (!chapters.length) return null;
   const body = parts.filter((p) => p.clean).map((p) => p.clean).join("\n");
-  const heads = [...body.matchAll(/^#\s+(.+)$/gm)].map((m) => [m.index, norm(m[1])]);
+  const heads = [...body.matchAll(/^#\s+(.+)$/gm)].map((m) => [m.index, titleKey(m[1])]);
+  // chapters come in order: each one looks for its heading after the one before it
+  let from = 0;
   const pos = chapters.map(({ title }) => {
-    const key = norm(title);
-    let hit = heads.find(([, h]) => key && (h.includes(key.slice(0, 30)) || key.includes(h.slice(0, 30))));
-    const num = /\D*?(\d+)/.exec(title);
-    if (!hit && num) hit = heads.find(([, h]) => new RegExp(`^\\D*?${num[1]}(?!\\d)`).test(h));
-    return hit ? hit[0] : null;
+    const t = titleKey(title);
+    const i = heads.findIndex(([at, h], k) => k >= from && sameTitle(t, h));
+    if (i < 0) return null;
+    from = i + 1;
+    return heads[i][0];
   });
   const starts = pos.filter((v) => v !== null).sort((a, b) => a - b);
   const total = chapters.reduce((s, c) => s + c.pages, 0);
