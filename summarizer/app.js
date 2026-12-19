@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261219d";
-import { marked } from "./vendor/marked.esm.js?v=20261219d";
-import * as core from "./core.js?v=20261219d";
-import { readBook } from "./pdftext.js?v=20261219d";
-import { findFigures } from "./figures.js?v=20261219d";
-import { buildPdf } from "./pdfbuild.js?v=20261219d";
-import { svgToPng } from "./mathsvg.js?v=20261219d";
-import * as tts from "./tts.js?v=20261219d";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261219d";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261219e";
+import { marked } from "./vendor/marked.esm.js?v=20261219e";
+import * as core from "./core.js?v=20261219e";
+import { readBook } from "./pdftext.js?v=20261219e";
+import { findFigures } from "./figures.js?v=20261219e";
+import { buildPdf } from "./pdfbuild.js?v=20261219e";
+import { svgToPng } from "./mathsvg.js?v=20261219e";
+import * as tts from "./tts.js?v=20261219e";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261219e";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261219d";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261219e";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -183,7 +183,7 @@ function statusOf(b) {
       const k = Math.max(1, Math.min(n, g.k || got + 1));
       if (g.state === "limit") return { text: "خلص حد جيميناي. يكمّل لحاله بعد ", until: g.until, frac: got / n };
       if (g.state === "retry") return { text: "جيميناي علّق، يعيد المحاولة بعد ", until: g.until, frac: got / n };
-      if (g.state === "needfiles") return { text: "يحتاجك: في جيميناي ارفع ملفات الكتاب واضغط «رفعتها، ابدأ» (التفاصيل في لوحة الأداة هناك).", cls: "bad" };
+      if (g.state === "needfiles") return { text: "جيميناي يرفع ملف الكتاب من جديد بنفسه…", cls: "" };
       if (g.state === "paused") return { text: "موقف في جيميناي. اضغط «كمّل» في لوحة الأداة هناك.", cls: "bad" };
       if (g.state === "run") return { text: `يلخّص في جيميناي: خلص ${got} من ${n} جزء`, frac: got / n };
       if (g.state === "attach") return { text: "يرفق ملفات الكتاب في محادثة جديدة…", frac: 0 };

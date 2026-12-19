@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.3.0";
+  const VERSION = "3.3.1";
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   const sendEvt = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
 
@@ -213,12 +213,19 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   // if the button can't be found he presses it once and the tool learns it.
   const wantTemp = () => GM_getValue("temp_chat", "1") !== "0";
   const TEMP = /temporary|temp[-_ ]?chat|incognito|ghost|dashed|dotted|مؤقت|عابر|مخفي|خفي|سري/i;
-  const TEMP_NOTE = /just stepping by|stepping by|temporary chat|temp chat|محادثة مؤقتة|محادثات مؤقتة|المحادثة المؤقتة|المحادثات المؤقتة|محادثة عابرة|المحادثة العابرة|دردشة مؤقتة/i;
+  const TEMP_NOTE = /just stopping by|stopping by|just stepping by|stepping by|temporary chat|temp chat|محادثة مؤقتة|محادثات مؤقتة|المحادثة المؤقتة|المحادثات المؤقتة|محادثة عابرة|المحادثة العابرة|دردشة مؤقتة/i;
   const sigOf = (b) => ({ aria: b.getAttribute("aria-label") || "", tip: b.getAttribute("mattooltip") || b.getAttribute("data-tooltip") || "", tid: b.getAttribute("data-test-id") || "", icon: iconOf(b) });
   const learned = () => { try { return JSON.parse(GM_getValue("temp_sig", "null")); } catch (e) { return null; } };
+  const EXIT = /exit|close|leave|\bend\b|turn off|إنهاء|انهاء|إغلاق|اغلاق|خروج|أغلق|اقفل|سكّر|سكر/i;
+  /** A match that is a wrapper (not the button itself) stands for the button inside or around it. */
+  const pressable = (b) => (b.matches("button, [role=button], a") ? b : b.querySelector("button, [role=button]") || b.closest("button, [role=button]") || b);
   function tempButton() {
-    const all = $$("button, [role=button], a, [data-test-id]").filter((b) => outsideChat(b) && shown(b) && !NOT_PICKER.test(label(b))
-      && !b.closest("conversations-list, [data-test-id*='conversation' i], [class*='conversation-item' i]") && !realChat((b.getAttribute("href") || "").split(/[?#]/)[0]));
+    const seen = new Set();
+    const all = $$("button, [role=button], a, [data-test-id]").map(pressable).filter((b) => {
+      if (seen.has(b)) return false; seen.add(b);
+      return outsideChat(b) && shown(b) && !NOT_PICKER.test(label(b)) && !EXIT.test(label(b) + " " + (b.getAttribute("data-test-id") || ""))
+        && !NEWCHAT.test(label(b)) && !b.closest("conversations-list, [data-test-id*='conversation' i], [class*='conversation-item' i]") && !realChat((b.getAttribute("href") || "").split(/[?#]/)[0]);
+    });
     const L = learned();
     if (L) {
       const hit = all.find((b) => { const g = sigOf(b); return (L.tid && g.tid === L.tid) || (L.aria && g.aria === L.aria) || (L.tip && g.tip === L.tip) || (L.icon && g.icon === L.icon && !g.aria === !L.aria); });
@@ -253,19 +260,48 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   async function tempOn() {
     if (tempState()) { tempSaid = "محادثة عابرة ✓"; return true; }
     const b = tempButton();
-    if (!b) { tempSaid = "ما لقيت زر المحادثة العابرة"; return false; }
-    b.click();
-    for (const w = waiter(8000); !w.over;) { await w.nap(500); if (tempState() && editor()) break; }
-    await sleep(1200);
-    if (tempState()) { tempSaid = "محادثة عابرة ✓"; return true; }
-    tempSaid = "ضغطت زر المحادثة العابرة بس ما بيّن إنها اشتغلت";
+    if (b) {
+      b.click();
+      for (const w = waiter(8000); !w.over;) { await w.nap(500); if (tempState() && editor()) break; }
+      await sleep(1200);
+      if (tempState()) { tempSaid = "محادثة عابرة ✓"; return true; }
+    }
+    // no named button (or it didn't turn on): the icon button at the top right of the empty chat, where he showed it
+    for (const c of cornerButtons()) {
+      if (c === b) continue;
+      const sig = sigOf(c);
+      c.click();
+      let on = false;
+      for (const w = waiter(5000); !w.over && !on;) { await w.nap(500); on = tempState(); }
+      if (on) { await sleep(1200); GM_setValue("temp_sig", JSON.stringify(sig)); tempSaid = "محادثة عابرة ✓ (لقيت الزر وحفظته)"; return true; }
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));   // it opened something else: close it
+      await sleep(500);
+      if (!freshChat()) break;
+    }
+    tempSaid = b ? "ضغطت زر المحادثة العابرة بس ما بيّن إنها اشتغلت" : "ما لقيت زر المحادثة العابرة";
     return false;
+  }
+  const NOT_TEMP = /get app|download|install|account|profile|sign|share|menu|settings|upgrade|more|search|help|gemini|تطبيق|تنزيل|حساب|مشاركة|قائمة|إعدادات|اعدادات|ترقية|المزيد|بحث|مساعدة/i;
+  /** Small icon buttons in the top right of the empty chat, the far right first (at most 2). */
+  function cornerButtons() {
+    if (!freshChat()) return [];
+    const ed = editor(), er = ed && ed.getBoundingClientRect ? ed.getBoundingClientRect() : null;
+    const mid = er && er.width ? er.left + er.width / 2 : (W.innerWidth || 1000) / 2;
+    return $$("button, [role=button]").filter((b) => {
+      if (!outsideChat(b) || !shown(b) || b.closest("nav, side-navigation, bard-sidenav, conversations-list, [role=navigation], rich-textarea") || (ed && b.contains(ed))) return false;
+      const t = (b.innerText || "").trim();
+      if (t.length > 2 || b.querySelector("img")) return false;   // an icon, not "Get app" or the account picture
+      const all = label(b) + " " + iconOf(b) + " " + (b.getAttribute("data-test-id") || "");
+      if (EXIT.test(all) || NEWCHAT.test(all) || NOT_TEMP.test(all) || NOT_PICKER.test(all)) return false;
+      const r = b.getBoundingClientRect();
+      return r.width > 0 && r.top < 160 && r.left > mid;
+    }).sort((x, y) => y.getBoundingClientRect().right - x.getBoundingClientRect().right).slice(0, 2);
   }
   // When he presses the button himself, the tool remembers which one it is.
   document.addEventListener("click", (e) => {
     const b = e.target && e.target.closest && e.target.closest("button, [role=button], a");
     if (!b || b.closest("#bsum-panel")) return;
-    if (!st || st.state !== "needtemp" || tempState()) return;   // learn only while waiting for him, and only the button that turns it on
+    if (!st || !active(st) || tempState() || !freshChat()) return;   // learn only the button that turns it on, in an empty chat
     const sig = sigOf(b);
     (async () => { for (let i = 0; i < 20; i++) { await sleep(300); if (tempState()) { GM_setValue("temp_sig", JSON.stringify(sig)); tempSaid = "محادثة عابرة ✓ (حفظت الزر)"; return; } } })();
   }, true);
@@ -761,7 +797,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       dropOld();
       if (st && (st.state === "limit" || st.state === "retry") && Date.now() >= st.until) await resume();
       else if (st && st.state === "run") await step();
-      else if (st && st.state === "attach") await attachAgain();
+      else if (st && (st.state === "attach" || st.state === "needfiles")) { if (st.state === "needfiles") { st.state = "attach"; st.attachTries = 0; save(st); } await attachAgain(); }
       else if (st && st.state === "needtemp") { if (tempReady(st) && freshChat()) { st.state = "attach"; st.tempMiss = 0; note("محادثة عابرة ✓ أكمّل"); save(st); await attachAgain(); } }
       else if (idle()) await nextWork();
     } catch (e) { note("خطأ: " + e.message); }
@@ -866,6 +902,27 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     for (const m of String(text).matchAll(/=== PAGE (\d+) ===/g)) { a = Math.min(a, +m[1]); b = Math.max(b, +m[1]); }
     return [a, b];
   }
+  /** One file for this chat: just the pages of its parts, cut out of the book's
+   *  files (less to upload, less for Gemini to read on every reply, one file to
+   *  check). Split in two only when it would be too big for one file. */
+  function chatFile(s, files) {
+    if (!files || !files.length) return files;
+    const a = s.parts[(s.chatStart || 1) - 1], z = s.parts[(s.to || s.parts.length) - 1];
+    if (!a || !a.pages || !z || !z.pages) return chatFiles(s, files);
+    const from = a.pages[0], to = z.pages[1], pages = [];
+    for (const f of files) for (const piece of String(f.text).split(/(?==== PAGE \d+ ===)/)) {
+      const m = /^=== PAGE (\d+) ===/.exec(piece);
+      if (m && +m[1] >= from && +m[1] <= to) pages.push(piece.endsWith("\n") ? piece : piece + "\n");
+    }
+    if (!pages.length) return chatFiles(s, files);
+    const enc = new TextEncoder(), out = [];
+    let cur = "", size = 0;
+    for (const p of pages) { const n = enc.encode(p).length; if (cur && size + n > 250000) { out.push(cur); cur = ""; size = 0; } cur += p; size += n; }
+    if (cur) out.push(cur);
+    const stem = String(files[0].name).replace(/ - \d+\.txt$/i, "");
+    const tag = (s.chatStart || 1) + "-" + (s.to || s.parts.length);
+    return out.map((text, i) => ({ name: `${stem} - parts ${tag}${out.length > 1 ? " - " + (i + 1) : ""}.txt`, text }));
+  }
   /** The files this chat needs, from the stored book files. */
   function chatFiles(s, files) {
     if (!files) return files;
@@ -902,7 +959,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   async function attachOnce(force) {
     let files = null;
     try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
-    files = chatFiles(st, files);
+    files = chatFile(st, files);
     if (files) st.files = files.map((f) => f.name);
     st.state = "attach"; st.attachedIn = null; st.chat = "/app"; st.started = false; save(st); paint();
     if (!(await newChat(force))) { note("اضغط «محادثة جديدة» في جيميناي، والأداة تكمّل لحالها"); return save(st); }
@@ -910,7 +967,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     await sleep(3000);   // let a new chat settle before adding files
     if (!(await strongModel(st))) return;   // pick the model before the files go in
     st.attachTries = (st.attachTries || 0) + 1;
-    if (st.attachTries > 4) { if (restartBook(st, "ما قدرت أرفق الملفات")) return; st.state = "needfiles"; note("ما قدرت أرفق الملفات لحالي."); return save(st); }
+    if (st.attachTries > 4) return attachLater(st);
     const part = st.parts[st.k - 1];
     await typeText(msgFor(st, part));   // the message first, then the files
     const r = files ? await attachFiles(files) : "none";
@@ -918,11 +975,18 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       Object.assign(st, { state: "run", phase: "send", attachedIn: LOAD, boxWith: boxSize(), countWith: attachedCount(st.files) });
       note("أرفقت " + files.length + " ملفات. أبدأ بالجزء " + st.k);
     }
-    else if (r === "wrong" && st.attachTries < 4) {
-      note("الملفات ما انرفعت صح. أفتح محادثة جديدة وأرفقها من جديد");
+    else if (st.attachTries < 4) {
+      note("الملف ما انرفع صح، أرفعه من جديد بنفسي");
       save(st); return attachOnce(true);
-    } else { if (restartBook(st, "ما قدرت أرفق الملفات")) return; st.state = "needfiles"; note("ما قدرت أرفق الملفات لحالي."); }
+    } else return attachLater(st);
     save(st);
+  }
+  /** Attaching never waits on him: after a few misses the tab tries again by itself in 2 minutes. */
+  function attachLater(s) {
+    s.attachTries = 0;
+    Object.assign(s, { state: "retry", until: Date.now() + 2 * 60000, phase: "send", started: false });
+    note("ما انرفع الملف هالمرة. أعيد أرفعه بنفسي بعد دقيقتين.");
+    return save(s);
   }
 
   async function step() {
@@ -1194,12 +1258,6 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (st && st.state === "needtemp") {
       body.appendChild(btn("كمّل بمحادثة عادية هالمرة", () => { claim(); st.tempSkip = true; st.state = "attach"; note("أكمّل بمحادثة عادية لهالأجزاء"); save(st); paint(); tick(); }));
     }
-    if (st && st.state === "needfiles") {
-      line("أرفق الملفات بنفسك: اضغط + تحت مربع الكتابة ← «رفع ملفات»، وروح لمجلد المصنع ← «الأجزاء» ← «" + st.stem + "»، واختر هالملفات (" + st.files.length + "): " + st.files.map((f) => f.replace(/^.* - (\d+)\.txt$/i, "‎- $1.txt‎")).join("، ") + ". بعدين اضغط «رفعتها، ابدأ».", "margin-top:6px;opacity:.9");
-      body.appendChild(btn("أرفقها لحالك مرة ثانية", () => { claim(); st.attachTries = 0; save(st); attachAgain().then(paint); }));
-      body.appendChild(btn("رفعتها، ابدأ", () => { claim(); st.state = "run"; st.chat = "/app"; st.started = false; Object.assign(st, { phase: "send", attachedIn: LOAD, boxWith: boxSize(), countWith: Math.min(attachedCount(st.files), st.files.length), attachTries: 0 }); note("أبدأ بالجزء " + st.k); save(st); paint(); tick(); }));
-      body.appendChild(btn("إلغاء الكتاب", () => { st.state = "stopped"; note("انلغى"); save(st); paint(); }));
-    }
     if (st && st.log && st.log.length) line(st.log.slice(-3).map((x) => "الجزء " + x.k + (x.redo ? " (إعادة)" : "") + ": " + x.pct + "%").join(" | "), "opacity:.75;margin-top:4px");
     if (!st || !active(st)) {
       body.appendChild(btn("اجمع الردود", collect));
@@ -1289,7 +1347,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         again(st, "تبويب جيميناي انفتح من جديد");   // a temporary chat doesn't come back after a reload
       }
       if (st.state === "attach") { paint(); await attachAgain(); }
-      else if (st.state === "needfiles" && !st.autoAgain && !Object.keys(st.got || {}).length) { st.autoAgain = true; st.attachTries = 0; save(st); paint(); await attachAgain(); }
+      else if (st.state === "needfiles") { st.state = "attach"; st.attachTries = 0; save(st); paint(); await attachAgain(); }
     }
     paint();
     setInterval(() => {
