@@ -148,7 +148,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   const isOwner = () => !!SLOT && (ownerOf(SLOT) || {}).tab === TAB;
   function claim() { if (!SLOT) return; GM_setValue("owner_" + SLOT, JSON.stringify({ tab: TAB, t: Date.now(), lk: lockSince ? 1 : 0, since: lockSince })); GM_setValue("gem_beat", Date.now()); }
   // A check tab (sessionStorage bsum_debug=1) never takes a lane: it only lets the steps be tried by hand.
-  const DEBUG = (() => { try { return sessionStorage.getItem("bsum_debug") === "1"; } catch (e) { return false; } })();
+  const DEBUG = (() => { try { if (/bsum[-_]check/.test(location.href)) sessionStorage.setItem("bsum_debug", "1"); return sessionStorage.getItem("bsum_debug") === "1"; } catch (e) { return false; } })();
   function heartbeat() {
     if (DEBUG) return;
     if (SLOT) {
@@ -1271,6 +1271,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   function paint() {
     body.replaceChildren();
     line("مصنع الكتب · " + VERSION + (SLOT ? " · تبويب " + laneNo(SLOT) : "") + (BSUM_LOAD && BSUM_LOAD.mode === "require" ? " (نسخة احتياط)" : ""), "font-weight:bold");
+    if (DEBUG) { line("تبويب فحص: ما ياخذ أي كتاب.", "margin-top:4px;opacity:.9"); return; }
     if (!SLOT) { line("فيه تبويبين جيميناي شغالين، وهذا الثالث ما يشتغل. تقدر تسكّره.", "margin-top:4px;opacity:.9"); return; }
     if (st && st.stem) {
       const done = Object.keys(allGot(st.id)).length;
