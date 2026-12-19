@@ -521,7 +521,7 @@ export function checkParts(parts, book, toc, weights, bookFile) {
     for (let q = p.start; q <= p.end; q++) { src += weights.counts[q]; tgt += weights.counts[q] * weights.ratios[q]; }
     p.sourceWords = src; p.targetWords = Math.floor(tgt);
     if (!p.complete) probs.push("ما فيه سطر النهاية، الرد انقطع");
-    if (p.words < Math.floor(p.targetWords * 0.85)) probs.push(`قصير: ${fmt(p.words)} كلمة والمطلوب ${fmt(p.targetWords)}`);
+    if (p.words < Math.floor(p.targetWords * 0.7)) probs.push(`قصير: ${fmt(p.words)} كلمة والمطلوب ${fmt(p.targetWords)}`);
     if (prevEnd !== null) {
       if (p.start > prevEnd + 1) {
         probs.push(`فيه صفحات ناقصة قبله: ${p.start === prevEnd + 2 ? prevEnd + 2 : `${prevEnd + 2}-${p.start}`}`);

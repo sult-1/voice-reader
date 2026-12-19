@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.4.0";
+  const VERSION = "3.4.1";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -97,7 +97,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
 
   // ============================================================= gemini ==
   const TICK_MS = 10000;
-  const MIN_SHARE = 0.85;          // a reply under 85% of its target gets a redo
+  const MIN_SHARE = 0.7;           // a reply under 70% of its target gets a redo (Dec 19: 85% sent almost every part twice)
   const MAX_TRIES = 4;             // bad replies for one part before giving up on the book
   const MAX_ERRORS = 6;            // Gemini errors for one part before giving up on the book
   const BACKOFF = [2, 5, 15, 30, 60, 60];   // minutes between error retries
@@ -932,8 +932,48 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   const CHAT_MAX = Math.max(1, +GM_getValue("chat_max", 2) || 2);
   const chunkSize = (parts) => (parts[0] && parts[0].fresh ? Math.min(CHAT_MAX, parts[0].chatParts || CHAT_MAX) : parts.length);
   function msgFor(s, part) {
-    const m = part.fresh && !s.started && s.k === (s.chatStart || 1) ? part.fresh : s.redo ? part.redo : part.message;
+    const m = (part.fresh && !s.started && s.k === (s.chatStart || 1) ? part.fresh : s.redo ? part.redo : part.message) + lengthPlan(s, part);
     return fileMode() && !s.noFile ? m + "\n\n" + FILE_LINE(part.index) : m;
+  }
+  /** Gemini writes about a third of a long target when it gets one number (Dec 19, book 18:
+   *  first replies 27-43%, redos 53-76%), but it keeps to a short number for each stretch
+   *  of pages. So every message ends with the part cut into 4-8 stretches, each with its
+   *  own words, in the same shares as the book's text. */
+  let pageWords = null;   // { id, map: page -> words of the book's text }
+  function bookPageWords(id) {
+    if (pageWords && pageWords.id === id) return pageWords.map;
+    let files = null;
+    try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
+    const map = new Map();
+    for (const f of files || []) for (const piece of String(f.text).split(/(?==== PAGE \d+ ===)/)) {
+      const m = /^=== PAGE (\d+) ===/.exec(piece);
+      if (m && !legalPage(piece)) map.set(+m[1], (map.get(+m[1]) || 0) + words(piece.slice(m[0].length)));
+    }
+    pageWords = { id, map };
+    return map;
+  }
+  function lengthPlan(s, part) {
+    if (!part || !part.pages || !(part.target > 0) || GM_getValue("length_plan", "1") !== "1") return "";
+    const map = bookPageWords(s && s.id);
+    const pgs = [];
+    for (let p = part.pages[0]; p <= part.pages[1]; p++) if ((map.get(p) || 0) > 20) pgs.push(p);
+    const total = pgs.reduce((a, p) => a + map.get(p), 0);
+    if (pgs.length < 4 || !total) return "";
+    const n = Math.max(3, Math.min(8, Math.round(part.target / 450), pgs.length));
+    const cuts = [];
+    let acc = 0, start = 0;
+    for (let i = 0; i < pgs.length; i++) {
+      acc += map.get(pgs[i]);
+      const left = pgs.length - i - 1, need = n - cuts.length - 1;
+      if ((acc >= total * (cuts.length + 1) / n && need > 0 && left >= need) || i === pgs.length - 1) { cuts.push([start, i, acc]); start = i + 1; }
+    }
+    const round = (x) => Math.max(100, Math.round(x / 50) * 50);
+    let prev = 0;
+    const lines = cuts.map(([a, b, upto]) => {
+      const share = (upto - prev) / total; prev = upto;
+      return `- صفحات ${pgs[a]}${pgs[b] !== pgs[a] ? "-" + pgs[b] : ""}: حوالي ${round(part.target * share)} كلمة`;
+    });
+    return `\n\nتوزيع الطول للجزء ${part.index} (للطول بس، لا تكتبه في الرد):\n${lines.join("\n")}\nالمجموع حوالي ${part.target} كلمة. خلّص كل مقطع بطوله قبل اللي بعده، ولا تختصر آخر الجزء.`;
   }
   function pageSpan(text) {
     let a = Infinity, b = -Infinity;
@@ -1437,6 +1477,26 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       typeText: (t) => typeText(t),
       grab: () => grabFile(responses()[responses().length - 1]),
       emptyBox: () => emptyBox([]),
+      // a real part in this tab, as a lane would send it (go=false: just show the message and files)
+      trial: async (k, go) => {
+        const b = book();
+        if (!b || !b.parts || !b.parts[k - 1]) return "no part " + k;
+        const t = { id: b.id, parts: b.parts, chatStart: k, to: Math.min(k + CHAT_MAX - 1, b.parts.length), k, started: false, redo: false };
+        let files = null; try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
+        files = chatFile(t, files);
+        const msg = msgFor(t, b.parts[k - 1]);
+        if (!go) return { target: b.parts[k - 1].target, pages: b.parts[k - 1].pages, msg, files: (files || []).map((f) => f.name + " " + f.text.length) };
+        if (!(await newChat(true))) return "no new chat";
+        if (!tempReady(t) && !(await tempOn())) return "no temp";
+        await sleep(3000);
+        if (!(await pickStrong())) return "no model";
+        await typeText(msg);
+        if ((await attachFiles(files)) !== "ok") return "attach failed";
+        for (let i = 0; i < 120 && uploading(); i++) await sleep(1000);
+        await sleep(2000);
+        return { sent: await typeAndSend(msg), model: modelName(), temp: tempState() };
+      },
+      last: () => { const r = responses()[responses().length - 1]; const t = r ? r.innerText : ""; return { busy: !!busy(), words: words(t), head: HEAD.test(t), tail: TAIL.test(t), start: t.slice(0, 200), end: t.slice(-300) }; },
       state: () => {
         const lane = (x) => { const l = loadLane(x); return l && { id: l.id, stem: l.stem, state: l.state, k: l.k, from: l.from, to: l.to, note: l.note, log: (l.log || []).slice(-8), stops: Object.entries(l.got || {}).filter(([, g]) => /\[\[\s*STOP/i.test(g.text || "")).map(([k, g]) => k + ": " + (/\[\[\s*STOP[\s\S]{0,300}/i.exec(g.text) || [""])[0]) }; };
         let files = null; try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
