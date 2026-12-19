@@ -205,24 +205,30 @@ export async function convert(j, { save, onStatus, shouldStop }) {
   let eng = null, ew = null;
   if (superMode()) {
     onStatus("سوبر تشارج: أشغّل محركات الصوت على كرت الشاشة…", j.next / C.length);
-    try { eng = await gpuPool(2); ew = encWorker(SR, KB); } catch (e) { console.warn("super charge off:", e); eng = null; }
+    try { eng = await gpuPool(3); ew = encWorker(SR, KB); } catch (e) { console.warn("super charge off:", e); eng = null; }
   }
   if (!eng) eng = await kLoad();
   if (!window.lamejs) await loadScript(CDN + "lamejs/1.2.1/lame.min.js");
   const slow = eng.dev !== "gpu" ? " (على المعالج لأن ما فيه كرت شاشة متاح، فبيكون بطيء)" : "";
   let enc = new window.lamejs.Mp3Encoder(1, SR, KB), bufs = [], fed = 0, since = 0, i = j.next;
   const t0 = performance.now(), i0 = i;
-  const cut = async (next) => {
+  // Saving goes on behind the work: the chip is fed while the last part is written
+  // (a save that held the loop let the chip run dry for a moment every 150 sentences).
+  let saving = Promise.resolve();
+  const cut = async (next, wait) => {
     if (ew) bufs.push(...(await ew.flush()));
     else { const d = enc.flush(); if (d.length) bufs.push(new Uint8Array(d)); }
     const bl = new Blob(bufs, { type: "audio/mpeg" });
     j.parts.push(bl); j.partStart += bl.size * 8 / (KB * 1000);
     bufs = []; fed = 0; since = 0; j.next = next;
     enc = new window.lamejs.Mp3Encoder(1, SR, KB);
-    await save(j);
+    const snap = Object.assign({}, j, { parts: j.parts.slice(), pairs: j.pairs.slice() });
+    saving = saving.then(() => save(snap)).catch((e) => console.warn("save:", e));
+    if (wait) await saving;
   };
-  // super charge: find how many engines the chip takes before it stops getting
-  // faster, and keep the smallest number that gives about 92% of the best speed
+  // super charge: add engines while each one still makes the work faster, and keep
+  // the fastest number (the chip is meant to run near full, 85-95%)
+  const MAX_ENG = 6;
   const ramp = { at: performance.now() + 20000, chars: 0, rates: {}, fixed: !eng.pool };
   const measure = async (n) => {
     if (ramp.fixed) return;
@@ -232,18 +238,20 @@ export async function convert(j, { save, onStatus, shouldStop }) {
     if (ramp.from === undefined) { ramp.from = now; ramp.chars = 0; ramp.at = now + 60000; return; }
     ramp.rates[eng.size] = ramp.chars / ((now - ramp.from) / 1000);
     const best = Math.max(...Object.values(ramp.rates)), prev = ramp.rates[eng.size - 1];
-    if (prev !== undefined && ramp.rates[eng.size] < prev * 1.08) {
-      eng.drop(); ramp.fixed = true;   // one more didn't help: back to the one before
-    } else if (eng.size < 4) {
-      try { await eng.add(); } catch (e) { ramp.fixed = true; }
+    if (prev !== undefined && ramp.rates[eng.size] < prev * 1.04) {
+      ramp.fixed = true;   // one more barely helped: stop adding
+    } else if (eng.size < MAX_ENG) {
+      try { await eng.add(); } catch (e) { ramp.fixed = true; }   // no room on the chip for another
     } else ramp.fixed = true;
     if (ramp.fixed) {
-      const keep = Math.min(...Object.keys(ramp.rates).map(Number).filter((k) => ramp.rates[k] >= best * 0.92));
+      const keep = Math.min(...Object.keys(ramp.rates).map(Number).filter((k) => ramp.rates[k] >= best * 0.97));   // the fastest count (a tie goes to fewer)
       while (eng.size > keep) eng.drop();
     }
     ramp.from = undefined; ramp.at = performance.now() + 15000; ramp.chars = 0;   // let the new number settle, then measure again
   };
-  const depth = () => (eng.pool ? eng.size * 2 : 1);   // jobs waiting on the chip, so it never stops between sentences
+  // jobs waiting at each engine: enough for a few seconds of work, so a busy page
+  // (a save, the Gemini tabs' updates) never lets the chip run dry
+  const depth = () => (eng.pool ? eng.size * 6 : 1);
   function* units(from) {
     for (let k = from; k < C.length; k++) {
       const st = T.slice(C[k][0], C[k][1]);
@@ -291,13 +299,15 @@ export async function convert(j, { save, onStatus, shouldStop }) {
     onStatus(`أحوّله لصوت${eng.pool ? " (سوبر تشارج، " + eng.size + " محركات)" : ""}: ${Math.floor(done / C.length * 100)}%${eta}${slow}`, done / C.length);
     if (shouldStop() && done < C.length) {
       for (const x of q.splice(0)) await x.pr.catch(() => {});
-      if (since) await cut(done);
+      if (since) await cut(done, true);
+      await saving;
       if (eng.pool) eng.kill();
       if (ew) ew.kill();
       return null;
     }
   }
-  if (since) await cut(C.length);
+  if (since) await cut(C.length, true);
+  await saving;
   if (eng.pool) eng.kill();
   if (ew) ew.kill();
   const meta = { v: 1, title: j.title, lang: "en", text: T, pages: j.pages, pairs: j.pairs, voice: j.voice, sr: SR, kbps: KB };

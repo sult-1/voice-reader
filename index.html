@@ -419,25 +419,29 @@ async function convert(){if(running||!job)return;running=true;convStop=false;$('
   try{
     await iput('job',j);
     const sup=superMode();let eng=null,ew=null;
-    if(sup){$('cuTxt').textContent='سوبر تشارج: أشغّل محركات الصوت على كرت الشاشة…';try{eng=await gpuPool(2);ew=encWorker(SR,KB)}catch(e){console.warn('super charge off:',e);eng=null}}
+    if(sup){$('cuTxt').textContent='سوبر تشارج: أشغّل محركات الصوت على كرت الشاشة…';try{eng=await gpuPool(3);ew=encWorker(SR,KB)}catch(e){console.warn('super charge off:',e);eng=null}}
     if(!eng)eng=await kLoad();
     if(!window.lamejs)await loadScript(CDN+'lamejs/1.2.1/lame.min.js');
     if(eng.dev!=='gpu')$('cuEta').textContent='يشتغل على المعالج لأن ما فيه كرت شاشة متاح، فبيكون بطيء.';
     let enc=new lamejs.Mp3Encoder(1,SR,KB),bufs=[],fed=0,since=0,i=j.next;const t0=performance.now(),i0=i;
-    const cut=async next=>{if(ew)bufs.push(...(await ew.flush()));else{const d=enc.flush();if(d.length)bufs.push(new Uint8Array(d))}const bl=new Blob(bufs,{type:'audio/mpeg'});
-      j.parts.push(bl);j.partStart+=bl.size*8/(KB*1000);bufs=[];fed=0;since=0;j.next=next;enc=new lamejs.Mp3Encoder(1,SR,KB);await iput('job',j)};
+    /* saving goes on behind the work, so the chip is fed while the last part is written */
+    let saving=Promise.resolve();
+    const cut=async(next,wait)=>{if(ew)bufs.push(...(await ew.flush()));else{const d=enc.flush();if(d.length)bufs.push(new Uint8Array(d))}const bl=new Blob(bufs,{type:'audio/mpeg'});
+      j.parts.push(bl);j.partStart+=bl.size*8/(KB*1000);bufs=[];fed=0;since=0;j.next=next;enc=new lamejs.Mp3Encoder(1,SR,KB);
+      const snap=Object.assign({},j,{parts:j.parts.slice(),pairs:j.pairs.slice()});saving=saving.then(()=>iput('job',snap)).catch(e=>console.warn('save:',e));if(wait)await saving};
     /* The next piece is always started before the current one is encoded, so the graphics chip never waits between sentences. */
     function* units(from){for(let k=from;k<C.length;k++){const st=T.slice(C[k][0],C[k][1]);let ps=eng.dev==='gpu'&&gameMode()?pieces(st):[];if(ps.length<2)ps=[st];
       for(let m=0;m<ps.length;m++)yield {k,text:ps[m],last:m===ps.length-1}}}
-    /* Super charge: find how many engines the chip takes before it stops getting faster, and keep the smallest number that gives about 92% of the best speed. */
+    /* Super charge: add engines while each one still makes the work faster, and keep the fastest number (the chip is meant to run near full, 85-95%). */
     const ramp={at:performance.now()+20000,chars:0,rates:{},fixed:!eng.pool};
     const measure=async n=>{if(ramp.fixed)return;ramp.chars+=n;const now=performance.now();if(now<ramp.at)return;
       if(ramp.from===undefined){ramp.from=now;ramp.chars=0;ramp.at=now+60000;return}
       ramp.rates[eng.size]=ramp.chars/((now-ramp.from)/1000);const best=Math.max(...Object.values(ramp.rates)),prev=ramp.rates[eng.size-1];
-      if(prev!==undefined&&ramp.rates[eng.size]<prev*1.08){eng.drop();ramp.fixed=true}else if(eng.size<4){try{await eng.add()}catch(e){ramp.fixed=true}}else ramp.fixed=true;
-      if(ramp.fixed){const keep=Math.min(...Object.keys(ramp.rates).map(Number).filter(k=>ramp.rates[k]>=best*.92));while(eng.size>keep)eng.drop()}
+      if(prev!==undefined&&ramp.rates[eng.size]<prev*1.04){ramp.fixed=true}else if(eng.size<6){try{await eng.add()}catch(e){ramp.fixed=true}}else ramp.fixed=true;
+      if(ramp.fixed){const keep=Math.min(...Object.keys(ramp.rates).map(Number).filter(k=>ramp.rates[k]>=best*.97));while(eng.size>keep)eng.drop()}
       ramp.from=undefined;ramp.at=performance.now()+15000;ramp.chars=0};
-    const depth=()=>eng.pool?eng.size*2:1;
+    /* jobs waiting at each engine: a few seconds of work, so a busy page never lets the chip run dry */
+    const depth=()=>eng.pool?eng.size*6:1;
     const it=units(i),start=()=>{const x=it.next();return x.done?null:{u:x.value,pr:eng.run(x.value.text)}};
     const q=[],fill=()=>{while(q.length<depth()){const x=start();if(!x)break;q.push(x)}};fill();
     let acc=[],asr=24000,stopped=false,again=false;
@@ -455,11 +459,11 @@ async function convert(){if(running||!job)return;running=true;convStop=false;$('
       const done=i+1;setBar(done/C.length);$('cuTxt').textContent=`سجّلت ${ar(done)} من ${ar(C.length)} جملة`+(eng.pool?` · سوبر تشارج (${ar(eng.size)} محركات)`:'');
       if(done-i0>=5){const per=(performance.now()-t0)/1000/(done-i0);$('cuEta').textContent='باقي تقريباً '+hms(per*(C.length-done)+30)}
       /* switching super charge on or off while it converts: it stops at this sentence and goes on in the new mode */
-      if((convStop||superMode()!==sup)&&done<C.length){for(const x of q.splice(0))await x.pr.catch(()=>{});if(since)await cut(done);if(convStop)stopped=true;else again=true;break}}
-    if(eng.pool)eng.kill();if(ew)ew.kill();
+      if((convStop||superMode()!==sup)&&done<C.length){for(const x of q.splice(0))await x.pr.catch(()=>{});if(since)await cut(done,true);if(convStop)stopped=true;else again=true;break}}
+    await saving;if(eng.pool)eng.kill();if(ew)ew.kill();
     if(again){setTimeout(()=>{job=j;convert()},0);return}
     if(stopped){running=false;wake(false);cShow('cPick');checkResume();toast('وقّفته. اضغط "كمّله" متى ما بغيت ويكمّل من مكانه',6000);return}
-    if(since)await cut(C.length);
+    if(since)await cut(C.length,true);await saving;
     const meta={v:1,title:j.title,lang:'en',text:T,pages:j.pages,pairs:j.pairs,voice:j.voice,sr:SR,kbps:KB};
     const js=new TextEncoder().encode(JSON.stringify(meta)),head=new Uint8Array(8);head.set([86,82,66,49]);new DataView(head.buffer).setUint32(4,js.length,true);
     lastFile=new Blob([head,js,...j.parts],{type:'application/octet-stream'});lastName=j.title.replace(/[\\/:*?"<>|]+/g,' ').slice(0,80).trim()+'.vrbook';
