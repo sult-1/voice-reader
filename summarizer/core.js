@@ -4,8 +4,9 @@
 //
 // A "book" here is { n, texts: [page text], outline: [[level, title, page0]] }.
 
+// words_per_reply: about two thirds of a Gemini reply at most (Sultan, Dec 19: long replies froze Gemini; was 4300, near the max)
 export const CONFIG = {
-  words_per_reply: 4300, ratio: 0.30, dense_ratio: 0.38, light_ratio: 0.12,
+  words_per_reply: 3000, ratio: 0.30, dense_ratio: 0.38, light_ratio: 0.12,
   min_ratio: 0.10, max_ratio: 0.42, dense_min: 3.0,
 };
 
