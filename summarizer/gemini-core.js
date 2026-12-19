@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.2.0";
+  const VERSION = "3.2.1";
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   const sendEvt = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
 
@@ -194,7 +194,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   const freshChat = () => !realChat(location.pathname) && !$$("user-query").length && !responses().length;
   /** Open a new, empty chat with Gemini's button. `force` clicks even on an empty chat (to clear the input box). */
   async function newChat(force) {
-    if (!force && freshChat() && editor() && (!wantTemp() || tempState() === true)) return true;
+    if (!force && freshChat() && editor() && (!wantTemp() || tempState())) return true;
     const b = newChatButton();
     if (!b) return false;
     b.click();
@@ -206,46 +206,69 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   }
 
   // ------------------------------------------------- temporary chat --
-  // Each chat of a book is a Gemini "Temporary chat": it uses far less of the
-  // credit and doesn't pile up in his chat list. A chat writes 3 parts only, so
-  // nothing is lost by not keeping it. If the button can't be found the book
-  // goes on in a normal chat.
+  // Each chat of a book is a Gemini "Temporary chat" (the dotted circle with a
+  // pencil, top right): it uses far less of the credit and doesn't pile up in
+  // his chat list. A chat writes 3 parts only, so nothing is lost by not keeping
+  // it. The first message of a chat goes only once temporary mode is seen on;
+  // if the button can't be found he presses it once and the tool learns it.
   const wantTemp = () => GM_getValue("temp_chat", "1") !== "0";
-  const TEMP = /temporary|temp[-_ ]?chat|incognito|مؤقت|عابر|خفي/i;
-  const TEMP_ON = /(?:this is a |you'?re in a )?temporary chat\b.{0,80}(?:won'?t|will not|not)\b|won'?t (?:appear|be saved|show)|not (?:be )?saved (?:to|in) (?:your )?(?:history|activity)|لن (?:تظهر|يتم حفظ|تُحفظ)|ما (?:تنحفظ|تظهر)|محادثة (?:مؤقتة|عابرة)\s*$/i;
+  const TEMP = /temporary|temp[-_ ]?chat|incognito|ghost|dashed|dotted|مؤقت|عابر|مخفي|خفي|سري/i;
+  const TEMP_NOTE = /just stepping by|stepping by|temporary chat|temp chat|محادثة مؤقتة|محادثات مؤقتة|المحادثة المؤقتة|المحادثات المؤقتة|محادثة عابرة|المحادثة العابرة|دردشة مؤقتة/i;
+  const sigOf = (b) => ({ aria: b.getAttribute("aria-label") || "", tip: b.getAttribute("mattooltip") || b.getAttribute("data-tooltip") || "", tid: b.getAttribute("data-test-id") || "", icon: iconOf(b) });
+  const learned = () => { try { return JSON.parse(GM_getValue("temp_sig", "null")); } catch (e) { return null; } };
   function tempButton() {
     const all = $$("button, [role=button], a, [data-test-id]").filter((b) => outsideChat(b) && shown(b) && !NOT_PICKER.test(label(b))
       && !b.closest("conversations-list, [data-test-id*='conversation' i], [class*='conversation-item' i]") && !realChat((b.getAttribute("href") || "").split(/[?#]/)[0]));
+    const L = learned();
+    if (L) {
+      const hit = all.find((b) => { const g = sigOf(b); return (L.tid && g.tid === L.tid) || (L.aria && g.aria === L.aria) || (L.tip && g.tip === L.tip) || (L.icon && g.icon === L.icon && !g.aria === !L.aria); });
+      if (hit) return hit;
+    }
     const txt = (b) => { const t = (b.innerText || "").trim(); return t.length < 40 ? t : ""; };
     return all.find((b) => /temp(?:orary)?[-_]?chat|incognito/i.test((b.getAttribute("data-test-id") || "") + " " + (b.getAttribute("class") || ""))) ||
-      all.find((b) => TEMP.test(label(b) + " " + txt(b) + " " + iconOf(b)));
+      all.find((b) => TEMP.test(label(b) + " " + txt(b) + " " + iconOf(b) + " " + (b.getAttribute("data-test-id") || "")));
   }
-  /** true = on, false = off, null = can't tell. */
+  /** Gemini says on the page (not on a button or in a menu) that this is a temporary chat. */
+  function tempNotice() {
+    const w = document.createTreeWalker(document.body, 4 /* text */);
+    for (let n = w.nextNode(); n; n = w.nextNode()) {
+      if (!TEMP_NOTE.test(n.data)) continue;
+      const e = n.parentElement;
+      if (!e || e.closest("#bsum-panel, button, [role=button], a, nav, side-navigation, bard-sidenav, conversations-list, [role=navigation], [role=tooltip], mat-tooltip-component, .mat-mdc-tooltip, .cdk-overlay-container, user-query, model-response, rich-textarea")) continue;
+      if (shown(e)) return true;
+    }
+    return false;
+  }
+  /** true = on, false = off. */
   function tempState() {
     const b = tempButton();
     if (b) {
       const v = b.getAttribute("aria-pressed") || b.getAttribute("aria-checked") || b.getAttribute("aria-selected");
-      if (v === "true") return true;
-      if (/\b(?:active|selected|checked|pressed|is-on|enabled)\b/i.test(b.getAttribute("class") || "")) return true;
-      if (v === "false") return false;
+      if (v === "true" || /\b(?:active|selected|checked|pressed|is-on|enabled)\b/i.test(b.getAttribute("class") || "")) return true;
     }
-    if (pageLines().some((l) => l.length < 200 && TEMP_ON.test(l))) return true;
-    return b ? null : false;
+    return tempNotice();
   }
   let tempSaid = "";
-  /** Turn on Gemini's temporary chat in the empty chat just opened. */
+  /** Turn on Gemini's temporary chat in the empty chat just opened. true only when it is seen on. */
   async function tempOn() {
-    const now = tempState();
-    if (now === true) { tempSaid = "محادثة عابرة ✓"; return true; }
+    if (tempState()) { tempSaid = "محادثة عابرة ✓"; return true; }
     const b = tempButton();
-    if (!b) { tempSaid = "ما لقيت زر المحادثة العابرة، أكمّل بمحادثة عادية"; return false; }
+    if (!b) { tempSaid = "ما لقيت زر المحادثة العابرة"; return false; }
     b.click();
-    for (const w = waiter(8000); !w.over;) { await w.nap(500); if (editor() && !$$("user-query").length) break; }
+    for (const w = waiter(8000); !w.over;) { await w.nap(500); if (tempState() && editor()) break; }
     await sleep(1200);
-    const after = tempState();
-    tempSaid = after === false ? "ضغطت زر المحادثة العابرة بس ما تأكدت إنها اشتغلت" : "محادثة عابرة ✓";
-    return after !== false;
+    if (tempState()) { tempSaid = "محادثة عابرة ✓"; return true; }
+    tempSaid = "ضغطت زر المحادثة العابرة بس ما بيّن إنها اشتغلت";
+    return false;
   }
+  // When he presses the button himself, the tool remembers which one it is.
+  document.addEventListener("click", (e) => {
+    const b = e.target && e.target.closest && e.target.closest("button, [role=button], a");
+    if (!b || b.closest("#bsum-panel")) return;
+    if (!st || st.state !== "needtemp" || tempState()) return;   // learn only while waiting for him, and only the button that turns it on
+    const sig = sigOf(b);
+    (async () => { for (let i = 0; i < 20; i++) { await sleep(300); if (tempState()) { GM_setValue("temp_sig", JSON.stringify(sig)); tempSaid = "محادثة عابرة ✓ (حفظت الزر)"; return; } } })();
+  }, true);
   /** Go back to a chat by its link in Gemini's list (no reload). */
   async function goChat(path) {
     if (location.pathname === path) return true;
@@ -447,7 +470,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     return l;
   };
   let st = null;
-  const active = (s) => !!s && ["attach", "needfiles", "run", "limit", "retry", "paused"].includes(s.state);
+  const active = (s) => !!s && ["attach", "needfiles", "needtemp", "run", "limit", "retry", "paused"].includes(s.state);
   const idle = () => !active(st);
   function save(s) {
     if (!s || s !== st || !SLOT) return;
@@ -669,6 +692,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       if (st && (st.state === "limit" || st.state === "retry") && Date.now() >= st.until) await resume();
       else if (st && st.state === "run") await step();
       else if (st && st.state === "attach") await attachAgain();
+      else if (st && st.state === "needtemp") { if (tempReady(st) && freshChat()) { st.state = "attach"; st.tempMiss = 0; note("محادثة عابرة ✓ أكمّل"); save(st); await attachAgain(); } }
       else if (idle()) await nextWork();
     } catch (e) { note("خطأ: " + e.message); }
     finally { working = false; }
@@ -733,6 +757,13 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (realChat(s.chat)) return location.pathname === s.chat;
     return !!s.mark && $$("user-query").some((q) => keyOf(q.innerText).includes(s.mark));
   }
+  /** This chat may get its first message: temporary mode is on, or not wanted. */
+  const tempReady = (s) => !wantTemp() || s.tempSkip || tempState();
+  function needTemp(s) {
+    s.state = "needtemp";
+    note("ما قدرت أشغّل المحادثة العابرة لحالي. اضغط زرها فوق على اليمين (الدائرة المنقّطة اللي عليها قلم) مرة وحدة، وأحفظه وأكمّل.");
+    return save(s);
+  }
   /** Start this tab's missing parts again in a new chat (keeps every reply it has). */
   function again(s, why) {
     const got = allGot(s.id), a = s.from || 1, z = s.to || s.parts.length;
@@ -744,7 +775,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       return save(s);
     }
     Object.assign(s, { k, chatStart: k, redo: false, tries: {}, errs: {}, attachTries: 0, failSend: 0, failSince: null, busy: 0, busySince: null,
-      phase: "send", state: "attach", chat: "/app", started: false, until: null, attachedIn: null });
+      phase: "send", state: "attach", chat: "/app", started: false, until: null, attachedIn: null, tempSkip: false, tempMiss: 0 });
     note(why + ". أكمّل من الجزء " + k + " في محادثة جديدة");
     return save(s);
   }
@@ -805,6 +836,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (files) st.files = files.map((f) => f.name);
     st.state = "attach"; st.attachedIn = null; st.chat = "/app"; st.started = false; save(st); paint();
     if (!(await newChat(force))) { note("اضغط «محادثة جديدة» في جيميناي، والأداة تكمّل لحالها"); return save(st); }
+    if (!tempReady(st) && !(await tempOn())) return needTemp(st);
     await sleep(3000);   // let a new chat settle before adding files
     if (!(await strongModel(st))) return;   // pick the model before the files go in
     st.attachTries = (st.attachTries || 0) + 1;
@@ -840,6 +872,13 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         const lost = s.attachedIn !== LOAD || c > n || (s.countWith >= n ? c < n : boxSize() < (s.boxWith || 0) - 2);
         if (lost) { note("الملفات مو موجودة في مربع الكتابة. أرفقها من جديد"); save(s); return attachAgain(); }
         if (uploading()) { note("أنتظر الملفات تخلص رفع"); return save(s); }
+        if (!tempReady(s)) {
+          // temporary mode went off before the first message (say picking the model reset it): a fresh chat, a few times
+          s.tempMiss = (s.tempMiss || 0) + 1;
+          if (s.tempMiss >= 3) return needTemp(s);
+          note("المحادثة مو عابرة. أفتح محادثة عابرة جديدة"); save(s);
+          return attachAgain(true);
+        }
       }
       const h = hold();
       if (h && h.lane !== SLOT && h.until > Date.now() + 1000) return waitUntil(s, "limit", h.until, "التبويب الثاني وصل للحد" + (h.why ? ": " + h.why : ""));
@@ -853,7 +892,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         if (s.busy < 300 && Date.now() - s.busySince < 50 * 60000) { note("أنتظر الملفات تخلص رفع"); return save(s); }
       }
       if (sent === true) {
-        if (!s.started) Object.assign(s, { started: true, mark: keyOf(msg).slice(0, 60), chat: realChat(location.pathname) ? location.pathname : "temp" });
+        if (!s.started) Object.assign(s, { tempMiss: 0, started: true, mark: keyOf(msg).slice(0, 60), chat: realChat(location.pathname) ? location.pathname : "temp" });
         Object.assign(s, { phase: "wait", before, sentAt: Date.now(), idle: 0, quiet: 0, failSend: 0, failSince: null, attachTries: 0, busy: 0, busySince: null });
         note((s.redo ? "أرسلت طلب إعادة الجزء " : "أرسلت الجزء ") + s.k);
         return save(s);
@@ -981,7 +1020,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
           GM_setValue(laneKey(o.lane), JSON.stringify(Object.assign({}, o, { state: "moved", moves: (o.moves || 0) + 1, note: "كمّلها التبويب الثاني" })));
         }
         Object.assign(st, { lane: SLOT, from: left[0], to: z, k: left[0], chatStart: left[0], redo: false, tries: {}, errs: {}, restarts: 0, attachTries: 0, autoAgain: false,
-          failSend: 0, failSince: null, busy: 0, busySince: null, phase: "send", state: "attach", chat: "/app", started: false, until: null, attachedIn: null });
+          failSend: 0, failSince: null, busy: 0, busySince: null, phase: "send", state: "attach", chat: "/app", started: false, until: null, attachedIn: null, tempSkip: false, tempMiss: 0 });
         note(`آخذ الأجزاء ${left[0]} إلى ${z}…`);
         save(st); paint();
         if (SLOT === "b") {
@@ -1072,6 +1111,9 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     const otherLane = SLOT === "a" ? "b" : "a";
     if (st && (active(st) || st.state === "free") && staleOwner(ownerOf(otherLane))) line("عشان يخلص أسرع: افتح تبويب جيميناي ثاني من زر «افتح جيميناي» في صفحة المصنع.", "opacity:.75;margin-top:4px");
     if (st && (st.state === "limit" || st.state === "retry") && st.until) line("باقي " + left(st.until), "margin-top:4px;font-weight:bold");
+    if (st && st.state === "needtemp") {
+      body.appendChild(btn("كمّل بمحادثة عادية هالمرة", () => { claim(); st.tempSkip = true; st.state = "attach"; note("أكمّل بمحادثة عادية لهالأجزاء"); save(st); paint(); tick(); }));
+    }
     if (st && st.state === "needfiles") {
       line("أرفق الملفات بنفسك: اضغط + تحت مربع الكتابة ← «رفع ملفات»، وروح لمجلد المصنع ← «الأجزاء» ← «" + st.stem + "»، واختر هالملفات (" + st.files.length + "): " + st.files.map((f) => f.replace(/^.* - (\d+)\.txt$/i, "‎- $1.txt‎")).join("، ") + ". بعدين اضغط «رفعتها، ابدأ».", "margin-top:6px;opacity:.9");
       body.appendChild(btn("أرفقها لحالك مرة ثانية", () => { claim(); st.attachTries = 0; save(st); attachAgain().then(paint); }));

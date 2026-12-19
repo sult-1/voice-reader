@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261219b";
-import { marked } from "./vendor/marked.esm.js?v=20261219b";
-import * as core from "./core.js?v=20261219b";
-import { readBook } from "./pdftext.js?v=20261219b";
-import { findFigures } from "./figures.js?v=20261219b";
-import { buildPdf } from "./pdfbuild.js?v=20261219b";
-import { svgToPng } from "./mathsvg.js?v=20261219b";
-import * as tts from "./tts.js?v=20261219b";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261219b";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261219c";
+import { marked } from "./vendor/marked.esm.js?v=20261219c";
+import * as core from "./core.js?v=20261219c";
+import { readBook } from "./pdftext.js?v=20261219c";
+import { findFigures } from "./figures.js?v=20261219c";
+import { buildPdf } from "./pdfbuild.js?v=20261219c";
+import { svgToPng } from "./mathsvg.js?v=20261219c";
+import * as tts from "./tts.js?v=20261219c";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261219c";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261219b";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261219c";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
