@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.3.5";
+  const VERSION = "3.3.6";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -1423,6 +1423,18 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       typeText: (t) => typeText(t),
       grab: () => grabFile(responses()[responses().length - 1]),
       emptyBox: () => emptyBox([]),
+      perf: () => {
+        const t = (f) => { const a = performance.now(); let v; try { v = f(); } catch (e) { v = "err " + e.message; } return { ms: Math.round(performance.now() - a), v: typeof v === "string" ? v.length : (Array.isArray(v) ? v.length : !!v) }; };
+        const last = () => responses()[responses().length - 1];
+        const size = (k) => (GM_getValue(k, "") || "").length;
+        return {
+          nodes: document.getElementsByTagName("*").length, replies: responses().length,
+          bodyText: t(() => document.body.innerText), pageLines: t(() => pageLines()), notice: t(() => notice(last(), false)),
+          tempState: t(() => tempState()), tempButton: t(() => tempButton()), modelButton: t(() => modelButton()), busy: t(() => busy()),
+          copyButton: t(() => last() && copyButton(last())), lastText: t(() => last() ? last().innerText : ""), composer: t(() => composer()),
+          sizes: { lane_a: size("lane_a"), lane_b: size("lane_b"), book: size("book"), jobfiles: size("jobfiles"), progs: GM_listValues().filter((k) => k.startsWith("prog_")).map((k) => k + ":" + size(k)) },
+        };
+      },
     };
   }
   mount();
