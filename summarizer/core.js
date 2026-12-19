@@ -19,9 +19,14 @@ export const norm = (s) => (s || "").normalize("NFKC").toLowerCase().replace(/[^
 const WORD = /[\p{L}\p{M}]{2,}/gu;
 const MATHSPAN = /\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)/g;
 /** Words made of letters only, so equations and numbers don't count. */
+// In a summary an equation stands in for words: a display one counts as 8, an inline one as 2
+// (the book's own pages have no $ signs, so their counts don't change).
+const DISPLAYSPAN = /\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]/g;
 export function countWords(text) {
-  const m = (text || "").replace(MATHSPAN, " ").match(WORD);
-  return m ? m.length : 0;
+  const t = text || "";
+  const m = t.replace(MATHSPAN, " ").match(WORD);
+  const big = (t.match(DISPLAYSPAN) || []).length, small = (t.replace(DISPLAYSPAN, " ").match(MATHSPAN) || []).length;
+  return (m ? m.length : 0) + 8 * big + 2 * small;
 }
 
 export const HEAD = /\[\[\s*PART\s+(\d+)\s*\|\s*PAGES?\s*([^\]\s→]+?)\s*(?:→|->|[-–])\s*([^\]\s→]+?)\s*\]\]/gi;

@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.4.2";
+  const VERSION = "3.4.3";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -578,7 +578,15 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   // ----------------------------------------------------------- checking --
   const MATH = /\$\$[\s\S]+?\$\$|\$[^$\n]+?\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)/g;
   const WORD = /[\p{L}\p{M}]{2,}/gu;
-  const words = (t) => ((t || "").replace(MATH, " ").match(WORD) || []).length;
+  // An equation stands in for the words around it in a math book (Dec 19, book 19: a full reply
+  // with 78 display and 349 inline equations had only 812 plain words, 32% of its target), so a
+  // display equation counts as 8 words and an inline one as 2.
+  const DISPLAY = /\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]/g;
+  const words = (t) => {
+    t = t || "";
+    const big = (t.match(DISPLAY) || []).length, small = (t.replace(DISPLAY, " ").match(MATH) || []).length;
+    return (t.replace(MATH, " ").match(WORD) || []).length + 8 * big + 2 * small;
+  };
   const HEAD = /\[\[\s*PART\s+(\d+)\s*\|/i;
   const TAIL = /\[\[\s*END\s+PART\s+(\d+)\s*\|/i;
   const STOP = /\[\[\s*STOP/i;
