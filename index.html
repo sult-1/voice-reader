@@ -73,7 +73,7 @@ textarea{min-height:140px;resize:vertical;direction:ltr;text-align:left}
 </head>
 <body>
 <header class="top">
-  <h1>قارئي الصوتي <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.0</small></h1>
+  <h1>قارئي الصوتي <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.1</small></h1>
   <nav class="tabs" role="tablist">
     <button role="tab" id="tListen" aria-selected="true">🎧 استمع</button>
     <button role="tab" id="tConv" aria-selected="false">💻 حوّل كتاب</button>
@@ -435,10 +435,10 @@ async function convert(){if(running||!job)return;running=true;convStop=false;$('
     /* Super charge: add engines while each one still makes the work faster, and keep the fastest number (the chip is meant to run near full, 85-95%). */
     const ramp={at:performance.now()+20000,chars:0,rates:{},fixed:!eng.pool};
     const measure=async n=>{if(ramp.fixed)return;ramp.chars+=n;const now=performance.now();if(now<ramp.at)return;
-      if(ramp.from===undefined){ramp.from=now;ramp.chars=0;ramp.at=now+60000;return}
+      if(ramp.from===undefined){ramp.from=now;ramp.chars=0;ramp.at=now+90000;return}
       ramp.rates[eng.size]=ramp.chars/((now-ramp.from)/1000);const best=Math.max(...Object.values(ramp.rates)),prev=ramp.rates[eng.size-1];
-      if(prev!==undefined&&ramp.rates[eng.size]<prev*1.04){ramp.fixed=true}else if(eng.size<6){try{await eng.add()}catch(e){ramp.fixed=true}}else ramp.fixed=true;
-      if(ramp.fixed){const keep=Math.min(...Object.keys(ramp.rates).map(Number).filter(k=>ramp.rates[k]>=best*.97));while(eng.size>keep)eng.drop()}
+      if(prev!==undefined&&ramp.rates[eng.size]<prev*.97){ramp.fixed=true}else if(eng.size<6){try{await eng.add()}catch(e){ramp.fixed=true}}else ramp.fixed=true;
+      if(ramp.fixed){const keep=Math.max(...Object.keys(ramp.rates).map(Number).filter(k=>ramp.rates[k]>=best*.97));while(eng.size>keep)eng.drop()}
       ramp.from=undefined;ramp.at=performance.now()+15000;ramp.chars=0};
     /* jobs waiting at each engine: a few seconds of work, so a busy page never lets the chip run dry */
     const depth=()=>eng.pool?eng.size*6:1;

@@ -55,6 +55,14 @@ function pageHeading(ls) {
   for (const l of ls.slice(0, 4)) if (l.length < 60 && NOT_CONTENT.test(l)) return l;
   return null;
 }
+// A copyright / publishing page: © lines, "All rights reserved", ISBN, Library of Congress,
+// printing lines, reprint permissions. Two of these on one page is enough.
+const LEGAL = [/copyright\s*©|©\s*(?:19|20)\d\d|\(c\)\s*(?:19|20)\d\d|copyright\s+(?:19|20)\d\d/i, /all rights reserved/i, /\bisbn\b[\s:-]*(?:97[89])?[\d-]{9,}/i,
+  /library of congress|cataloging[- ]in[- ]publication|british library cataloguing/i, /printed in (?:the )?(?:united states|great britain|u\.?s\.?a|canada|china)/i,
+  /no part of this (?:book|publication) may be (?:reproduced|used)/i, /(?:grateful )?acknowledg(?:e)?ment is made|permission to reprint|reprinted (?:by|with) permission/i,
+  /first (?:edition|published)|\b10 9 8 7 6 5 4 3 2 1\b|\bebook isbn\b|jacket design|book design by|published by\b/i,
+  /جميع الحقوق محفوظة|حقوق الطبع|حقوق النشر|ردمك|الطبعة الأولى/];
+const legalPage = (t) => LEGAL.filter((rx) => rx.test(t)).length >= 2;
 const looksLike = (ls, rx, share) => ls.length >= 8 && ls.filter((l) => rx.test(l)).length >= share * ls.length;
 const cites = (ls) => ls.length >= 8 && ls.filter((l) => CITE.test(l)).length >= 0.4 * ls.length;
 
@@ -116,6 +124,7 @@ export function findNonContent(book, counts) {
   const BACKWORD = /notes|index|bibliograph|references|sources|reading|works cited|acknowledg|about the|credits|glossary|الهوامش|المراجع|الفهرس|المصادر/i;
   for (let p = 0; p < n; p++) {
     const h = pageHeading(ls[p]);
+    if (skip[p] === null && counts[p] < 700 && legalPage(book.texts[p] || "")) { skip[p] = "حقوق النشر"; continue; }
     if (h && skip[p] === null) {
       skip[p] = h;
       if (p >= 0.6 * n && BACKWORD.test(h)) back = back === null ? p : back;

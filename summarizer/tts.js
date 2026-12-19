@@ -235,16 +235,17 @@ export async function convert(j, { save, onStatus, shouldStop }) {
     ramp.chars += n;
     const now = performance.now();
     if (now < ramp.at) return;
-    if (ramp.from === undefined) { ramp.from = now; ramp.chars = 0; ramp.at = now + 60000; return; }
+    if (ramp.from === undefined) { ramp.from = now; ramp.chars = 0; ramp.at = now + 90000; return; }   // 90 s, so one slow minute doesn't decide
     ramp.rates[eng.size] = ramp.chars / ((now - ramp.from) / 1000);
     const best = Math.max(...Object.values(ramp.rates)), prev = ramp.rates[eng.size - 1];
-    if (prev !== undefined && ramp.rates[eng.size] < prev * 1.04) {
-      ramp.fixed = true;   // one more barely helped: stop adding
+    if (prev !== undefined && ramp.rates[eng.size] < prev * 0.97) {
+      ramp.fixed = true;   // one more made it slower: stop adding
     } else if (eng.size < MAX_ENG) {
       try { await eng.add(); } catch (e) { ramp.fixed = true; }   // no room on the chip for another
     } else ramp.fixed = true;
     if (ramp.fixed) {
-      const keep = Math.min(...Object.keys(ramp.rates).map(Number).filter((k) => ramp.rates[k] >= best * 0.97));   // the fastest count (a tie goes to fewer)
+      // the fastest count; a near tie goes to more engines, which keeps the chip busier and steadier
+      const keep = Math.max(...Object.keys(ramp.rates).map(Number).filter((k) => ramp.rates[k] >= best * 0.97));
       while (eng.size > keep) eng.drop();
     }
     ramp.from = undefined; ramp.at = performance.now() + 15000; ramp.chars = 0;   // let the new number settle, then measure again

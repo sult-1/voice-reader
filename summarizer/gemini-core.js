@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.3.9";
+  const VERSION = "3.4.0";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -943,6 +943,14 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   /** One file for this chat: just the pages of its parts, cut out of the book's
    *  files (less to upload, less for Gemini to read on every reply, one file to
    *  check). Split in two only when it would be too big for one file. */
+  // a copyright / publishing page (the same test as the factory's): never sent to Gemini,
+  // also for books planned before the factory learned to leave these out
+  const LEGAL = [/copyright\s*©|©\s*(?:19|20)\d\d|\(c\)\s*(?:19|20)\d\d|copyright\s+(?:19|20)\d\d/i, /all rights reserved/i, /\bisbn\b[\s:-]*(?:97[89])?[\d-]{9,}/i,
+    /library of congress|cataloging[- ]in[- ]publication|british library cataloguing/i, /printed in (?:the )?(?:united states|great britain|u\.?s\.?a|canada|china)/i,
+    /no part of this (?:book|publication) may be (?:reproduced|used)/i, /(?:grateful )?acknowledg(?:e)?ment is made|permission to reprint|reprinted (?:by|with) permission/i,
+    /first (?:edition|published)|\b10 9 8 7 6 5 4 3 2 1\b|\bebook isbn\b|jacket design|book design by|published by\b/i,
+    /جميع الحقوق محفوظة|حقوق الطبع|حقوق النشر|ردمك|الطبعة الأولى/];
+  const legalPage = (t) => (String(t).match(/[\p{L}]{2,}/gu) || []).length < 700 && LEGAL.filter((rx) => rx.test(t)).length >= 2;
   function chatFile(s, files) {
     if (!files || !files.length) return files;
     const a = s.parts[(s.chatStart || 1) - 1], z = s.parts[(s.to || s.parts.length) - 1];
@@ -950,7 +958,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     const from = a.pages[0], to = z.pages[1], pages = [];
     for (const f of files) for (const piece of String(f.text).split(/(?==== PAGE \d+ ===)/)) {
       const m = /^=== PAGE (\d+) ===/.exec(piece);
-      if (m && +m[1] >= from && +m[1] <= to) pages.push(piece.endsWith("\n") ? piece : piece + "\n");
+      if (m && +m[1] >= from && +m[1] <= to && !legalPage(piece)) pages.push(piece.endsWith("\n") ? piece : piece + "\n");
     }
     if (!pages.length) return chatFiles(s, files);
     const enc = new TextEncoder(), out = [];
