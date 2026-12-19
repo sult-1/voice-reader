@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.3.1";
+  const VERSION = "3.3.2";
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   const sendEvt = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
 
@@ -120,16 +120,29 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   // chats: tab 1 holds lane "a", tab 2 lane "b". A tab keeps its lane while it
   // writes a heartbeat; a lane whose heartbeat is older than 3 minutes is free
   // for another tab. A third tab does nothing.
+  // A closed tab frees its lane at once: it lets go when the page goes away,
+  // and every working tab holds a lock ("bsum-gemini-<tab>") that Chrome drops
+  // when the tab closes or dies, so a lane whose tab holds no lock is free.
   const LANES = ["a", "b"];
   const STALE = 3 * 60000;
-  const TAB = sessionStorage.getItem("bsum_tab") || Math.random().toString(36).slice(2);
+  let TAB = sessionStorage.getItem("bsum_tab") || Math.random().toString(36).slice(2);
   sessionStorage.setItem("bsum_tab", TAB);
   const ownerOf = (x) => { try { return JSON.parse(GM_getValue("owner_" + x, "null")); } catch (e) { return null; } };
-  const staleOwner = (o) => !o || Date.now() - o.t > STALE;
+  let liveLocks = null, liveAt = 0, lockSince = 0;   // the locks held in Gemini tabs now (null = can't tell)
+  async function lookLocks() {
+    try {
+      if (!navigator.locks || !navigator.locks.query) return;
+      const t = Date.now(), q = await navigator.locks.query();
+      liveLocks = new Set((q.held || []).map((l) => l.name)); liveAt = t;
+    } catch (e) { liveLocks = null; }
+  }
+  /** The tab that holds this lane is gone (closed, crashed, or reloaded as another tab). */
+  const goneTab = (o) => !!o && !!o.lk && o.tab !== TAB && !!liveLocks && o.since < liveAt && !liveLocks.has("bsum-gemini-" + o.tab);
+  const staleOwner = (o) => !o || Date.now() - o.t > STALE || goneTab(o);
   const laneNo = (x) => (x === "b" ? 2 : 1);
   let SLOT = null, slotAt = 0;
   const isOwner = () => !!SLOT && (ownerOf(SLOT) || {}).tab === TAB;
-  function claim() { if (!SLOT) return; GM_setValue("owner_" + SLOT, JSON.stringify({ tab: TAB, t: Date.now() })); GM_setValue("gem_beat", Date.now()); }
+  function claim() { if (!SLOT) return; GM_setValue("owner_" + SLOT, JSON.stringify({ tab: TAB, t: Date.now(), lk: lockSince ? 1 : 0, since: lockSince })); GM_setValue("gem_beat", Date.now()); }
   function heartbeat() {
     if (SLOT) {
       const o = ownerOf(SLOT);
@@ -784,6 +797,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   let working = false, busyFrom = 0;
   async function tick() {
     lastTick = Date.now();
+    await lookLocks();
     heartbeat();
     if (!isOwner()) return paint();
     // a step that hangs (a page that never answers) doesn't stop the tab for good
@@ -1335,8 +1349,20 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     // a pulse from the factory page: due waits run, and the work moves on even when Chrome slows this tab
     GM_addValueChangeListener("pulse", () => { fireDue(); if (Date.now() - lastTick > TICK_MS + 1000) tick(); });
     document.body.appendChild(box);
-    // a page that holds a lock is never frozen by Chrome while it sits in the background
-    try { if (navigator.locks) navigator.locks.request("bsum-gemini-" + TAB, () => new Promise(() => {})); } catch (e) { /* older Chrome */ }
+    // a page that holds a lock is never frozen by Chrome while it sits in the background,
+    // and the lock tells the other tabs this one is alive (Chrome drops it when the tab closes)
+    try {
+      if (navigator.locks) {
+        await lookLocks();
+        if (liveLocks && liveLocks.has("bsum-gemini-" + TAB)) {   // a duplicated tab copies the id: this one gets its own
+          TAB = Math.random().toString(36).slice(2); sessionStorage.setItem("bsum_tab", TAB);
+        }
+        navigator.locks.request("bsum-gemini-" + TAB, () => { lockSince = Date.now(); if (isOwner()) claim(); return new Promise(() => {}); });
+      }
+    } catch (e) { /* older Chrome */ }
+    // closing or reloading the tab lets go of its lane right away
+    W.addEventListener("pagehide", () => { try { if (SLOT && isOwner()) GM_deleteValue("owner_" + SLOT); } catch (e) { /* closing */ } });
+    await lookLocks();
     if (/bsum=/.test(location.hash)) history.replaceState(null, "", location.pathname + location.search);   // from older factory pages
     migrate();
     heartbeat(); paint();
