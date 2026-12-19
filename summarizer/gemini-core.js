@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.4.3";
+  const VERSION = "3.4.4";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -70,7 +70,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     });
     // new messages for a book already running (a new chat every few parts)
     document.addEventListener("bsum:parts", (e) => { GM_setValue("parts_upd", e.detail); });
-    document.addEventListener("bsum:pull", () => { for (const k of GM_listValues()) if (k.startsWith("prog_")) push(k.slice(5)); });
+    document.addEventListener("bsum:pull", () => { for (const k of GM_listValues()) if (k.startsWith("prog_")) push(k.slice(5)); sendEvt("bsum:paused", +GM_getValue("gem_pause", 0) > 0 ? "1" : "0"); });
     document.addEventListener("bsum:forget", (e) => { GM_deleteValue("prog_" + e.detail); });
     GM_addValueChangeListener("last", (name, old, val) => { if (val) push(String(val).split("|")[0]); });
     // how many Gemini tabs work now (up to two, each in its own chats)
@@ -90,7 +90,13 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     });
     // the Gemini panel's «بداية نظيفة» button asks the page to do it
     GM_addValueChangeListener("reset_req", (name, old, val) => { if (val) sendEvt("bsum:reset-req", String(val)); });
+    // «وقّف جيميناي مؤقتاً» on the factory page: both Gemini tabs finish the reply they are
+    // writing and send nothing more till he presses it again (he uses Gemini himself meanwhile)
+    document.addEventListener("bsum:pause", (e) => { GM_setValue("gem_pause", e.detail === "1" ? Date.now() : 0); });
+    const paused = () => sendEvt("bsum:paused", +GM_getValue("gem_pause", 0) > 0 ? "1" : "0");
+    GM_addValueChangeListener("gem_pause", paused);
     sendEvt("bsum:ready", VERSION);
+    paused();
     beat();
     return;
   }
@@ -823,6 +829,8 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
 
   // ------------------------------------------------------------- runner --
   let working = false, busyFrom = 0;
+  const gemPaused = () => +GM_getValue("gem_pause", 0) > 0;
+  GM_addValueChangeListener("gem_pause", () => { paint(); if (!gemPaused()) setTimeout(tick, 300); });
   async function tick() {
     lastTick = Date.now();
     await lookLocks();
@@ -837,6 +845,9 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       st = loadLane(SLOT);   // the other tab may have changed this lane (took its parts over)
       takePartsUpdate();
       dropOld();
+      // paused from the factory: a reply Gemini is writing is still taken (its credit is spent),
+      // nothing new goes out, and limit or retry waits just wait
+      if (gemPaused() && !(st && st.state === "run" && (st.phase === "wait" || st.phase === "copy"))) return;
       if (st && (st.state === "limit" || st.state === "retry") && Date.now() >= st.until) await resume();
       else if (st && st.state === "run") await step();
       else if (st && (st.state === "attach" || st.state === "needfiles")) { if (st.state === "needfiles") { st.state = "attach"; st.attachTries = 0; save(st); } await attachAgain(); }
@@ -1359,6 +1370,9 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       const done = Object.keys(allGot(st.id)).length;
       line(st.stem + ": خلص " + done + " من " + st.parts.length + " جزء" + (active(st) && st.from ? " (هالتبويب على الأجزاء " + st.from + " إلى " + st.to + ")" : "") + ". " + (st.note || msg || ""));
     } else line(msg || "ينتظر كتاب من صفحة «مصنع الكتب».");
+    if (gemPaused()) line(st && st.state === "run" && (st.phase === "wait" || st.phase === "copy")
+      ? "⏸ موقف مؤقتاً من صفحة المصنع. آخذ الرد اللي جيميناي يكتبه الحين، بعدين أوقف."
+      : "⏸ موقف مؤقتاً من صفحة المصنع. ما أرسل شيء لين ترجّعه من هناك.", "margin-top:4px;font-weight:bold;color:#ffd27a");
     if (st && st.noPicker && active(st)) line("ما شفت زر اختيار الموديل. تأكد إنه Neon أو Helium.", "margin-top:4px;color:#f6aea9");
     const otherLane = SLOT === "a" ? "b" : "a";
     if (st && (active(st) || st.state === "free") && staleOwner(ownerOf(otherLane))) line("عشان يخلص أسرع: افتح تبويب جيميناي ثاني من زر «افتح جيميناي» في صفحة المصنع.", "opacity:.75;margin-top:4px");

@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261219k";
-import { marked } from "./vendor/marked.esm.js?v=20261219k";
-import * as core from "./core.js?v=20261219k";
-import { readBook } from "./pdftext.js?v=20261219k";
-import { findFigures } from "./figures.js?v=20261219k";
-import { buildPdf } from "./pdfbuild.js?v=20261219k";
-import { svgToPng } from "./mathsvg.js?v=20261219k";
-import * as tts from "./tts.js?v=20261219k";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261219k";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261219l";
+import { marked } from "./vendor/marked.esm.js?v=20261219l";
+import * as core from "./core.js?v=20261219l";
+import { readBook } from "./pdftext.js?v=20261219l";
+import { findFigures } from "./figures.js?v=20261219l";
+import { buildPdf } from "./pdfbuild.js?v=20261219l";
+import { svgToPng } from "./mathsvg.js?v=20261219l";
+import * as tts from "./tts.js?v=20261219l";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261219l";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261219k";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261219l";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -184,6 +184,7 @@ function statusOf(b) {
       if (g.state === "limit") return { text: "خلص حد جيميناي. يكمّل لحاله بعد ", until: g.until, frac: got / n };
       if (g.state === "retry") return { text: "جيميناي علّق، يعيد المحاولة بعد ", until: g.until, frac: got / n };
       if (g.state === "needfiles") return { text: "جيميناي يرفع ملف الكتاب من جديد بنفسه…", cls: "" };
+      if (gemPaused && ["run", "attach", "limit", "retry"].includes(g.state)) return { text: "جيميناي موقف مؤقتاً منك. اضغط «رجّع جيميناي يشتغل» فوق.", cls: "bad", frac: got / n };
       if (g.state === "paused") return { text: "موقف في جيميناي. اضغط «كمّل» في لوحة الأداة هناك.", cls: "bad" };
       if (g.state === "run") return { text: `يلخّص في جيميناي: خلص ${got} من ${n} جزء`, frac: got / n };
       if (g.state === "attach") return { text: "يرفق ملفات الكتاب في محادثة جديدة…", frac: 0 };
@@ -347,6 +348,19 @@ document.addEventListener("bsum:beat", (e) => {
   beatAt = Date.now() - (+e.detail || 0);
   if (was !== geminiAlive()) { paintBridge(); paintSoon(); poke(); }
 });
+// «وقّف جيميناي مؤقتاً»: the Gemini tabs send nothing new till he presses it again (tool 3.4.4+)
+let gemPaused = false;
+document.addEventListener("bsum:paused", (e) => { gemPaused = e.detail === "1"; paintPause(); paintSoon(); });
+function paintPause() {
+  const b = $("pauseGemini");
+  b.classList.toggle("hide", FAKE || !bridge || older(bridge, "3.4.4"));
+  b.textContent = gemPaused ? "▶ رجّع جيميناي يشتغل" : "⏸ وقّف جيميناي مؤقتاً";
+  b.classList.toggle("primary", gemPaused);
+}
+$("pauseGemini").onclick = () => {
+  fire("bsum:pause", gemPaused ? "0" : "1");
+  say(gemPaused ? "رجّعت جيميناي. التبويبات تكمّل من نفس الجزء." : "وقّفت جيميناي مؤقتاً. التبويبات تخلص الرد اللي تكتبه الحين وما ترسل شيء بعده. الصوت يكمّل عادي.");
+};
 document.addEventListener("bsum:lanes", (e) => { const n = +e.detail; if (n !== gemTabs) { gemTabs = n; paintBridge(); } });
 document.addEventListener("bsum:progress", (e) => { try { onProgress(JSON.parse(e.detail)); } catch (err) { console.error(err); } });
 setInterval(paintBridge, 15000);
@@ -739,6 +753,7 @@ function startLanes() {
 function paintFactory() {
   $("startFactory").classList.toggle("hide", factoryOn);
   $("stopFactory").classList.toggle("hide", !factoryOn);
+  paintPause();
   $("factoryState").textContent = factoryOn ? "المصنع شغال. خلّ هالصفحة وتبويب جيميناي مفتوحين، والكمبيوتر ما ينام."
     : lanes ? "أوقّف بعد الخطوة الحالية…" : "المصنع واقف.";
   $("factoryState").className = factoryOn ? "ok" : "muted";
@@ -755,7 +770,7 @@ $("stopFactory").onclick = async () => {
   factoryOn = false;
   await kv("factory", false);
   wake(false); poke(); paintFactory();
-  say("وقّفت المصنع. اللي في جيميناي الحين يكمّل هناك لين يخلص الكتاب، ولما تشغّل المصنع يكمّل من مكانه.");
+  say("وقّفت المصنع: الصوت والكتب الجديدة وقفت. الكتاب اللي في جيميناي الحين يكمّل هناك، ولو تبي توقفه اضغط «وقّف جيميناي مؤقتاً».");
 };
 const audioModes = () => { $("game").checked = tts.gameMode(); $("superCharge").checked = tts.superMode(); };
 audioModes();
