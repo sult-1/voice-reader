@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.3.4";
+  const VERSION = "3.3.5";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -207,7 +207,12 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   function newChatButton() {
     const all = $$("[data-test-id], button, a, [role=button]").filter((b) => !b.closest("#bsum-panel, user-query, model-response"));
     const txt = (b) => { const t = (b.innerText || "").trim(); return t.length < 40 ? t : ""; };
+    // Gemini's "New chat" in the side list (href /app). The Gemini logo ("Gemini – new chat")
+    // does nothing inside a temporary chat, so it comes last.
+    const plain = (b) => /^(new chat|محادثة جديدة|دردشة جديدة)$/i.test((b.getAttribute("aria-label") || "").trim()) || /^(new chat|محادثة جديدة|دردشة جديدة)$/i.test(txt(b));
     return all.find((b) => /new[-_]?chat/i.test(b.getAttribute("data-test-id") || "")) ||
+      all.find((b) => plain(b) && shown(b)) || all.find(plain) ||
+      all.find((b) => NEWCHAT.test(label(b) + " " + txt(b)) && !/^gemini\b/i.test(label(b).trim())) ||
       all.find((b) => NEWCHAT.test(label(b) + " " + txt(b))) ||
       all.find((b) => b.tagName === "A" && /^(https:\/\/gemini\.google\.com)?\/app\/?$/.test(b.getAttribute("href") || ""));
   }
@@ -346,7 +351,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   // tool presses the file's download button and catches the file before it is
   // saved, so nothing lands in Downloads. If no file can be caught twice in a
   // book, that book goes on with the reply written in the chat.
-  const fileMode = () => GM_getValue("file_mode", "1") !== "0";
+  const fileMode = () => GM_getValue("file_mode", "0") === "1";   // off: on the real Gemini (Dec 19) the "file" came back as a code block in the chat, not a file
   const FILE_LINE = (k) => `اكتب الجزء ${k} كله في ملف Markdown واحد (.md) اسمه part-${k}.md، من أول سطر [[PART ${k} ...]] لآخر سطر، وفي المحادثة اكتب بس: تم.`;
   let grabbing = false, grabbed = null;
   const blobs = new Map();
@@ -432,6 +437,9 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       (b.closest("bard-mode-switcher, [class*='mode-switch' i], [class*='model-select' i], [class*='model-picker' i], [data-test-id*='mode-switch' i]") ? " mode-switch" : "");
     const short = (b) => { const t = txtOf(b); return t.length < 60 ? t : ""; };
     const named = (b) => MODEL_NAME.test(short(b)) || MODEL_NAME.test(b.getAttribute("aria-label") || "");
+    // Gemini's own picker, whatever it shows now ("Auto", "Neon", "Carbon"…)
+    const own = bs.find((b) => b.getAttribute("data-test-id") === "bard-mode-menu-button" || /mode picker/i.test(b.getAttribute("aria-label") || ""));
+    if (own) return own;
     return bs.find((b) => /mode[-_]?(menu|switch|picker|select)|model[-_]?(menu|switch|picker|select)/i.test(tag(b)) && named(b))
       || bs.find((b) => b.getAttribute("aria-haspopup") && MODEL_NAME.test(short(b)))
       || bs.find((b) => MODEL_NAME.test(short(b)) && composer() && composer().contains(b));
@@ -475,7 +483,8 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   async function strongModel(s) {
     let name = modelName();
     if (name == null) { await sleep(2000); name = modelName(); }
-    if (name == null || !KNOWN.test(name)) { s.noPicker = true; return true; }   // no picker, or it names no model we know: don't block
+    if (name == null) { s.noPicker = true; return true; }   // no picker at all: don't block
+    if (!KNOWN.test(name) && !modelButton().matches("[data-test-id='bard-mode-menu-button'], [aria-label*='mode picker' i]")) { s.noPicker = true; return true; }   // a button we only guessed at, naming no model we know
     s.noPicker = false;
     if (strongName(name)) { GM_setValue("strong_model", (STRONG.exec(name) || [""])[0].toLowerCase()); return true; }
     note("الموديل الحين «" + name.slice(0, 40) + "». أحوّله لـ Neon أو Helium"); paint();
