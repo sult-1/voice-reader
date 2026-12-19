@@ -18,7 +18,11 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.3.2";
+  const VERSION = "3.3.3";
+  // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
+  // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
+  // look like a third one. The tool runs only in the tab itself.
+  try { if (window.self !== window.top) return; } catch (e) { return; }
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   const sendEvt = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
 
@@ -239,6 +243,9 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       return outsideChat(b) && shown(b) && !NOT_PICKER.test(label(b)) && !EXIT.test(label(b) + " " + (b.getAttribute("data-test-id") || ""))
         && !NEWCHAT.test(label(b)) && !b.closest("conversations-list, [data-test-id*='conversation' i], [class*='conversation-item' i]") && !realChat((b.getAttribute("href") || "").split(/[?#]/)[0]);
     });
+    // Gemini's own: <temp-chat-button><button aria-label="Turn on temporary chat"> (icon gemini_chat_temp)
+    const own = all.find((b) => b.closest("temp-chat-button") || /gemini_chat_temp/.test(iconOf(b)) || /turn on temporary chat/i.test(label(b)));
+    if (own) return own;
     const L = learned();
     if (L) {
       const hit = all.find((b) => { const g = sigOf(b); return (L.tid && g.tid === L.tid) || (L.aria && g.aria === L.aria) || (L.tip && g.tip === L.tip) || (L.icon && g.icon === L.icon && !g.aria === !L.aria); });
@@ -252,7 +259,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   function tempNotice() {
     const w = document.createTreeWalker(document.body, 4 /* text */);
     for (let n = w.nextNode(); n; n = w.nextNode()) {
-      if (!TEMP_NOTE.test(n.data)) continue;
+      if (!TEMP_NOTE.test(n.data) || /\bturn (?:on|off)\b|تشغيل|إيقاف|ايقاف/i.test(n.data)) continue;   // a tooltip of the button isn't the notice
       const e = n.parentElement;
       if (!e || e.closest("#bsum-panel, button, [role=button], a, nav, side-navigation, bard-sidenav, conversations-list, [role=navigation], [role=tooltip], mat-tooltip-component, .mat-mdc-tooltip, .cdk-overlay-container, user-query, model-response, rich-textarea")) continue;
       if (shown(e)) return true;
@@ -761,7 +768,8 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (attachedCount(names) > 0 && !(await emptyBox(names))) return "wrong";
     const ways = [
       () => {
-        const inp = $$("input[type=file]").find((i) => !inHistory(i));
+        const ins = $$("input[type=file]").filter((i) => !inHistory(i));
+        const inp = ins.find((i) => /\.txt\b/i.test(i.getAttribute("accept") || "")) || ins.find((i) => !/^\s*image\/\*,\s*video\/\*\s*$/i.test(i.getAttribute("accept") || "")) || ins[0];
         if (!inp) return false;
         inp.files = dt().files;
         inp.dispatchEvent(new Event("change", { bubbles: true }));
