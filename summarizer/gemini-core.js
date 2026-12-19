@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.3.3";
+  const VERSION = "3.3.4";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -147,7 +147,10 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   let SLOT = null, slotAt = 0;
   const isOwner = () => !!SLOT && (ownerOf(SLOT) || {}).tab === TAB;
   function claim() { if (!SLOT) return; GM_setValue("owner_" + SLOT, JSON.stringify({ tab: TAB, t: Date.now(), lk: lockSince ? 1 : 0, since: lockSince })); GM_setValue("gem_beat", Date.now()); }
+  // A check tab (sessionStorage bsum_debug=1) never takes a lane: it only lets the steps be tried by hand.
+  const DEBUG = (() => { try { return sessionStorage.getItem("bsum_debug") === "1"; } catch (e) { return false; } })();
   function heartbeat() {
+    if (DEBUG) return;
     if (SLOT) {
       const o = ownerOf(SLOT);
       if (!o || o.tab === TAB || staleOwner(o)) return claim();
@@ -1395,5 +1398,22 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     GM_addValueChangeListener("job", () => { if (idle()) setTimeout(tick, 300); });
   }
   if (typeof window !== "undefined") window.__bsumTest = { parseReset, isLimit, LIMIT_PLAIN };
+  if (DEBUG) {
+    const desc = (b) => b ? { tag: b.tagName, aria: b.getAttribute("aria-label"), text: (b.innerText || "").trim().slice(0, 40), icon: iconOf(b), tid: b.getAttribute("data-test-id") } : null;
+    W.__bsum = {
+      version: VERSION,
+      look: () => ({ path: location.pathname, fresh: freshChat(), editor: !!editor(), temp: tempState(), tempBtn: desc(tempButton()), newChatBtn: desc(newChatButton()), model: modelName(), modelBtn: desc(modelButton()), queries: $$("user-query").length, replies: responses().length, tempSaid }),
+      newChat: (force) => newChat(force),
+      tempOn: () => tempOn(),
+      pickStrong: () => pickStrong(),
+      menu: () => menuItems().map((i) => txtOf(i).slice(0, 60)),
+      closeMenu: () => closeMenu(),
+      attach: (n) => attachFiles(Array.from({ length: n || 1 }, (_, i) => ({ name: "bsum check - " + (i + 1) + ".txt", text: "=== PAGE 1 ===\ncheck " + (i + 1) + "\n" }))),
+      count: (names) => attachedCount(names),
+      typeText: (t) => typeText(t),
+      grab: () => grabFile(responses()[responses().length - 1]),
+      emptyBox: () => emptyBox([]),
+    };
+  }
   mount();
 };
