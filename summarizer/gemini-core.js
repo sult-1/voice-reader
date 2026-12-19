@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.3.7";
+  const VERSION = "3.3.8";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -1429,6 +1429,18 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       typeText: (t) => typeText(t),
       grab: () => grabFile(responses()[responses().length - 1]),
       emptyBox: () => emptyBox([]),
+      state: () => {
+        const lane = (x) => { const l = loadLane(x); return l && { id: l.id, stem: l.stem, state: l.state, k: l.k, from: l.from, to: l.to, note: l.note, log: (l.log || []).slice(-8), stops: Object.entries(l.got || {}).filter(([, g]) => /\[\[\s*STOP/i.test(g.text || "")).map(([k, g]) => k + ": " + (/\[\[\s*STOP[\s\S]{0,300}/i.exec(g.text) || [""])[0]) }; };
+        let files = null; try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
+        let job = null; try { job = JSON.parse(GM_getValue("book", "null")); } catch (e) { job = null; }
+        return { a: lane("a"), b: lane("b"), book: job && { id: job.id, stem: job.stem, parts: (job.parts || []).length }, files: (files || []).map((f) => ({ name: f.name, len: f.text.length })) };
+      },
+      pages: (from, to) => {
+        let files = null; try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
+        const out = [];
+        for (const f of files || []) for (const piece of String(f.text).split(/(?==== PAGE \d+ ===)/)) { const m = /^=== PAGE (\d+) ===/.exec(piece); if (m && +m[1] >= from && +m[1] <= to) out.push(piece.slice(0, 600)); }
+        return out;
+      },
       perf: () => {
         const t = (f) => { const a = performance.now(); let v; try { v = f(); } catch (e) { v = "err " + e.message; } return { ms: Math.round(performance.now() - a), v: typeof v === "string" ? v.length : (Array.isArray(v) ? v.length : !!v) }; };
         const last = () => responses()[responses().length - 1];
