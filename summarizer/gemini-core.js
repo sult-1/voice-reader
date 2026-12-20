@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.4.7";
+  const VERSION = "3.4.8";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -996,7 +996,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (h) {
       const first = part.fresh && !s.started && s.k === (s.chatStart || 1);
       const why = "الجزء طويل ومليان معادلات، فاكتبه على ردين.";
-      m = first ? m + `\n\n${why} اكتب الحين ${halfLine(h)}. النص الثاني أطلبه منك بعده.`
+      m = first ? m.replace(/\n*اكتب الحين الجزء \d+ فقط\.?\s*$/, "") + `\n\n${why} اكتب الحين ${halfLine(h)} فقط. النص الثاني أطلبه منك بعده.`
         : s.redo ? `ردك على ${halfLine(h).split(":")[0]} طلع قصير أو ناقص. أعد كتابة ${halfLine(h)} كامل. نفس الشروط.`
         : h.n === 1 ? `اكتب ${halfLine(h)}. ${why} نفس الشروط.`
         : `اكتب الحين ${halfLine(h)}. كمّل من حيث وقفت بدون ما تعيد شيء. نفس الشروط.`;
