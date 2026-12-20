@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.4.6";
+  const VERSION = "3.4.7";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -430,17 +430,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   const outsideChat = (e) => !e.closest("#bsum-panel, user-query, model-response");
   const shown = (e) => typeof e.getClientRects !== "function" || e.getClientRects().length !== 0;
   const txtOf = (e) => (e.innerText || e.textContent || "").replace(/[ \t]+/g, " ").trim();
-  // The "Page Unresponsive" freeze (Dec 20): while a long reply full of equations streams in,
-  // Gemini builds its whole page again and again, and the browser lays out every equation of
-  // the reply each time (measured: blocks of 1, 2, 4, 8, then 19 seconds on one 64-equation
-  // reply; drawing the finished reply once took 0.87 s, of which 0.04 s was the math itself).
-  // So the browser draws only the paragraphs on screen: the rest of a reply waits until it
-  // is scrolled to. Nothing is lost: the tool takes the reply from Gemini's copy button.
-  const CV = document.createElement("style");
-  CV.textContent = "model-response .markdown > * { content-visibility: auto; contain-intrinsic-size: auto 60px; }";
-  if (GM_getValue("draw_all", "0") !== "1") (document.head || document.documentElement).appendChild(CV);
-  /** A reply's text as it reads on screen, all of it (the paragraphs off screen are drawn for this). */
-  const fullText = (r) => { if (!r) return ""; const was = CV.disabled; CV.disabled = true; const t = r.innerText || ""; CV.disabled = was; return t; };
+  const fullText = (r) => (r ? r.innerText || "" : "");
   /** The model's name as an item shows it: its first line, unless the name is further down. */
   // a narrow Gemini window shows the picker as "Gemini Neon" in two spans, read as "GeminiNeon" (Dec 20)
   const nameIn = (e) => { const t = txtOf(e).replace(/([a-z])([A-Z])/g, "$1 $2"), first = t.split("\n")[0].trim(); return MODEL_NAME.test(first) ? first : t.replace(/\s+/g, " "); };
@@ -607,6 +597,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   };
   const HEAD = /\[\[\s*PART\s+(\d+)\s*\|/i;
   const TAIL = /\[\[\s*END\s+PART\s+(\d+)\s*\|/i;
+  const HEAD_LINE = /\[\[\s*PART\s+\d+\s*\|[^\]]*\]\]/i, TAIL_LINE = /\[\[\s*END\s+PART\s+\d+\s*\|[^\]]*\]\]/i;
   const STOP = /\[\[\s*STOP/i;
   function judge(text, part) {
     const h = HEAD.exec(text || "");
@@ -965,8 +956,52 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   // part repeated it and every reply came out thin. Now the file holds just the part's pages.
   const CHAT_MAX = Math.max(1, +GM_getValue("chat_max", 1) || 1);
   const chunkSize = (parts) => (parts[0] && parts[0].fresh ? Math.min(CHAT_MAX, parts[0].chatParts || CHAT_MAX) : parts.length);
+  /** «Page Unresponsive» (Dec 20): while a long reply streams in, Gemini builds the whole reply
+   *  again with every piece that arrives, so the work grows with the square of its length and,
+   *  in a part dense with equations, blocks the page for 8, 19, then 27 seconds (measured on
+   *  book 30's part 14: 64 display equations, 22,000 letters). Drawing equations differently or
+   *  only on screen didn't help (the math itself was 4% of it). So a part that dense goes as two
+   *  replies in the same chat, each on half its pages and half its words. The summary keeps its
+   *  length; the tool joins the two halves into the part's one reply. */
+  const DENSE = 12;          // math symbols per 100 words of the book's text
+  const SPLIT_FROM = 1600;   // words: a dense part shorter than this goes in one reply
+  function halves(s, part) {
+    if (!part || !part.pages || !(part.target >= SPLIT_FROM) || GM_getValue("split_dense", "1") !== "1") return null;
+    const { map, sym } = bookPageStats(s && s.id);
+    const pgs = [];
+    for (let p = part.pages[0]; p <= part.pages[1]; p++) if ((map.get(p) || 0) > 20) pgs.push(p);
+    const w = pgs.reduce((a, p) => a + map.get(p), 0), m = pgs.reduce((a, p) => a + (sym.get(p) || 0), 0);
+    if (pgs.length < 6 || !w || 100 * m / w < DENSE) return null;
+    let acc = 0, cut = pgs[0];
+    for (const p of pgs) { acc += map.get(p); if (acc >= w / 2) { cut = p; break; } }
+    if (cut >= part.pages[1]) return null;
+    const tail = (/\[\[END PART \d+ \|[^\]]*\]\]/.exec(part.fresh || part.message || "") || [`[[END PART ${part.index} | NEXT PAGE ${part.pages[1] + 1}]]`])[0];
+    const half = Math.round(part.target * acc / w / 50) * 50;
+    return [
+      { index: part.index, n: 1, pages: [part.pages[0], cut], target: half, head: `[[PART ${part.index} | PAGES ${part.pages[0]}-${cut}]]`, tail: `[[END PART ${part.index} | NEXT PAGE ${cut + 1}]]` },
+      { index: part.index, n: 2, pages: [cut + 1, part.pages[1]], target: part.target - half, head: `[[PART ${part.index} | PAGES ${cut + 1}-${part.pages[1]}]]`, tail },
+    ];
+  }
+  /** The half of the part this chat writes now (null: the part goes in one reply). */
+  function halfNow(s, part) {
+    const hs = halves(s, part);
+    if (!hs) return null;
+    if (s.halfK !== s.k) Object.assign(s, { halfK: s.k, half: 1, halfGot: {} });
+    return hs[(s.half || 1) - 1];
+  }
+  const halfLine = (h) => `النص ${h.n === 1 ? "الأول" : "الثاني"} من الجزء ${h.index}: صفحات ${h.pages[0]}-${h.pages[1]}، حوالي ${h.target} كلمة. أول سطر ${h.head} وآخر سطر ${h.tail}`;
   function msgFor(s, part) {
+    const h = halfNow(s, part);
     let m = part.fresh && !s.started && s.k === (s.chatStart || 1) ? onlyParts(part.fresh, part.index, (s.to || part.index)) : s.redo ? part.redo : part.message;
+    if (h) {
+      const first = part.fresh && !s.started && s.k === (s.chatStart || 1);
+      const why = "الجزء طويل ومليان معادلات، فاكتبه على ردين.";
+      m = first ? m + `\n\n${why} اكتب الحين ${halfLine(h)}. النص الثاني أطلبه منك بعده.`
+        : s.redo ? `ردك على ${halfLine(h).split(":")[0]} طلع قصير أو ناقص. أعد كتابة ${halfLine(h)} كامل. نفس الشروط.`
+        : h.n === 1 ? `اكتب ${halfLine(h)}. ${why} نفس الشروط.`
+        : `اكتب الحين ${halfLine(h)}. كمّل من حيث وقفت بدون ما تعيد شيء. نفس الشروط.`;
+      part = h;
+    }
     m += lengthPlan(s, part);
     return fileMode() && !s.noFile ? m + "\n\n" + FILE_LINE(part.index) : m;
   }
@@ -981,19 +1016,25 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
    *  first replies 27-43%, redos 53-76%), but it keeps to a short number for each stretch
    *  of pages. So every message ends with the part cut into 4-8 stretches, each with its
    *  own words, in the same shares as the book's text. */
-  let pageWords = null;   // { id, map: page -> words of the book's text }
-  function bookPageWords(id) {
-    if (pageWords && pageWords.id === id) return pageWords.map;
+  let pageWords = null;   // { id, map: page -> words of the book's text, sym: page -> math symbols }
+  const MATH_SYM = new Set("=±√∫∑∏∂∞≈≠≤≥×÷→⇒∝′″αβγδεζηθικλμνξπρστυφχψωΓΔΘΛΞΠΣΦΨΩ²³⁴ⁿ₀₁₂");
+  function bookPageStats(id) {
+    if (pageWords && pageWords.id === id) return pageWords;
     let files = null;
     try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
-    const map = new Map();
+    const map = new Map(), sym = new Map();
     for (const f of files || []) for (const piece of String(f.text).split(/(?==== PAGE \d+ ===)/)) {
       const m = /^=== PAGE (\d+) ===/.exec(piece);
-      if (m && !legalPage(piece)) map.set(+m[1], (map.get(+m[1]) || 0) + words(piece.slice(m[0].length)));
+      if (!m || legalPage(piece)) continue;
+      const body = piece.slice(m[0].length);
+      let n = 0; for (const c of body) if (MATH_SYM.has(c)) n++;
+      map.set(+m[1], (map.get(+m[1]) || 0) + words(body));
+      sym.set(+m[1], (sym.get(+m[1]) || 0) + n);
     }
-    pageWords = { id, map };
-    return map;
+    pageWords = { id, map, sym };
+    return pageWords;
   }
+  const bookPageWords = (id) => bookPageStats(id).map;
   function lengthPlan(s, part) {
     if (!part || !part.pages || !(part.target > 0) || GM_getValue("length_plan", "1") !== "1") return "";
     const map = bookPageWords(s && s.id);
@@ -1219,8 +1260,9 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     }
     if (s.phase === "copy") {
       const r = responses()[s.before];
-      const text = captured != null ? captured : fullText(r);
-      const j = judge(text, part);
+      let text = captured != null ? captured : fullText(r);
+      const h = halfNow(s, part);
+      const j = judge(text, h || part);
       // Gemini refused ([[STOP ...]]): asking again in the same chat rarely helps, so start the book clean once
       if (!j.ok && STOP.test(text || "") && restartBook(s, j.problems.find((x) => x.startsWith("جيميناي وقف")) || "جيميناي وقف")) return;
       if (!j.ok) {
@@ -1228,21 +1270,40 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         if (n && n.kind === "limit") return onLimit(s, n.text);
         if (n && !HEAD.test(text)) return onError(s, n.text);
       }
-      const prev = s.got[s.k];
-      if (!prev || j.words > prev.words || j.ok) s.got[s.k] = { text, words: j.words, pct: j.pct, ok: j.ok, redo: !!s.redo };
-      s.log.push({ k: s.k, redo: !!s.redo, words: j.words, pct: j.pct, problems: j.problems });
+      const key = h ? s.k + "." + h.n : s.k;
+      const store = h ? (s.halfGot = s.halfGot || {}) : s.got;
+      const prev = store[h ? h.n : s.k];
+      if (!prev || j.words > prev.words || j.ok) store[h ? h.n : s.k] = { text, words: j.words, pct: j.pct, ok: j.ok, redo: !!s.redo };
+      s.log.push({ k: key, redo: !!s.redo, words: j.words, pct: j.pct, problems: j.problems });
       s.log = s.log.slice(-30);
       s.tries = s.tries || {};
+      const what = h ? `النص ${h.n === 1 ? "الأول" : "الثاني"} من الجزء ${s.k}` : "الجزء " + s.k;
       if (!j.ok) {
-        const n = s.tries[s.k] = (s.tries[s.k] || 0) + 1;
-        const best = s.got[s.k];
-        const usable = best && HEAD.test(best.text) && best.words >= part.target * 0.5;
+        const n = s.tries[key] = (s.tries[key] || 0) + 1;
+        const best = store[h ? h.n : s.k];
+        const usable = best && HEAD.test(best.text) && best.words >= (h || part).target * 0.5;
         if (n === 1 || (!usable && n < MAX_TRIES)) {
           Object.assign(s, { redo: true, phase: "send" });
-          note("الجزء " + s.k + ": " + j.problems.join("، ") + ". أطلب إعادته");
+          note(what + ": " + j.problems.join("، ") + ". أطلب إعادته");
           return save(s);
         }
-        if (!usable) return giveUp(s, `الجزء ${s.k} ما زبط بعد ${n} محاولات (${j.problems.join("، ")})`);
+        if (!usable) return giveUp(s, `${what} ما زبط بعد ${n} محاولات (${j.problems.join("، ")})`);
+      }
+      if (h && h.n === 1) {
+        // the first half is in: the second half goes next, in the same chat
+        Object.assign(s, { half: 2, redo: false, phase: "send" });
+        note(what + " وصل. أطلب النص الثاني");
+        return save(s);
+      }
+      if (h) {
+        // both halves in: one reply for the part, with the part's own first and last lines
+        const a = s.halfGot[1], b = s.halfGot[2];
+        const body1 = a.text.replace(HEAD_LINE, "").replace(TAIL_LINE, "").trim(), body2 = b.text.replace(HEAD_LINE, "").replace(TAIL_LINE, "").trim();
+        const hs = halves(s, part);
+        const joined = `[[PART ${part.index} | PAGES ${part.pages[0]}-${part.pages[1]}]]\n${body1}\n\n${body2}\n${hs[1].tail}`;
+        const jw = a.words + b.words;
+        s.got[s.k] = { text: joined, words: jw, pct: Math.round(100 * jw / Math.max(1, part.target)), ok: a.ok && b.ok, redo: !!(a.redo || b.redo), halves: true };
+        Object.assign(s, { halfK: null, half: 0, halfGot: {} });
       }
       if (s.k >= (s.to || s.parts.length)) {
         // this chat's parts are done; the next ones go in a new chat (here or in the other tab)
