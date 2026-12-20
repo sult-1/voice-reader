@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.4.4";
+  const VERSION = "3.4.5";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -431,7 +431,8 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   const shown = (e) => typeof e.getClientRects !== "function" || e.getClientRects().length !== 0;
   const txtOf = (e) => (e.innerText || e.textContent || "").replace(/[ \t]+/g, " ").trim();
   /** The model's name as an item shows it: its first line, unless the name is further down. */
-  const nameIn = (e) => { const t = txtOf(e), first = t.split("\n")[0].trim(); return MODEL_NAME.test(first) ? first : t.replace(/\s+/g, " "); };
+  // a narrow Gemini window shows the picker as "Gemini Neon" in two spans, read as "GeminiNeon" (Dec 20)
+  const nameIn = (e) => { const t = txtOf(e).replace(/([a-z])([A-Z])/g, "$1 $2"), first = t.split("\n")[0].trim(); return MODEL_NAME.test(first) ? first : t.replace(/\s+/g, " "); };
   /** Strong when the first model named is Neon or Helium (a description may mention another). */
   const strongName = (t) => { const m = /\b(neon|helium|hydrogen|flash)/i.exec(t || ""); return !!m && STRONG.test(m[1]); };
   /** Gemini's model picker (the button that shows the model's name). */
@@ -1522,7 +1523,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         if (!(await newChat(true))) return "no new chat";
         if (!tempReady(t) && !(await tempOn())) return "no temp";
         await sleep(3000);
-        if (!(await pickStrong())) return "no model";
+        if (!strongName(modelName()) && !(await pickStrong())) return "no model";
         await typeText(msg);
         if ((await attachFiles(files)) !== "ok") return "attach failed";
         for (let i = 0; i < 120 && uploading(); i++) await sleep(1000);
