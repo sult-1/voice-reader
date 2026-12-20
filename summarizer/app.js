@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261219l";
-import { marked } from "./vendor/marked.esm.js?v=20261219l";
-import * as core from "./core.js?v=20261219l";
-import { readBook } from "./pdftext.js?v=20261219l";
-import { findFigures } from "./figures.js?v=20261219l";
-import { buildPdf } from "./pdfbuild.js?v=20261219l";
-import { svgToPng } from "./mathsvg.js?v=20261219l";
-import * as tts from "./tts.js?v=20261219l";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261219l";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261220a";
+import { marked } from "./vendor/marked.esm.js?v=20261220a";
+import * as core from "./core.js?v=20261220a";
+import { readBook } from "./pdftext.js?v=20261220a";
+import { findFigures } from "./figures.js?v=20261220a";
+import { buildPdf } from "./pdfbuild.js?v=20261220a";
+import { svgToPng } from "./mathsvg.js?v=20261220a";
+import * as tts from "./tts.js?v=20261220a";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261220a";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261219l";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261220a";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -163,6 +163,63 @@ async function queue() {
 }
 
 const live = {};             // stem -> {text, frac}: what a lane is doing right now
+
+// ----------------------------------------------------------------- modes --
+// Each book goes one of three ways (core.MODES). He picks it per book; until he does, the
+// factory goes by its suggestion (page count and how much of the book is math).
+async function modeOf(stem) { const m = (await kv("modes").catch(() => null)) || {}; return core.MODES.includes(m[stem]) ? m[stem] : null; }
+async function rememberSuggestion(stem, stats) {
+  const all = (await kv("suggest").catch(() => null)) || {};
+  all[stem] = { ...stats, mode: core.suggestMode(stats) };
+  await kv("suggest", all);
+}
+/** The mode picker on a book's card: open while the book hasn't gone to Gemini yet, and after
+ *  it is done (a new mode then takes effect with «أعد التلخيص»). */
+function modeRow(b, modes, sugg) {
+  const s = b.s, sg = sugg[b.stem];
+  const now = s && s.mode ? s.mode : modes[b.stem] || (sg && sg.mode) || null;
+  const busy = s && ["gemini", "replies"].includes(s.status);
+  const sel = el("select", { disabled: !!busy });
+  const hint = sg ? `اقتراح المصنع: ${core.MODE_NAMES[sg.mode]} (${sg.pages} صفحة، ${sg.math}% رياضيات)` : "المصنع يقترح لما يقرأ الكتاب";
+  if (!now) sel.append(el("option", { value: "", textContent: "يختار لحاله لما يوصل دوره" }));
+  for (const m of core.MODES) sel.append(el("option", { value: m, textContent: core.MODE_NAMES[m] + (sg && sg.mode === m ? " ✓ المقترح" : ""), selected: m === now }));
+  sel.onchange = () => setMode(b, sel.value);
+  const done = s && ["built", "done"].includes(s.status) && modes[b.stem] && s.mode && modes[b.stem] !== s.mode;
+  return el("div", { className: "row muted", style: "margin-top:6px;gap:8px;align-items:center" }, el("span", { textContent: "الوضع:" }), sel,
+    el("span", { textContent: busy ? "(يشتغل الحين، ما يتغير)" : done ? "يطبق لما تضغط «أعد التلخيص»" : hint }));
+}
+async function setMode(b, mode) {
+  const all = (await kv("modes").catch(() => null)) || {};
+  if (mode) all[b.stem] = mode; else delete all[b.stem];
+  await kv("modes", all);
+  const s = await loadState(b.stem);
+  if (s && ["planned", "failed"].includes(s.status) && s.mode !== mode) {
+    // not in Gemini yet: plan it again with the new mode
+    await locked(async () => { try { await (await sub(root, WORK)).removeEntry(b.stem, { recursive: true }); } catch (e) { /* none */ } });
+    say(`«${b.stem}»: ${core.MODE_NAMES[mode]}. يخطط له من جديد بدوره.`);
+  } else if (s && ["built", "done"].includes(s.status)) say(`«${b.stem}»: ${core.MODE_NAMES[mode]}. اضغط «أعد التلخيص» عشان يطبق.`);
+  else say(`«${b.stem}»: ${core.MODE_NAMES[mode]}.`);
+  poke(); paintSoon();
+}
+/** Read the books still waiting and keep the factory's suggestion for each, so he sees it
+ *  before the book's turn. One book at a time, in the background. */
+let suggesting = false;
+async function suggestAhead() {
+  if (suggesting || !root) return;
+  suggesting = true;
+  try {
+    for (const b of await queue()) {
+      if (b.s) continue;
+      const have = (await kv("suggest").catch(() => null)) || {};
+      if (have[b.stem]) continue;
+      const pdf = await openPdf(await bookData(b.name));
+      const book = await readBook(pdf);
+      await pdf.destroy();
+      await rememberSuggestion(b.stem, core.bookStats(book, core.tocHeadings(book)));
+      paintSoon();
+    }
+  } catch (e) { console.error(e); } finally { suggesting = false; }
+}
 function setLive(stem, text, frac = null) { if (text == null) delete live[stem]; else live[stem] = { text, frac }; paintSoon(); }
 
 function countdown(until) {
@@ -204,6 +261,7 @@ async function paintQueue() {
   if (!root) return;
   const list = $("queue");
   const books = await queue();
+  const modes = (await kv("modes").catch(() => null)) || {}, sugg = (await kv("suggest").catch(() => null)) || {};
   list.replaceChildren();
   if (!books.length) { list.className = "muted"; list.textContent = `ما فيه كتب. حط ملفات PDF في مجلد «${IN}» (يبدأ اسم كل كتاب برقمه)، أو أضفها من فوق.`; return; }
   list.className = "";
@@ -213,7 +271,10 @@ async function paintQueue() {
     const line = el("div", { className: st.cls || "" }, st.text);
     if (st.until) { const c = el("span", { className: "count", textContent: countdown(st.until) }); c.dataset.until = st.until; line.append(c); }
     card.append(el("b", { textContent: b.stem }), line);
-    if (b.s && b.s.plan && b.s.status !== "done") card.append(el("div", { className: "muted", textContent: `${b.s.pages} صفحة، ${b.s.plan.length} ردود من جيميناي، الملخص حوالي ${core.fmt(b.s.total)} كلمة` }));
+    if (b.s && b.s.plan && b.s.status !== "done") card.append(el("div", { className: "muted", textContent: b.s.mode === "audio"
+      ? `${b.s.pages} صفحة، صوت مباشر بدون جيميناي، حوالي ${core.fmt(b.s.total)} كلمة`
+      : `${b.s.pages} صفحة، ${b.s.plan.length} ردود من جيميناي، ${b.s.mode === "full" ? "النسخة المبسطة" : "الملخص"} حوالي ${core.fmt(b.s.total)} كلمة` }));
+    card.append(modeRow(b, modes, sugg));
     if (st.frac != null) { const bar = el("div", { className: "bar" }, el("i")); bar.firstChild.style.width = Math.round(100 * st.frac) + "%"; card.append(bar); }
     const row = el("div", { className: "row" });
     const btn = (t, fn) => { const x = el("button", { textContent: t }); x.onclick = fn; row.append(x); };
@@ -224,6 +285,7 @@ async function paintQueue() {
     if (row.childElementCount) card.append(row);
     list.append(card);
   }
+  suggestAhead();
 }
 setInterval(() => { for (const c of document.querySelectorAll(".count[data-until]")) c.textContent = countdown(+c.dataset.until); }, 1000);
 
@@ -284,17 +346,26 @@ async function plan(b) {
   const book = await readBook(pdf, (i, n) => setLive(stem, `أقرأ الكتاب: صفحة ${i} من ${n}`, i / n));
   await pdf.destroy();
   const toc = core.tocHeadings(book);
-  const w = core.pageRatios(book, toc);
+  const stats = core.bookStats(book, toc);
+  const mode = (await modeOf(stem)) || core.suggestMode(stats);
+  await rememberSuggestion(stem, stats);
+  const w = core.pageRatios(book, toc, core.cfgFor(mode));
   const words = w.counts.reduce((a, c) => a + c, 0);
-  const s = { v: 2, stem, book: b.name, pages: book.n, created: Date.now(), got: {}, note: "" };
+  const s = { v: 2, stem, book: b.name, pages: book.n, created: Date.now(), got: {}, note: "", mode, stats };
   if (words < 300) Object.assign(s, { status: "failed", failedAt: "plan", note: "الكتاب صور بدون نص (مسحوب سكانر)، والأداة تحتاج نص" });
-  else {
-    const { plan: pl, total } = core.makePlan(book, toc, w);
+  else if (mode === "audio") {
+    // «صوت مباشر»: no Gemini; the book's own text goes to the PDF and the audio as it is
+    const { plan: pl, total } = core.makePlan(book, toc, w, 6000);
+    const dir = await workDir(stem);
+    await write(dir, REPLIES, core.directParts(book, toc, w.skip, pl));
+    Object.assign(s, { status: "replies", total, plan: pl, files: [], skipped: core.skippedRanges(w.skip).map(([a, c, why]) => [a + 1, c + 1, why]), job: null });
+  } else {
+    const { plan: pl, total } = core.makePlan(book, toc, w, core.cfgFor(mode).words_per_reply);
     const files = core.textFiles(book, toc, w.skip, stem);
     const dir = await workDir(stem);
     for (const f of files) await write(dir, f.name, f.text);
     Object.assign(s, {
-      status: "planned", total, plan: pl, msgs: core.messages(stem, pl, total, files.length), files: files.map((f) => f.name),
+      status: "planned", total, plan: pl, msgs: core.messages(stem, pl, total, files.length, core.cfgFor(mode), mode), files: files.map((f) => f.name),
       skipped: core.skippedRanges(w.skip).map(([a, c, why]) => [a + 1, c + 1, why]), job: null,
     });
   }
@@ -338,7 +409,7 @@ async function upgradeRunning() {
   for (const b of await queue()) {
     const s = b.s;
     if (!s || s.status !== "gemini" || !s.job || !s.plan || !s.msgs || (s.msgs[0] && s.msgs[0].fresh)) continue;
-    const msgs = core.messages(s.stem, s.plan, s.total, (s.files || []).length);
+    const msgs = core.messages(s.stem, s.plan, s.total, (s.files || []).length, core.cfgFor(s.mode), s.mode);
     await update(s.stem, (x) => { x.msgs = msgs; });
     fire("bsum:parts", { id: s.job, parts: msgs });
   }
@@ -378,7 +449,7 @@ async function sendToGemini(stem) {
   const files = [];
   for (const name of s.files) files.push({ name, text: await readText(dir, name) });
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const msgs = core.messages(stem, s.plan, s.total, s.files.length);   // always the current wording
+  const msgs = core.messages(stem, s.plan, s.total, s.files.length, core.cfgFor(s.mode), s.mode);   // always the current wording
   await update(stem, (x) => { Object.assign(x, { job: id, status: "gemini", got: {}, gem: { state: "queued", t: Date.now() }, note: "", msgs }); });
   fire("bsum:send", { id, stem, parts: msgs, files, created: Date.now(), auto: true });
 }
@@ -479,7 +550,7 @@ async function build(stem) {
   const pdf = await openPdf(await bookData(s.book || stem + ".pdf"));
   const book = await readBook(pdf, (i, n) => setLive(stem, "أبني الـPDF: أقرأ الكتاب…", i / n * 0.4));
   const toc = core.tocHeadings(book);
-  const w = core.pageRatios(book, toc);
+  const w = core.pageRatios(book, toc, core.cfgFor(s.mode));
   const found = core.resolvePages(core.splitReplies(text), book);
   const notes = core.checkParts(found, book, toc, w, stem + ".pdf");
   // one entry per planned part, missing ones say so in the PDF

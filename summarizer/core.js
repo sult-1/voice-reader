@@ -10,6 +10,21 @@ export const CONFIG = {
   min_ratio: 0.10, max_ratio: 0.42, dense_min: 3.0,
 };
 
+/** Three ways a book can go (Sultan, Dec 20), picked per book:
+ *  summary: Gemini summarizes to about 30% (long books);
+ *  full:    Gemini rewrites without cutting, about 88%, every proof and derivation kept (short, dense math books);
+ *  audio:   no Gemini, the book's own text, without contents, references, copyright pages or
+ *           running heads, goes straight to the PDF and the audio (short prose books). */
+export const MODES = ["summary", "full", "audio"];
+export const MODE_NAMES = { summary: "تلخيص (حوالي 30%)", full: "تبسيط بدون حذف (حوالي 88%)", audio: "صوت مباشر بدون جيميناي" };
+export const MODE_CFG = {
+  summary: CONFIG,
+  // Gemini's first reply in this mode came to about 1,450 words (Moitra, Dec 20), so its parts are smaller
+  full: { ...CONFIG, words_per_reply: 2000, ratio: 0.88, dense_ratio: 0.92, light_ratio: 0.45, min_ratio: 0.4, max_ratio: 0.97 },
+  audio: { ...CONFIG, ratio: 1, dense_ratio: 1, light_ratio: 1, min_ratio: 1, max_ratio: 1 },
+};
+export const cfgFor = (mode) => MODE_CFG[mode] || CONFIG;
+
 export const SHORT_SUFFIX = " Short";
 const B = "(?![\\p{L}\\p{N}_])";               // word end that also works for Arabic
 
@@ -314,6 +329,27 @@ export function pageRatios(book, toc, cfg = CONFIG) {
   return { ratios, kinds, counts, skip };
 }
 
+/** What the factory goes by when it suggests a mode: the book's own pages (no contents,
+ *  references or index), its words, and how much of it is math. */
+export function bookStats(book, toc) {
+  const w = pageRatios(book, toc);
+  let pages = 0, words = 0, mathPages = 0;
+  for (let p = 0; p < book.n; p++) {
+    if (w.skip[p] || w.counts[p] < 40) continue;
+    pages++; words += w.counts[p];
+    if (mathDensity(book.texts[p] || "", w.counts[p]) >= MATH_PAGE) mathPages++;
+  }
+  return { pages, words, math: pages ? Math.round(100 * mathPages / pages) : 0 };
+}
+// a page this full of symbols, equation lines and worked examples is a math page
+const MATH_PAGE = 6;
+export const SHORT_BOOK = 160;    // pages of material; longer books get summarized
+export const MATH_BOOK = 25;      // % of math pages that makes a book a math book
+export function suggestMode(st) {
+  if (!st || st.pages >= SHORT_BOOK) return "summary";
+  return st.math >= MATH_BOOK ? "full" : "audio";
+}
+
 // -------------------------------------------------------------------- plan --
 /** Cut the book into replies of about perReply summary words, at chapter or section starts. */
 export function makePlan(book, toc, weights, perReply = CONFIG.words_per_reply) {
@@ -399,7 +435,7 @@ export const RULES = String.raw`الشروط:
 - رقم الصفحة هو اللي في سطر === PAGE رقم ===.
 - لو ما قدرت تكمل، اكتب سطر واحد [[STOP: السبب]] بس.`;
 
-const SHORT_RULES = "نفس الشروط";
+const SAME_RULES = "نفس الشروط";
 
 export function partLine(p) {
   const first = `[[PART ${p.index} | PAGES ${p.start + 1}-${p.end + 1}]]`;
@@ -415,8 +451,15 @@ export function partLine(p) {
  *  files that hold the next parts' pages, and sends that part's "fresh" message. */
 export const CHAT_PARTS = 1;   // Dec 19: two parts' pages in one file made Gemini sum up both in the first reply
 
+// «تبسيط بدون حذف»: the same rules, but nothing is cut, and the audio can follow it
+export const FULL_RULES = String.raw`- هذا مو تلخيص: أعد كتابة صفحات الجزء كاملة بكلماتك وبنفس التفصيل تقريبًا. لا تحذف تعريف ولا مبرهنة ولا برهان ولا خطوة اشتقاق ولا مثال ولا خوارزمية، واختصر بس المقدمات والتاريخ.
+- الملف يُسمع بالصوت والمعادلات ما تنقرأ: بعد كل معادلة مهمة اكتب جملة قصيرة بالكلمات تقول وش تعني.`;
+export const rulesFor = (mode) => (mode === "full" ? RULES + "\n" + FULL_RULES : RULES);
+
 /** The messages the userscript sends, one per part, and a redo for each. */
-export function messages(stem, plan, total, nFiles, cfg = CONFIG) {
+export function messages(stem, plan, total, nFiles, cfg = CONFIG, mode = "summary") {
+  const RULES = rulesFor(mode);
+  const SHORT_RULES = mode === "full" ? "نفس الشروط، وبدون حذف: أعد كتابته كامل مو ملخص" : SAME_RULES;
   const first = [
     `الملفات المرفقة كتاب (${stem})، وكل صفحة تبدأ بسطر === PAGE رقمها ===.`,
     `لخّصه على ${plan.length} أجزاء، جزء في كل رد:`,
@@ -439,6 +482,89 @@ export function messages(stem, plan, total, nFiles, cfg = CONFIG) {
       redo: `ردك على الجزء ${p.index} طلع قصير أو ناقص. أعد كتابة ${partLine(p)} كامل، ولا تنزل عن ${min} كلمة. ${SHORT_RULES}.`,
     };
   });
+}
+
+// ------------------------------------------------------------ direct audio --
+const MD_SPECIAL = /([\\`*_[\]<>|$])/g;
+const escMd = (s) => s.replace(MD_SPECIAL, "\\$1").replace(/^(\s*)([#=+>-]|\d+[.)]\s)/, "$1\\$2");
+const ENDS = /[.!?:;"”’)\]]$/;
+/** Lines at the top or bottom of pages that are running heads or page numbers. */
+function runningLines(book, skip) {
+  // a running head is the same line on many pages' edges ("THE BOOK"), the same line on the
+  // pages of one chapter ("CHAPTER 7: SETTING EXPECTATIONS"), or a title with the page number
+  // in front or behind ("12 CHAPTER 2. NONNEGATIVE ..."); a chapter's own first line
+  // ("Chapter 3") is none of these
+  const key = (l) => norm(l.replace(/\d+/g, ""));
+  const exact = new Map(), loose = new Map();
+  const edges = (ls) => [...ls.slice(0, 2), ...ls.slice(-2)];
+  let pages = 0;
+  for (let p = 0; p < book.n; p++) {
+    if (skip[p]) continue;
+    pages++;
+    const es = edges(lines(book.texts[p])).filter((x) => x.length < 90);
+    for (const l of new Set(es.map(norm))) if (l) exact.set(l, (exact.get(l) || 0) + 1);
+    for (const l of new Set(es.map(key))) if (l) loose.set(l, (loose.get(l) || 0) + 1);
+  }
+  return (l) => {
+    const t = l.trim();
+    if (/^(?:page\s+)?(?:\d{1,4}|[ivxlc]{1,6})$/i.test(t)) return true;
+    if (t.length >= 90) return false;
+    const k = key(t);
+    return (exact.get(norm(t)) || 0) >= 3 || (loose.get(k) || 0) >= Math.max(4, 0.25 * pages)
+      || (/^\d{1,4}\s|\s\d{1,4}$/.test(t) && k.length >= 12 && (loose.get(k) || 0) >= 3);
+  };
+}
+/** «صوت مباشر»: the book's own text as Markdown parts, the way Gemini's replies would come,
+ *  so the same PDF and audio steps take it. Pages that aren't the material are left out,
+ *  running heads and page numbers go, lines join into paragraphs, the outline's headings
+ *  become Markdown headings, and a figure's caption gets its [FIGURE n] marker. */
+export function directParts(book, toc, skip, plan) {
+  const running = runningLines(book, skip);
+  const heads = new Map();
+  for (const [lvl, t, pg] of toc) { if (!heads.has(pg)) heads.set(pg, []); heads.get(pg).push([lvl, t]); }
+  const parts = [];
+  for (const pl of plan) {
+    const out = [];
+    let para = "";
+    const flush = () => { if (para.trim()) out.push(escMd(para.trim())); para = ""; };
+    for (let p = pl.start; p <= pl.end; p++) {
+      if (skip[p]) continue;
+      let ls = lines(book.texts[p]);
+      // running heads and page numbers sit at the page's edges
+      for (let k = 0; k < 2 && ls.length && running(ls[0]); k++) ls = ls.slice(1);
+      for (let k = 0; k < 2 && ls.length && running(ls[ls.length - 1]); k++) ls = ls.slice(0, -1);
+      // each outline heading goes where its line is on the page (or on top, if no line matches)
+      const lens = ls.map((l) => l.length).sort((a, b) => a - b);
+      const full = lens.length ? lens[Math.floor(lens.length * 0.7)] : 60;
+      const items = ls.slice();
+      const top = [];
+      let from = 0;
+      for (const [lvl, t] of heads.get(p) || []) {
+        const k = norm(t), h = { h: "#".repeat(Math.min(3, Math.max(1, lvl))) + " " + t.replace(/[#*_`]/g, "").trim() };
+        const i = items.findIndex((l, j) => j >= from && typeof l === "string" && l.length < 120 && (() => { const n = norm(l); return n && (n === k || (k.length > 6 && n.length > 3 && (k.endsWith(n) || n.endsWith(k) || n.startsWith(k)))); })());
+        if (i >= 0) { items[i] = h; from = i + 1; } else top.push(h);
+      }
+      const seq = [...top, ...items];
+      for (let i = 0; i < seq.length; i++) {
+        const l = seq[i];
+        if (typeof l !== "string") { flush(); out.push(l.h); continue; }
+        // a short line with no full stop between paragraphs is a subheading: a paragraph of its own
+        // (at a page's top it is a heading even after a sentence cut by the page break: "Chapter 2")
+        const short = l.length < full * 0.6 && l.length < 70 && !ENDS.test(l) && /^[\p{Lu}\d“"]/u.test(l) && typeof seq[i + 1] === "string" && /^[\p{Lu}\d“"]/u.test(seq[i + 1]);
+        if (short && (!para || i < 2)) { flush(); out.push(escMd(l)); continue; }
+        const cap = /^(?:figure|fig\.)\s*(\d+(?:[.\-]\d+)*)/i.exec(l);
+        if (cap) { flush(); out.push(`[FIGURE ${cap[1]}]`); }
+        if (para.endsWith("-") && /^[a-z]/.test(l)) para = para.slice(0, -1) + l;
+        else para += (para ? " " : "") + l;
+        // a short line that ends a sentence ends its paragraph
+        if (ENDS.test(l) && l.length < full * 0.8) flush();
+      }
+    }
+    flush();
+    const text = out.join("\n\n");
+    parts.push(`[[PART ${pl.index} | PAGES ${pl.start + 1}-${pl.end + 1}]]\n${text}\n${pl.finished ? `[[END PART ${pl.index} | BOOK FINISHED]]` : `[[END PART ${pl.index} | NEXT PAGE ${pl.end + 2}]]`}`);
+  }
+  return parts.join("\n\n") + "\n";
 }
 
 // ----------------------------------------------------------------- replies --

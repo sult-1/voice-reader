@@ -19,6 +19,7 @@ a{color:var(--acc)}
 .panel{background:var(--paper);border-radius:16px;padding:16px}
 button,.btn{font:inherit;font-size:16px;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;padding:0 16px;display:inline-flex;align-items:center;justify-content:center;gap:6px}
 button:disabled{opacity:.45;cursor:default}
+select{font:inherit;font-size:15px;min-height:40px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 8px;max-width:100%}
 .btn{text-decoration:none}
 .primary{background:var(--acc);color:var(--bg);border-color:var(--acc);font-weight:700}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
@@ -38,13 +39,13 @@ ol{margin:6px 0;padding-inline-start:22px}
 .test{background:#fff3cd;color:#5c4400;border-radius:10px;padding:6px 10px;font-size:14px}
 </style>
 <script>if(!window.crossOriginIsolated&&'serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('../coi.js').then(r=>{if(sessionStorage.getItem('coi'))return;sessionStorage.setItem('coi','1');if(navigator.serviceWorker.controller)location.reload();else navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload())}).catch(()=>{})}</script>
-<script src="vendor/pdf-lib.min.js?v=20261219l"></script>
-<script src="vendor/fontkit.umd.min.js?v=20261219l"></script>
+<script src="vendor/pdf-lib.min.js?v=20261220a"></script>
+<script src="vendor/fontkit.umd.min.js?v=20261220a"></script>
 </head>
 <body>
 <div id="loadFail" class="panel hide" style="background:#fde8e8;color:#7a1010;margin:12px auto;max-width:780px"></div>
 <div class="top">
-  <h1>مصنع الكتب <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.4</small></h1>
+  <h1>مصنع الكتب <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.5</small></h1>
   <a href="../">← القارئ الصوتي</a>
 </div>
 <div class="wrap">
@@ -120,6 +121,6 @@ addEventListener('error',function(e){window.__bsumFail(e.error||e.message)});
 addEventListener('unhandledrejection',function(e){window.__bsumFail(e.reason)});
 setTimeout(function(){if(!window.__bsumOK)window.__bsumFail('ما اشتغل الكود بعد 20 ثانية')},20000);
 </script>
-<script type="module">import("./app.js?v=20261219l").catch(function(e){window.__bsumFail(e)})</script>
+<script type="module">import("./app.js?v=20261220a").catch(function(e){window.__bsumFail(e)})</script>
 </body>
 </html>
