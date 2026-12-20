@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.4.5";
+  const VERSION = "3.4.6";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -430,6 +430,17 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   const outsideChat = (e) => !e.closest("#bsum-panel, user-query, model-response");
   const shown = (e) => typeof e.getClientRects !== "function" || e.getClientRects().length !== 0;
   const txtOf = (e) => (e.innerText || e.textContent || "").replace(/[ \t]+/g, " ").trim();
+  // The "Page Unresponsive" freeze (Dec 20): while a long reply full of equations streams in,
+  // Gemini builds its whole page again and again, and the browser lays out every equation of
+  // the reply each time (measured: blocks of 1, 2, 4, 8, then 19 seconds on one 64-equation
+  // reply; drawing the finished reply once took 0.87 s, of which 0.04 s was the math itself).
+  // So the browser draws only the paragraphs on screen: the rest of a reply waits until it
+  // is scrolled to. Nothing is lost: the tool takes the reply from Gemini's copy button.
+  const CV = document.createElement("style");
+  CV.textContent = "model-response .markdown > * { content-visibility: auto; contain-intrinsic-size: auto 60px; }";
+  if (GM_getValue("draw_all", "0") !== "1") (document.head || document.documentElement).appendChild(CV);
+  /** A reply's text as it reads on screen, all of it (the paragraphs off screen are drawn for this). */
+  const fullText = (r) => { if (!r) return ""; const was = CV.disabled; CV.disabled = true; const t = r.innerText || ""; CV.disabled = was; return t; };
   /** The model's name as an item shows it: its first line, unless the name is further down. */
   // a narrow Gemini window shows the picker as "Gemini Neon" in two spans, read as "GeminiNeon" (Dec 20)
   const nameIn = (e) => { const t = txtOf(e).replace(/([a-z])([A-Z])/g, "$1 $2"), first = t.split("\n")[0].trim(); return MODEL_NAME.test(first) ? first : t.replace(/\s+/g, " "); };
@@ -537,7 +548,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
    *  that were already there when the message went out don't count unless
    *  `loose` (a send that fails). */
   function notice(resp, loose) {
-    const own = resp ? (resp.innerText || "").trim() : "";
+    const own = resp ? (resp.textContent || "").replace(/\s+/g, " ").trim() : "";
     const seen = new Set((st && st.seen) || []);
     const cb = loose && composer() ? composer().innerText || "" : "";
     const fresh = pageLines().filter((l) => !seen.has(l) || (loose && cb.includes(l)));
@@ -1196,7 +1207,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         if (++s.quiet < 3) return save(s);
         const n = notice(r, false);
         if (n && n.kind === "limit") return onLimit(s, n.text);
-        if (n || (r.innerText || "").trim().length < 200) return onError(s, n ? n.text : "رد فاضي");
+        if (n || fullText(r).trim().length < 200) return onError(s, n ? n.text : "رد فاضي");
         s.phase = "copy";                       // a reply without a copy button: read it as it shows
         return save(s);
       }
@@ -1208,7 +1219,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     }
     if (s.phase === "copy") {
       const r = responses()[s.before];
-      const text = captured != null ? captured : (r ? r.innerText : "");
+      const text = captured != null ? captured : fullText(r);
       const j = judge(text, part);
       // Gemini refused ([[STOP ...]]): asking again in the same chat rarely helps, so start the book clean once
       if (!j.ok && STOP.test(text || "") && restartBook(s, j.problems.find((x) => x.startsWith("جيميناي وقف")) || "جيميناي وقف")) return;
@@ -1327,7 +1338,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       const b = copyButton(rs[i]);
       captured = null;
       if (b) { b.click(); await sleep(1500); }
-      const text = captured != null ? captured : rs[i].innerText;
+      const text = captured != null ? captured : fullText(rs[i]);
       const h = HEAD.exec(text);
       if (h) got[+h[1]] = { text, words: words(text) };
     }
@@ -1530,7 +1541,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         await sleep(2000);
         return { sent: await typeAndSend(msg), model: modelName(), temp: tempState() };
       },
-      last: () => { const r = responses()[responses().length - 1]; const t = r ? r.innerText : ""; return { busy: !!busy(), words: words(t), head: HEAD.test(t), tail: TAIL.test(t), start: t.slice(0, 200), end: t.slice(-300) }; },
+      last: () => { const r = responses()[responses().length - 1]; const t = fullText(r); return { busy: !!busy(), words: words(t), head: HEAD.test(t), tail: TAIL.test(t), start: t.slice(0, 200), end: t.slice(-300) }; },
       state: () => {
         const lane = (x) => { const l = loadLane(x); return l && { id: l.id, stem: l.stem, state: l.state, k: l.k, from: l.from, to: l.to, note: l.note, log: (l.log || []).slice(-8), stops: Object.entries(l.got || {}).filter(([, g]) => /\[\[\s*STOP/i.test(g.text || "")).map(([k, g]) => k + ": " + (/\[\[\s*STOP[\s\S]{0,300}/i.exec(g.text) || [""])[0]) }; };
         let files = null; try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
