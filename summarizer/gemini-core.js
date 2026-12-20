@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.4.8";
+  const VERSION = "3.4.9";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -1598,6 +1598,18 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         if (!strongName(modelName()) && !(await pickStrong())) return "no model";
         await typeText(msg);
         if ((await attachFiles(files)) !== "ok") return "attach failed";
+        for (let i = 0; i < 120 && uploading(); i++) await sleep(1000);
+        await sleep(2000);
+        return { sent: await typeAndSend(msg), model: modelName(), temp: tempState() };
+      },
+      // any text file and message, as a lane would send them (to try a new kind of message)
+      trialText: async (name, text, msg) => {
+        if (!(await newChat(true))) return "no new chat";
+        if (!tempState() && !(await tempOn())) return "no temp";
+        await sleep(3000);
+        if (!strongName(modelName()) && !(await pickStrong())) return "no model";
+        await typeText(msg);
+        if ((await attachFiles([{ name, text }])) !== "ok") return "attach failed";
         for (let i = 0; i < 120 && uploading(); i++) await sleep(1000);
         await sleep(2000);
         return { sent: await typeAndSend(msg), model: modelName(), temp: tempState() };
