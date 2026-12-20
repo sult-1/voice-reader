@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261220a";
-import { marked } from "./vendor/marked.esm.js?v=20261220a";
-import * as core from "./core.js?v=20261220a";
-import { readBook } from "./pdftext.js?v=20261220a";
-import { findFigures } from "./figures.js?v=20261220a";
-import { buildPdf } from "./pdfbuild.js?v=20261220a";
-import { svgToPng } from "./mathsvg.js?v=20261220a";
-import * as tts from "./tts.js?v=20261220a";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261220a";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261220b";
+import { marked } from "./vendor/marked.esm.js?v=20261220b";
+import * as core from "./core.js?v=20261220b";
+import { readBook } from "./pdftext.js?v=20261220b";
+import { findFigures } from "./figures.js?v=20261220b";
+import { buildPdf } from "./pdfbuild.js?v=20261220b";
+import { svgToPng } from "./mathsvg.js?v=20261220b";
+import * as tts from "./tts.js?v=20261220b";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261220b";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261220a";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261220b";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -177,7 +177,8 @@ async function rememberSuggestion(stem, stats) {
  *  it is done (a new mode then takes effect with «أعد التلخيص»). */
 function modeRow(b, modes, sugg) {
   const s = b.s, sg = sugg[b.stem];
-  const now = s && s.mode ? s.mode : modes[b.stem] || (sg && sg.mode) || null;
+  // a book planned before the modes existed was a summary
+  const now = s && s.status !== "failed" ? s.mode || "summary" : modes[b.stem] || (sg && sg.mode) || null;
   const busy = s && ["gemini", "replies"].includes(s.status);
   const sel = el("select", { disabled: !!busy });
   const hint = sg ? `اقتراح المصنع: ${core.MODE_NAMES[sg.mode]} (${sg.pages} صفحة، ${sg.math}% رياضيات)` : "المصنع يقترح لما يقرأ الكتاب";
