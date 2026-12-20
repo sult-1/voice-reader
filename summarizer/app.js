@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261220c";
-import { marked } from "./vendor/marked.esm.js?v=20261220c";
-import * as core from "./core.js?v=20261220c";
-import { readBook } from "./pdftext.js?v=20261220c";
-import { findFigures } from "./figures.js?v=20261220c";
-import { buildPdf } from "./pdfbuild.js?v=20261220c";
-import { svgToPng } from "./mathsvg.js?v=20261220c";
-import * as tts from "./tts.js?v=20261220c";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261220c";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261220d";
+import { marked } from "./vendor/marked.esm.js?v=20261220d";
+import * as core from "./core.js?v=20261220d";
+import { readBook } from "./pdftext.js?v=20261220d";
+import { findFigures } from "./figures.js?v=20261220d";
+import { buildPdf } from "./pdfbuild.js?v=20261220d";
+import { svgToPng } from "./mathsvg.js?v=20261220d";
+import * as tts from "./tts.js?v=20261220d";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261220d";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261220c";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261220d";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -267,7 +267,11 @@ async function paintQueue() {
   list.replaceChildren();
   if (!books.length) { list.className = "muted"; list.textContent = `ما فيه كتب. حط ملفات PDF في مجلد «${IN}» (يبدأ اسم كل كتاب برقمه)، أو أضفها من فوق.`; return; }
   list.className = "";
+  // «أخفِ الكتب اللي خلصت»: a long queue is mostly finished books
+  const hide = $("hideDone").checked, done = books.filter((b) => b.s && b.s.status === "done").length;
+  $("hideDoneLabel").textContent = `أخفِ الكتب اللي خلصت (${done})`;
   for (const b of books) {
+    if (hide && b.s && b.s.status === "done") continue;
     const st = statusOf(b);
     const card = el("div", { className: "book" });
     const line = el("div", { className: st.cls || "" }, st.text);
@@ -290,6 +294,22 @@ async function paintQueue() {
   suggestAhead();
 }
 setInterval(() => { for (const c of document.querySelectorAll(".count[data-until]")) c.textContent = countdown(+c.dataset.until); }, 1000);
+$("hideDone").checked = localStorage.getItem("bsum_hide_done") === "1";
+$("hideDone").onchange = () => { localStorage.setItem("bsum_hide_done", $("hideDone").checked ? "1" : "0"); paintSoon(); };
+
+// ↑ and ↓ at the page's corner, like Gemini's arrow to the end of a chat: each shows only where it helps
+let jumpFrame = 0;
+function paintJump() {
+  jumpFrame = 0;
+  const below = document.documentElement.scrollHeight - innerHeight - scrollY;
+  $("toTop").classList.toggle("hide", scrollY < 300);
+  $("toBottom").classList.toggle("hide", below < 300);
+}
+addEventListener("scroll", () => { if (!jumpFrame) jumpFrame = requestAnimationFrame(paintJump); }, { passive: true });
+addEventListener("resize", () => { if (!jumpFrame) jumpFrame = requestAnimationFrame(paintJump); });
+new ResizeObserver(() => { if (!jumpFrame) jumpFrame = requestAnimationFrame(paintJump); }).observe(document.body);
+$("toTop").onclick = () => scrollTo({ top: 0, behavior: "smooth" });
+$("toBottom").onclick = () => scrollTo({ top: document.documentElement.scrollHeight, behavior: "smooth" });
 
 async function openSummary(stem) {
   const f = await read(await sub(root, FINAL), stem + core.SHORT_SUFFIX + ".pdf");

@@ -19,6 +19,8 @@ a{color:var(--acc)}
 .panel{background:var(--paper);border-radius:16px;padding:16px}
 button,.btn{font:inherit;font-size:16px;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;padding:0 16px;display:inline-flex;align-items:center;justify-content:center;gap:6px}
 button:disabled{opacity:.45;cursor:default}
+.jump{position:fixed;left:16px;bottom:16px;display:flex;flex-direction:column;gap:10px;z-index:50}
+.jump button{width:48px;min-height:48px;padding:0;border-radius:50%;font-size:22px;background:var(--paper);box-shadow:0 2px 10px rgba(0,0,0,.25)}
 select{font:inherit;font-size:15px;min-height:40px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 8px;max-width:100%}
 .btn{text-decoration:none}
 .primary{background:var(--acc);color:var(--bg);border-color:var(--acc);font-weight:700}
@@ -39,13 +41,13 @@ ol{margin:6px 0;padding-inline-start:22px}
 .test{background:#fff3cd;color:#5c4400;border-radius:10px;padding:6px 10px;font-size:14px}
 </style>
 <script>if(!window.crossOriginIsolated&&'serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('../coi.js').then(r=>{if(sessionStorage.getItem('coi'))return;sessionStorage.setItem('coi','1');if(navigator.serviceWorker.controller)location.reload();else navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload())}).catch(()=>{})}</script>
-<script src="vendor/pdf-lib.min.js?v=20261220c"></script>
-<script src="vendor/fontkit.umd.min.js?v=20261220c"></script>
+<script src="vendor/pdf-lib.min.js?v=20261220d"></script>
+<script src="vendor/fontkit.umd.min.js?v=20261220d"></script>
 </head>
 <body>
 <div id="loadFail" class="panel hide" style="background:#fde8e8;color:#7a1010;margin:12px auto;max-width:780px"></div>
 <div class="top">
-  <h1>مصنع الكتب <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.5</small></h1>
+  <h1>مصنع الكتب <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.6</small></h1>
   <a href="../">← القارئ الصوتي</a>
 </div>
 <div class="wrap">
@@ -101,9 +103,11 @@ ol{margin:6px 0;padding-inline-start:22px}
   <section class="panel hide" id="queuePanel">
     <h2>الطابور</h2>
     <div class="muted">بترتيب الرقم اللي في أول اسم الكتاب. كل كتاب يطلع في «الكتب النهائية»: الملخص PDF وتحته على طول ملف الصوت بنفس الاسم.</div>
+    <label class="row muted"><input type="checkbox" id="hideDone"> <span id="hideDoneLabel">أخفِ الكتب اللي خلصت</span></label>
     <div id="queue" class="muted">…</div>
   </section>
 
+  <div class="jump"><button id="toTop" class="hide" title="لأول الصفحة" aria-label="لأول الصفحة">↑</button><button id="toBottom" class="hide" title="لآخر الصفحة" aria-label="لآخر الصفحة">↓</button></div>
   <section class="panel hide" id="pastePanel">
     <h2>الصق ردود جيميناي يدوياً: <span id="pasteFor"></span></h2>
     <div class="muted">إذا الأداة ما رجّعت الردود: في جيميناي اضغط «انسخ الردود» من لوحة الأداة، والصقها هنا.</div>
@@ -121,6 +125,6 @@ addEventListener('error',function(e){window.__bsumFail(e.error||e.message)});
 addEventListener('unhandledrejection',function(e){window.__bsumFail(e.reason)});
 setTimeout(function(){if(!window.__bsumOK)window.__bsumFail('ما اشتغل الكود بعد 20 ثانية')},20000);
 </script>
-<script type="module">import("./app.js?v=20261220c").catch(function(e){window.__bsumFail(e)})</script>
+<script type="module">import("./app.js?v=20261220d").catch(function(e){window.__bsumFail(e)})</script>
 </body>
 </html>
