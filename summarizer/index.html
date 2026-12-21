@@ -39,15 +39,17 @@ textarea{width:100%;min-height:140px;font:14px/1.4 monospace;border-radius:10px;
 ol{margin:6px 0;padding-inline-start:22px}
 .count{font-weight:700}
 .test{background:#fff3cd;color:#5c4400;border-radius:10px;padding:6px 10px;font-size:14px}
+.meter{font-size:12px;font-variant-numeric:tabular-nums}
+.meter .spark{letter-spacing:1px;font-family:monospace}
 </style>
 <script>if(!window.crossOriginIsolated&&'serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('../coi.js').then(r=>{if(sessionStorage.getItem('coi'))return;sessionStorage.setItem('coi','1');if(navigator.serviceWorker.controller)location.reload();else navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload())}).catch(()=>{})}</script>
-<script src="vendor/pdf-lib.min.js?v=20261220d"></script>
-<script src="vendor/fontkit.umd.min.js?v=20261220d"></script>
+<script src="vendor/pdf-lib.min.js?v=20261221a"></script>
+<script src="vendor/fontkit.umd.min.js?v=20261221a"></script>
 </head>
 <body>
 <div id="loadFail" class="panel hide" style="background:#fde8e8;color:#7a1010;margin:12px auto;max-width:780px"></div>
 <div class="top">
-  <h1>مصنع الكتب <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.6</small></h1>
+  <h1>مصنع الكتب <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.7</small></h1>
   <a href="../">← القارئ الصوتي</a>
 </div>
 <div class="wrap">
@@ -95,6 +97,7 @@ ol{margin:6px 0;padding-inline-start:22px}
     </div>
     <label class="row muted"><input type="checkbox" id="game"> وضع الألعاب للصوت (أسرع، وشغّال من البداية)</label>
     <label class="row muted"><input type="checkbox" id="superCharge"> ⚡ سوبر تشارج للصوت (لما تكون نايم أو بعيد عن الكمبيوتر: يشغّل كرت الشاشة قريب من طاقته الكاملة بدون توقف. يطفي وضع الألعاب)</label>
+    <div id="meter" class="muted meter hide"></div>
     <div class="drop" id="drop" style="margin-top:10px">أضف كتب: اضغط هنا واختر ملفات PDF، أو اسحبها هنا. تنحط في مجلد «الكتب» (أو حطها هناك بنفسك).</div>
     <input type="file" id="bookInput" accept="application/pdf,.pdf" multiple class="hide">
     <div id="log" class="muted"></div>
@@ -125,6 +128,6 @@ addEventListener('error',function(e){window.__bsumFail(e.error||e.message)});
 addEventListener('unhandledrejection',function(e){window.__bsumFail(e.reason)});
 setTimeout(function(){if(!window.__bsumOK)window.__bsumFail('ما اشتغل الكود بعد 20 ثانية')},20000);
 </script>
-<script type="module">import("./app.js?v=20261220d").catch(function(e){window.__bsumFail(e)})</script>
+<script type="module">import("./app.js?v=20261221a").catch(function(e){window.__bsumFail(e)})</script>
 </body>
 </html>

@@ -57,7 +57,7 @@ async function outlineOf(pdf) {
 }
 
 /** Read the whole book. onPage(i, n) reports progress. */
-export async function readBook(pdf, onPage) {
+export async function readBook(pdf, onPage, { textOnly = false } = {}) {
   const n = pdf.numPages;
   const texts = [], boxes = [], sizes = [];
   for (let i = 1; i <= n; i++) {
@@ -66,10 +66,11 @@ export async function readBook(pdf, onPage) {
     const tc = await page.getTextContent();
     const ls = textLines(tc.items, vp.height);
     texts.push(ls.map((l) => l.text).join("\n"));
-    boxes.push(ls);
+    boxes.push(textOnly ? [] : ls);   // the queue's suggestion needs the words only, not where each line sits
     sizes.push([vp.width, vp.height]);
     page.cleanup();
     if (onPage && (i % 5 === 0 || i === n)) await onPage(i, n);
+    if (textOnly && i % 10 === 0) await new Promise((r) => setTimeout(r, 30));   // in the background: leave room for the rest of the page
   }
   return { n, texts, boxes, sizes, outline: await outlineOf(pdf) };
 }

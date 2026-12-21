@@ -113,16 +113,19 @@ async function gpuPool(size) {
     kill: () => { for (const w of ws.splice(0)) w.kill(); },
   };
 }
-/** mp3 encoding in its own worker, so the page keeps up with several engines. */
+/** mp3 encoding in its own worker, so the page keeps up with several engines. The worker
+ *  also turns the engines' 24k sound into 22050 (that work used to sit on the page itself). */
 function encWorker(sr, kb) {
   const src = `importScripts("${CDN}lamejs/1.2.1/lame.min.js");let enc=new lamejs.Mp3Encoder(1,${sr},${kb});
-onmessage=e=>{const m=e.data;if(m.type==='enc'){const out=[];for(let k=0;k<m.s16.length;k+=1152){const d=enc.encodeBuffer(m.s16.subarray(k,k+1152));if(d.length)out.push(new Uint8Array(d))}postMessage({type:'data',out})}
+const rs=(src,asr)=>{const q=asr/${sr},n=Math.floor(src.length/q),s16=new Int16Array(n);for(let k=0;k<n;k++){const y=k*q,a=y|0,f=y-a;let x=src[a]*(1-f)+(a+1<src.length?src[a+1]:0)*f;x=x>1?1:x<-1?-1:(x||0);s16[k]=x<0?x*32768:x*32767}return s16};
+onmessage=e=>{const m=e.data;if(m.type==='enc'){const s16=m.pcm?rs(m.pcm,m.sr):m.s16;const out=[];for(let k=0;k<s16.length;k+=1152){const d=enc.encodeBuffer(s16.subarray(k,k+1152));if(d.length)out.push(new Uint8Array(d))}postMessage({type:'data',out})}
   else if(m.type==='flush'){const d=enc.flush();postMessage({type:'flushed',out:d.length?[new Uint8Array(d)]:[]});enc=new lamejs.Mp3Encoder(1,${sr},${kb})}};`;
   const w = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
   const got = [], flushes = [];
   w.onmessage = (e) => { got.push(...e.data.out); if (e.data.type === "flushed") { const f = flushes.shift(); const all = got.splice(0); if (f) f(all); } };
   return {
     enc: (s16) => w.postMessage({ type: "enc", s16 }, [s16.buffer]),
+    encPcm: (pcm, rate) => w.postMessage({ type: "enc", pcm, sr: rate }, [pcm.buffer]),
     flush: () => new Promise((r) => { flushes.push(r); w.postMessage({ type: "flush" }); }),
     kill: () => w.terminate(),
   };
@@ -190,6 +193,20 @@ function pieces(t) {
 /** Hand the main thread back for a moment (not a timer, so a tab behind a game isn't slowed). */
 const tick = () => new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); });
 
+/** What the audio is doing now, for the factory page's meter: engines, and characters a
+ *  second over each 10 seconds of the last few minutes. */
+export const stats = { on: false, engines: 0, dev: "", rates: [], since: 0, chars: 0 };
+function statChars(n) {
+  const now = performance.now();
+  if (!stats.since) stats.since = now;
+  stats.chars += n;
+  if (now - stats.since >= 10000) {
+    stats.rates.push(Math.round(stats.chars / ((now - stats.since) / 1000)));
+    if (stats.rates.length > 30) stats.rates.shift();
+    stats.since = now; stats.chars = 0;
+  }
+}
+
 /** A new audio job for one summary. */
 export function newJob(stem, title, text, pages) {
   return { stem, title, text, pages, voice: VOICE, parts: [], pairs: [], partStart: 0, next: 0, total: chunk(text).length };
@@ -198,14 +215,21 @@ export function newJob(stem, title, text, pages) {
 /** Record the job's text to mp3 and return the .vrbook blob. Saves the job
  *  (with the audio so far) every 150 sentences through save(), so a reload
  *  carries on from there. Returns null if stopped. */
-export async function convert(j, { save, onStatus, shouldStop }) {
+export async function convert(j, { save, onStatus, shouldStop, putPart, getPart }) {
   const T = j.text, C = chunk(T);
+  // the audio so far: each piece kept under its own key and written once (with putPart);
+  // a job from before that carries its pieces inside itself, and moves them out now
+  let parts = [];
+  if (putPart) {
+    if (j.parts && j.parts.length) { for (let n = 0; n < j.parts.length; n++) parts.push(await putPart(n, j.parts[n])); j.nparts = parts.length; j.parts = []; await save(Object.assign({}, j, { pairs: j.pairs.slice() })); }
+    else for (let n = 0; n < (j.nparts || 0); n++) { const b = await getPart(n); if (!b) throw new Error("audio piece " + n + " missing"); parts.push(b); }
+  } else parts = j.parts;
   onLoadMsg = (m) => onStatus(m, j.next / C.length);
   onStatus("أجهّز الصوت الطبيعي…", j.next / C.length);
   let eng = null, ew = null;
   if (superMode()) {
     onStatus("سوبر تشارج: أشغّل محركات الصوت على كرت الشاشة…", j.next / C.length);
-    try { eng = await gpuPool(3); ew = encWorker(SR, KB); } catch (e) { console.warn("super charge off:", e); eng = null; }
+    try { eng = await gpuPool(2); ew = encWorker(SR, KB); } catch (e) { console.warn("super charge off:", e); eng = null; }
   }
   if (!eng) eng = await kLoad();
   if (!window.lamejs) await loadScript(CDN + "lamejs/1.2.1/lame.min.js");
@@ -219,16 +243,27 @@ export async function convert(j, { save, onStatus, shouldStop }) {
     if (ew) bufs.push(...(await ew.flush()));
     else { const d = enc.flush(); if (d.length) bufs.push(new Uint8Array(d)); }
     const bl = new Blob(bufs, { type: "audio/mpeg" });
-    j.parts.push(bl); j.partStart += bl.size * 8 / (KB * 1000);
+    j.partStart += bl.size * 8 / (KB * 1000);
     bufs = []; fed = 0; since = 0; j.next = next;
     enc = new window.lamejs.Mp3Encoder(1, SR, KB);
-    const snap = Object.assign({}, j, { parts: j.parts.slice(), pairs: j.pairs.slice() });
-    saving = saving.then(() => save(snap)).catch((e) => console.warn("save:", e));
+    if (putPart) {
+      const n = parts.length;
+      parts.push(bl);
+      j.nparts = parts.length;
+      const snap = Object.assign({}, j, { parts: [], pairs: j.pairs.slice() });
+      saving = saving.then(async () => { parts[n] = await putPart(n, bl); await save(snap); }).catch((e) => console.warn("save:", e));
+    } else {
+      parts.push(bl);
+      const snap = Object.assign({}, j, { parts: parts.slice(), pairs: j.pairs.slice() });
+      saving = saving.then(() => save(snap)).catch((e) => console.warn("save:", e));
+    }
     if (wait) await saving;
   };
   // super charge: add engines while each one still makes the work faster, and keep
-  // the fastest number (the chip is meant to run near full, 85-95%)
-  const MAX_ENG = 6;
+  // the fastest number (the chip is meant to run near full, 85-95%). Each engine holds its
+  // own copy of the voice in memory (about half a gigabyte), so no more than 4, and 3 on a
+  // computer with little memory.
+  const MAX_ENG = (navigator.deviceMemory || 8) < 8 ? 3 : 4;
   const ramp = { at: performance.now() + 20000, chars: 0, rates: {}, fixed: !eng.pool };
   const measure = async (n) => {
     if (ramp.fixed) return;
@@ -238,14 +273,14 @@ export async function convert(j, { save, onStatus, shouldStop }) {
     if (ramp.from === undefined) { ramp.from = now; ramp.chars = 0; ramp.at = now + 90000; return; }   // 90 s, so one slow minute doesn't decide
     ramp.rates[eng.size] = ramp.chars / ((now - ramp.from) / 1000);
     const best = Math.max(...Object.values(ramp.rates)), prev = ramp.rates[eng.size - 1];
-    if (prev !== undefined && ramp.rates[eng.size] < prev * 0.97) {
-      ramp.fixed = true;   // one more made it slower: stop adding
+    if (prev !== undefined && ramp.rates[eng.size] < prev * 1.05) {
+      ramp.fixed = true;   // one more didn't make it clearly faster: stop adding
     } else if (eng.size < MAX_ENG) {
       try { await eng.add(); } catch (e) { ramp.fixed = true; }   // no room on the chip for another
     } else ramp.fixed = true;
     if (ramp.fixed) {
-      // the fastest count; a near tie goes to more engines, which keeps the chip busier and steadier
-      const keep = Math.max(...Object.keys(ramp.rates).map(Number).filter((k) => ramp.rates[k] >= best * 0.97));
+      // the fewest engines within 3% of the fastest: an engine that adds nothing only adds memory
+      const keep = Math.min(...Object.keys(ramp.rates).map(Number).filter((k) => ramp.rates[k] >= best * 0.97));
       while (eng.size > keep) eng.drop();
     }
     ramp.from = undefined; ramp.at = performance.now() + 15000; ramp.chars = 0;   // let the new number settle, then measure again
@@ -264,12 +299,13 @@ export async function convert(j, { save, onStatus, shouldStop }) {
   const it = units(i), start = () => { const x = it.next(); return x.done ? null : { u: x.value, pr: eng.run(x.value.text) }; };
   const q = [];
   const fill = () => { while (q.length < depth()) { const x = start(); if (!x) break; q.push(x); } };
+  Object.assign(stats, { on: true, dev: eng.dev, engines: eng.pool ? eng.size : 1, rates: [], since: 0, chars: 0 });
   fill();
   let acc = [], asr = 24000;
   while (q.length) {
     const fl0 = q.shift(), u = fl0.u, r = await fl0.pr;
     fill();
-    if (r) await measure(u.text.length);
+    if (r) { statChars(u.text.length); await measure(u.text.length); stats.engines = eng.pool ? eng.size : 1; }
     if (r) { acc.push(r.pcm); asr = r.sr || asr; }
     if (!u.last) continue;
     i = u.k;
@@ -281,7 +317,10 @@ export async function convert(j, { save, onStatus, shouldStop }) {
       const src = got.length === 1 ? got[0] : new Float32Array(len);
       if (got.length > 1) { len = 0; for (const g of got) { src.set(g, len); len += g.length; } }
       j.pairs.push([C[i][0], +(j.partStart + fed / SR + 0.05).toFixed(3)]);
-      // lamejs makes silent output when it resamples 24k itself, so resample to 22050 here
+      // lamejs makes silent output when it resamples 24k itself, so resample to 22050 first
+      // (in the encoding worker when there is one)
+      if (ew) { fed += Math.floor(src.length / (asr / SR)); since++; ew.encPcm(src, asr); if (since >= 150) await cut(i + 1); }
+      else {
       const q = asr / SR, n = Math.floor(src.length / q), s16 = new Int16Array(n);
       for (let k = 0; k < n; k++) {
         const y = k * q, a = y | 0, f = y - a;
@@ -289,10 +328,10 @@ export async function convert(j, { save, onStatus, shouldStop }) {
         x = x > 1 ? 1 : x < -1 ? -1 : (x || 0);
         s16[k] = x < 0 ? x * 32768 : x * 32767;
       }
-      if (ew) ew.enc(s16);
-      else for (let k = 0; k < n; k += 1152) { const d = enc.encodeBuffer(s16.subarray(k, k + 1152)); if (d.length) bufs.push(new Uint8Array(d)); if (k % 23040 === 0) await tick(); }
+      for (let k = 0; k < n; k += 1152) { const d = enc.encodeBuffer(s16.subarray(k, k + 1152)); if (d.length) bufs.push(new Uint8Array(d)); if (k % 23040 === 0) await tick(); }
       fed += n; since++;
       if (since >= 150) await cut(i + 1);
+      }
     }
     const done = i + 1;
     let eta = "";
@@ -304,6 +343,7 @@ export async function convert(j, { save, onStatus, shouldStop }) {
       await saving;
       if (eng.pool) eng.kill();
       if (ew) ew.kill();
+      stats.on = false;
       return null;
     }
   }
@@ -311,9 +351,10 @@ export async function convert(j, { save, onStatus, shouldStop }) {
   await saving;
   if (eng.pool) eng.kill();
   if (ew) ew.kill();
+  stats.on = false;
   const meta = { v: 1, title: j.title, lang: "en", text: T, pages: j.pages, pairs: j.pairs, voice: j.voice, sr: SR, kbps: KB };
   const js = new TextEncoder().encode(JSON.stringify(meta)), head = new Uint8Array(8);
   head.set([86, 82, 66, 49]);
   new DataView(head.buffer).setUint32(4, js.length, true);
-  return new Blob([head, js, ...j.parts], { type: "application/octet-stream" });
+  return new Blob([head, js, ...parts], { type: "application/octet-stream" });
 }

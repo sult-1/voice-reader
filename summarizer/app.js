@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261220d";
-import { marked } from "./vendor/marked.esm.js?v=20261220d";
-import * as core from "./core.js?v=20261220d";
-import { readBook } from "./pdftext.js?v=20261220d";
-import { findFigures } from "./figures.js?v=20261220d";
-import { buildPdf } from "./pdfbuild.js?v=20261220d";
-import { svgToPng } from "./mathsvg.js?v=20261220d";
-import * as tts from "./tts.js?v=20261220d";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261220d";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261221a";
+import { marked } from "./vendor/marked.esm.js?v=20261221a";
+import * as core from "./core.js?v=20261221a";
+import { readBook } from "./pdftext.js?v=20261221a";
+import { findFigures } from "./figures.js?v=20261221a";
+import { buildPdf } from "./pdfbuild.js?v=20261221a";
+import { svgToPng } from "./mathsvg.js?v=20261221a";
+import * as tts from "./tts.js?v=20261221a";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261221a";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261220d";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261221a";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -36,13 +36,15 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ------------------------------------------------------------- storage --
+// one connection for the page: kv() used to open a new one on every call, hundreds a minute while audio ran
+let dbP = null;
 function idb() {
-  return new Promise((res, rej) => {
+  return dbP || (dbP = new Promise((res, rej) => {
     const r = indexedDB.open("bsum", 1);
     r.onupgradeneeded = () => r.result.createObjectStore("kv");
-    r.onsuccess = () => res(r.result);
-    r.onerror = () => rej(r.error);
-  });
+    r.onsuccess = () => { const db = r.result; db.onclose = () => { dbP = null; }; db.onversionchange = () => { db.close(); dbP = null; }; res(db); };
+    r.onerror = () => { dbP = null; rej(r.error); };
+  }));
 }
 async function kv(key, value) {
   const db = await idb();
@@ -52,6 +54,18 @@ async function kv(key, value) {
     const r = value === undefined ? st.get(key) : value === null ? st.delete(key) : st.put(value, key);
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
+  });
+}
+// The audio job keeps each finished piece under its own key, written once (the job used to be
+// saved whole with all its audio every 150 sentences, so each save wrote the book's audio again).
+const partKey = (stem, n) => `audio-part:${stem}:${String(n).padStart(5, "0")}`;
+async function dropAudio() {
+  await kv("audio", null).catch(() => {});
+  const db = await idb();
+  await new Promise((res) => {
+    const tx = db.transaction("kv", "readwrite");
+    tx.objectStore("kv").delete(IDBKeyRange.bound("audio-part:", "audio-part:\uffff"));
+    tx.oncomplete = tx.onerror = tx.onabort = () => res();
   });
 }
 
@@ -68,6 +82,20 @@ async function readText(d, name) { try { return await (await read(d, name)).text
 async function exists(d, name) { try { await d.getFileHandle(name); return true; } catch (e) { return false; } }
 async function workDir(stem, create = true) { return sub(await sub(root, WORK, create), stem, create); }
 async function loadState(stem) { try { const t = await readText(await workDir(stem, false), STATE); return t ? JSON.parse(t) : null; } catch (e) { return null; } }
+// For the queue's picture only (never changed): a state holds all of Gemini's replies, and the
+// queue used to read and parse every book's state on each repaint, many times a second while
+// audio ran. Now a state is read again only when its file changed.
+const stateMemo = new Map();
+async function peekState(stem) {
+  let f;
+  try { f = await read(await workDir(stem, false), STATE); } catch (e) { stateMemo.delete(stem); return null; }
+  const m = stateMemo.get(stem);
+  if (m && m.t === f.lastModified && m.n === f.size) return m.s;
+  let s = null;
+  try { s = JSON.parse(await f.text()); } catch (e) { return null; }
+  stateMemo.set(stem, { t: f.lastModified, n: f.size, s });
+  return s;
+}
 async function saveState(s) { await write(await workDir(s.stem), STATE, JSON.stringify(s, null, 1)); }
 // every change to a book's state goes through here, one at a time
 let chain = Promise.resolve();
@@ -150,7 +178,7 @@ async function queue() {
   for await (const [name, h] of (await sub(root, IN)).entries()) {
     if (h.kind !== "file" || !isBook(name)) continue;
     const stem = stemOf(name);
-    let s = await loadState(stem);
+    let s = await peekState(stem);
     // no work files (say after «بداية نظيفة») but the summary is already in «الكتب النهائية»: it's done
     if (!s && !cleaning && !redo.has(stem) && await exists(fin, stem + core.SHORT_SUFFIX + ".pdf")) {
       const audio = NO_AUDIO || await exists(fin, stem + core.SHORT_SUFFIX + ".vrbook");
@@ -214,15 +242,35 @@ async function suggestAhead() {
       if (b.s) continue;
       const have = (await kv("suggest").catch(() => null)) || {};
       if (have[b.stem]) continue;
+      while (audioBusy && factoryOn) await sleep(60000);              // reading a whole book competes with the audio: wait for a gap between books
       const pdf = await openPdf(await bookData(b.name));
-      const book = await readBook(pdf);
+      const book = await readBook(pdf, null, { textOnly: true });
       await pdf.destroy();
       await rememberSuggestion(b.stem, core.bookStats(book, core.tocHeadings(book)));
       paintSoon();
     }
   } catch (e) { console.error(e); } finally { suggesting = false; }
 }
-function setLive(stem, text, frac = null) { if (text == null) delete live[stem]; else live[stem] = { text, frac }; paintSoon(); }
+// A running step reports often (audio: every sentence). Repainting the whole queue each time read
+// every book's files and rebuilt every card, all the time: that load slowed the page and the
+// audio with it. Now only the running card's line and bar change, at most twice a second.
+const liveEls = {};
+let liveTimer = null;
+function setLive(stem, text, frac = null) {
+  const had = !!live[stem];
+  if (text == null) delete live[stem]; else live[stem] = { text, frac };
+  if (had !== (text != null) || !liveEls[stem]) return paintSoon();
+  if (!liveTimer) liveTimer = setTimeout(paintLive, 500);
+}
+function paintLive() {
+  liveTimer = null;
+  for (const [stem, L] of Object.entries(live)) {
+    const e = liveEls[stem];
+    if (!e || !e.line.isConnected) continue;
+    if (e.line.textContent !== L.text) e.line.textContent = L.text;
+    if (e.bar && L.frac != null) e.bar.style.width = Math.round(100 * L.frac) + "%";
+  }
+}
 
 function countdown(until) {
   const s = Math.max(0, Math.round((until - Date.now()) / 1000));
@@ -275,13 +323,15 @@ async function paintQueue() {
     const st = statusOf(b);
     const card = el("div", { className: "book" });
     const line = el("div", { className: st.cls || "" }, st.text);
+    delete liveEls[b.stem];
     if (st.until) { const c = el("span", { className: "count", textContent: countdown(st.until) }); c.dataset.until = st.until; line.append(c); }
     card.append(el("b", { textContent: b.stem }), line);
     if (b.s && b.s.plan && b.s.status !== "done") card.append(el("div", { className: "muted", textContent: b.s.mode === "audio"
       ? `${b.s.pages} صفحة، صوت مباشر بدون جيميناي، حوالي ${core.fmt(b.s.total)} كلمة`
       : `${b.s.pages} صفحة، ${b.s.plan.length} ردود من جيميناي، ${b.s.mode === "full" ? "النسخة المبسطة" : "الملخص"} حوالي ${core.fmt(b.s.total)} كلمة` }));
     card.append(modeRow(b, modes, sugg));
-    if (st.frac != null) { const bar = el("div", { className: "bar" }, el("i")); bar.firstChild.style.width = Math.round(100 * st.frac) + "%"; card.append(bar); }
+    if (st.frac != null) { const bar = el("div", { className: "bar" }, el("i")); bar.firstChild.style.width = Math.round(100 * st.frac) + "%"; card.append(bar); if (live[b.stem]) liveEls[b.stem] = { line, bar: bar.firstChild }; }
+    else if (live[b.stem]) liveEls[b.stem] = { line, bar: null };
     const row = el("div", { className: "row" });
     const btn = (t, fn) => { const x = el("button", { textContent: t }); x.onclick = fn; row.append(x); };
     if (b.s && ["built", "done"].includes(b.s.status)) btn("افتح الملخص", () => openSummary(b.stem));
@@ -291,7 +341,7 @@ async function paintQueue() {
     if (row.childElementCount) card.append(row);
     list.append(card);
   }
-  suggestAhead();
+  if (books.some((b) => !b.s && !sugg[b.stem])) suggestAhead();
 }
 setInterval(() => { for (const c of document.querySelectorAll(".count[data-until]")) c.textContent = countdown(+c.dataset.until); }, 1000);
 $("hideDone").checked = localStorage.getItem("bsum_hide_done") === "1";
@@ -317,7 +367,7 @@ async function openSummary(stem) {
 }
 async function retry(stem) {
   await update(stem, (s) => { s.status = s.failedAt === "audio" ? "built" : s.failedAt === "build" ? "replies" : "planned"; s.note = ""; s.gem = null; });
-  await kv("audio", null).catch(() => {});
+  await dropAudio();
   poke(); paintSoon();
 }
 
@@ -330,7 +380,7 @@ async function redoBook(stem) {
   redo.add(stem);
   await kv("redo", [...redo]);
   const a = await kv("audio").catch(() => null);
-  if (a && a.stem === stem) await kv("audio", null);
+  if (a && a.stem === stem) await dropAudio();
   await locked(async () => { try { await (await sub(root, WORK)).removeEntry(stem, { recursive: true }); } catch (e) { /* no work files */ } });
   const shelved = ((await kv("shelved").catch(() => null)) || []).filter((x) => x !== stem + core.SHORT_SUFFIX + ".vrbook");
   await kv("shelved", shelved);   // the new audio goes on the reader's shelf in place of the old one
@@ -620,6 +670,7 @@ async function build(stem) {
 
 // ---------------------------------------------------------------- audio --
 const audioMode = () => (tts.superMode() ? "super" : tts.gameMode() ? "game" : "normal");
+let audioBusy = false;
 async function makeAudio(stem) {
   const short = stem + core.SHORT_SUFFIX;
   let j = await kv("audio").catch(() => null);
@@ -633,18 +684,22 @@ async function makeAudio(stem) {
       await update(stem, (s) => { s.status = "done"; s.note = "بدون صوت: الملخص عربي والصوت الطبيعي إنجليزي بس"; });
       return setLive(stem, null);
     }
+    await dropAudio();   // pieces of an earlier book's audio, if any
     j = tts.newJob(stem, titleOf(stem) + core.SHORT_SUFFIX, text, pages);
     await kv("audio", j);
   }
   const mode = audioMode();
+  audioBusy = true;
   const blob = await tts.convert(j, {
     save: (x) => kv("audio", x),
+    putPart: async (n, b) => { await kv(partKey(stem, n), b); return (await kv(partKey(stem, n))) || b; },   // the copy read back lives on disk, not in memory
+    getPart: (n) => kv(partKey(stem, n)),
     onStatus: (t, f) => setLive(stem, t, f),
     shouldStop: () => !factoryOn || audioMode() !== mode,
-  });
+  }).finally(() => { audioBusy = false; });
   if (!blob) return setLive(stem, null);                        // factory stopped; carries on later
   await write(await sub(root, FINAL), short + ".vrbook", blob);
-  await kv("audio", null);
+  await dropAudio();
   await update(stem, (s) => { s.status = "done"; s.audioMB = +(blob.size / 1048576).toFixed(1); });
   setLive(stem, null);
   libraryBackfill().then(syncDrive).catch((e) => console.error(e));
@@ -865,6 +920,25 @@ $("stopFactory").onclick = async () => {
   wake(false); poke(); paintFactory();
   say("وقّفت المصنع: الصوت والكتب الجديدة وقفت. الكتاب اللي في جيميناي الحين يكمّل هناك، ولو تبي توقفه اضغط «وقّف جيميناي مؤقتاً».");
 };
+// A small meter under the audio switches: how fast the audio goes over the last minutes,
+// the engines at work, and the memory this page itself uses (Chrome's own count, when it gives one).
+// The engines run in their own workers, so their memory is not in that count.
+function paintMeter() {
+  const m = $("meter"), st = tts.stats;
+  if (!audioBusy || !st.on) { m.classList.add("hide"); return; }
+  m.classList.remove("hide");
+  const r = st.rates, last = r.slice(-6), avg = last.length ? Math.round(last.reduce((a, b) => a + b, 0) / last.length) : 0;
+  const top = Math.max(1, ...r), bars = "▁▂▃▄▅▆▇█";
+  const spark = r.map((x) => bars[Math.min(7, Math.floor(x / top * 7.999))]).join("");
+  const lo = last.length ? Math.min(...last) : 0, hi = last.length ? Math.max(...last) : 0;
+  const mem = performance.memory ? ` · ذاكرة الصفحة ${Math.round(performance.memory.usedJSHeapSize / 1048576)} ميقا` : "";
+  const eng = st.dev === "gpu" ? `${st.engines} ${st.engines === 1 ? "محرك" : "محركات"} على كرت الشاشة` : "على المعالج";
+  m.replaceChildren(
+    el("span", { textContent: r.length ? `سرعة الصوت آخر دقيقة: ${avg} حرف/ث (${lo} إلى ${hi})` : "سرعة الصوت: أقيس…" }),
+    el("span", { textContent: ` · ${eng}${mem} ` }),
+    el("span", { className: "spark", title: "السرعة كل 10 ثواني، آخر 5 دقائق", textContent: spark }));
+}
+setInterval(paintMeter, 2000);
 const audioModes = () => { $("game").checked = tts.gameMode(); $("superCharge").checked = tts.superMode(); };
 audioModes();
 // a change takes effect at once: the audio in hand stops at the sentence it is on and goes on in the new mode
@@ -893,7 +967,7 @@ async function cleanStart(asked) {
       for await (const [name] of w.entries()) await w.removeEntry(name, { recursive: true }).catch(() => left.push(name));
     }
     await sub(root, WORK);
-    await kv("audio", null).catch(() => {});
+    await dropAudio();
     savedSig.clear();
     for (const k of Object.keys(live)) delete live[k];
   } finally { cleaning = false; }
