@@ -1847,6 +1847,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       version: VERSION,
       // does Chrome report the page's long blocks to the tool? (a 1.2 s busy loop should show as one)
       fzProbe: async () => { let got = 0; const o = new PerformanceObserver((l) => { got += l.getEntries().length; }); o.observe({ type: "longtask" }); const t = performance.now(); while (performance.now() - t < 1200) { /* busy */ } await sleep(800); o.disconnect(); return { got, list: freezeSummary() }; },
+      upd: () => ({ version: VERSION, site: siteVersion(), want: wantUpdate(), lanes: ["a", "b"].map((x) => { const o = ownerOf(x); return o ? x + ":" + (o.v || "<3.6") + ":" + Math.round((Date.now() - o.t) / 1000) + "s" : x + ":-"; }) }),
       limitNow: () => { const l = limitLinesNow().filter((x) => isLimit(x) && /\bresets?\b|يتجدد|يتصفر/i.test(x)); const r = parseReset(l.join("\n")); return { lines: l, reset: r ? new Date(r).toTimeString().slice(0, 5) : null }; },
       look: () => ({ path: location.pathname, fresh: freshChat(), editor: !!editor(), temp: tempState(), tempBtn: desc(tempButton()), newChatBtn: desc(newChatButton()), model: modelName(), modelBtn: desc(modelButton()), queries: $$("user-query").length, replies: responses().length, tempSaid }),
       newChat: (force) => newChat(force),
