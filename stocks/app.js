@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=1.4";
-import * as S from "./sources.js?v=1.4";
+import * as C from "./calc.js?v=1.5";
+import * as S from "./sources.js?v=1.5";
 
-const VERSION = "1.4", BRIDGE_V = "1.2", LOADER_V = "2.0";
+const VERSION = "1.5", BRIDGE_V = "1.2", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=1.4")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=1.5")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -283,8 +283,10 @@ function optionsSummary(opt, S0) {
     per.push(e);
     cv += e.callVol; pv += e.putVol; co += e.callOI; po += e.putOI; g += e.gex;
     if (days_ <= 45) { cvN += e.callVol; pvN += e.putVol; }
-    if (days_ <= 60) for (const x of calls) if (!walls.call || x.oi > walls.call.oi) walls.call = { K: x.K, oi: x.oi, date: d };
-    if (days_ <= 60) for (const x of puts) if (!walls.put || x.oi > walls.put.oi) walls.put = { K: x.K, oi: x.oi, date: d };
+    // walls: the biggest open interest near the price (far-off strikes collect lottery tickets, not levels)
+    const nearK = (x) => x.K >= S0 * 0.8 && x.K <= S0 * 1.2;
+    if (days_ <= 60) for (const x of calls) if (nearK(x) && x.K >= S0 && (!walls.call || x.oi > walls.call.oi)) walls.call = { K: x.K, oi: x.oi, date: d };
+    if (days_ <= 60) for (const x of puts) if (nearK(x) && x.K <= S0 && (!walls.put || x.oi > walls.put.oi)) walls.put = { K: x.K, oi: x.oi, date: d };
   }
   // IV30: total variance between the two expiries around 30 days
   let iv30 = null;
@@ -350,7 +352,7 @@ function paintBoard(a) {
   const g = $("grid"); g.replaceChildren();
   if (!a || !a.price) return;
   const st = isStale("daily", a.dailyAt);
-  const vsMA = (ma) => (ma ? `${pct(a.price / ma - 1)} عن السعر` : "");
+  const vsMA = (ma) => (ma ? `السعر ${a.price >= ma ? "فوقه" : "تحته"} ${pct(Math.abs(a.price / ma - 1)).replace("+", "")}` : "");
   g.append(
     card("الحجم اليوم", big(a.vol), `متوسط 50 يوم ${big(a.avgVol50)} · 10 أيام ${big(a.avgVol10)}`),
     card("الحجم النسبي", a.relVolPace != null ? n2(a.relVolPace) + "x" : n2(a.relVol) + "x", a.relVolPace != null ? `بنفس وقت اليوم العادي · لليوم كامل ${n2(a.relVol)}x` : "مقابل متوسط 50 يوم", { tone: (a.relVolPace ?? a.relVol) > 1.3 ? "up" : "" }),
@@ -383,7 +385,7 @@ function paintBoard(a) {
       card("بوت/كول", `${n2(o.pcVol)} حجم`, `${n2(o.pcOI)} عقود مفتوحة · قريبة (45 يوم) ${n2(o.pcNear)}`, { stale: so }),
       card("الماكس بين", n2((o.per.find((e) => e.days >= 1) || {}).maxPain, 0), `أقرب تاريخ ${dateOf((o.per.find((e) => e.days >= 1) || {}).date || 0)} · التفاصيل في الأوبشنز`, { stale: so }),
       card("غاما الصناع (GEX)", (o.gex >= 0 ? "+" : "") + big(o.gex), o.gex >= 0 ? "موجبة: الحركة غالباً تهدأ" : "سالبة: الحركة غالباً تتسارع", { stale: so, title: "تقدير لكل 1% حركة، على فرض الصناع بايعين كول ومشترين بوت" }),
-      card("جدران العقود", `كول ${n2(o.walls.call && o.walls.call.K, 0)}`, `بوت ${n2(o.walls.put && o.walls.put.K, 0)} · أكبر عقود مفتوحة خلال 60 يوم`, { stale: so }),
+      card("جدران العقود", `كول ${n2(o.walls.call && o.walls.call.K, 0)}`, `بوت ${n2(o.walls.put && o.walls.put.K, 0)} · أكبر عقود مفتوحة فوق وتحت السعر (±20%، خلال 60 يوم)`, { stale: so }),
     );
   }
   drawChart(a);
