@@ -1,5 +1,5 @@
 // Made-up market data for ?test=1, so the page can be tried without the bridge. Not real prices.
-import { bs } from "./calc.js?v=1.2";
+import { bs } from "./calc.js?v=1.3";
 let seed = 7;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const ok = (o) => ({ status: 200, text: typeof o === "string" ? o : JSON.stringify(o) });
