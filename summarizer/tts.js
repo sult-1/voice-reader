@@ -91,8 +91,12 @@ self.onmessage=async e=>{const m=e.data;
 // Measured on his PC (Dec 22, one engine, same 18 sentences, turns with the unchanged engine):
 // unchanged 2.2 GB, 32-37 characters a second; kept under 1.6 GB, 38 (same speed); 1.2 GB, 18 (too
 // tight: it keeps remaking big buffers); 3 per size, 1.0 GB but about a quarter slower.
-// So: once the engine holds 1.6 GB on the chip, a big buffer it is done with is let go.
-const BUF_CAP = "(k>=8388608&&gb.b>1600*1048576)?0:v";
+// 3.7: his own audio log then showed that with 3 engines on a real book each engine settles near
+// 1.9 GB by itself, and holding it to 1.6 GB made the audio about 17% slower (162 → 134 characters a
+// second, same sentence length, 3 engines) while his PC's RAM stayed the same (25.7 GB both, his PC
+// monitor). So the limit is now 2.2 GB: above where an engine settles, so it costs no speed, and it
+// still stops an engine from growing toward the 4.2 GB the voice engine would otherwise allow.
+const BUF_CAP = "(k>=8388608&&gb.b>2200*1048576)?0:v";
 const GSRC = `let tts=null,chain=Promise.resolve();const gb={n:0,b:0};let capOn=0;
 try{const D=self.GPUDevice&&self.GPUDevice.prototype,B=self.GPUBuffer&&self.GPUBuffer.prototype;if(D&&B){const cb=D.createBuffer,de=B.destroy;D.createBuffer=function(d){const x=cb.call(this,d);gb.n++;gb.b+=(d&&d.size)||0;try{x.__bs=(d&&d.size)||0}catch(e){}return x};B.destroy=function(){if(this.__bs!==undefined&&!this.__bd){this.__bd=1;gb.n--;gb.b-=this.__bs}return de.call(this)}}}catch(e){}
 const M0=self.Map;try{class BM extends M0{constructor(a){super(a);try{if(Array.isArray(a)&&a.length>20&&a.some(x=>Array.isArray(x)&&x[0]===167772160)){const g=M0.prototype.get.bind(this);this.get=k=>{const v=g(k);return v===undefined?v:(${BUF_CAP})};capOn=1}}catch(e){}}}self.Map=BM}catch(e){}
