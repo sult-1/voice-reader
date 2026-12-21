@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261221d";
-import { marked } from "./vendor/marked.esm.js?v=20261221d";
-import * as core from "./core.js?v=20261221d";
-import { readBook } from "./pdftext.js?v=20261221d";
-import { findFigures } from "./figures.js?v=20261221d";
-import { buildPdf } from "./pdfbuild.js?v=20261221d";
-import { svgToPng } from "./mathsvg.js?v=20261221d";
-import * as tts from "./tts.js?v=20261221d";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261221d";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261221e";
+import { marked } from "./vendor/marked.esm.js?v=20261221e";
+import * as core from "./core.js?v=20261221e";
+import { readBook } from "./pdftext.js?v=20261221e";
+import { findFigures } from "./figures.js?v=20261221e";
+import { buildPdf } from "./pdfbuild.js?v=20261221e";
+import { svgToPng } from "./mathsvg.js?v=20261221e";
+import * as tts from "./tts.js?v=20261221e";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261221e";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261221d";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261221e";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -973,7 +973,8 @@ function paintMeter() {
   const spark = r.map((x) => bars[Math.min(7, Math.floor(x / top * 7.999))]).join("");
   const lo = last.length ? Math.min(...last) : 0, hi = last.length ? Math.max(...last) : 0;
   const mem = performance.memory ? ` · ذاكرة الصفحة ${Math.round(performance.memory.usedJSHeapSize / 1048576)} ميقا` : "";
-  const eng = st.dev === "gpu" ? `${st.engines} ${st.engines === 1 ? "محرك" : "محركات"} على كرت الشاشة` : "على المعالج";
+  const idle = st.idle && st.idle.length >= 10 ? Math.round(100 * st.idle.reduce((x, y) => x + y, 0) / st.idle.length) : null;
+  const eng = (st.dev === "gpu" ? `${st.engines} ${st.engines === 1 ? "محرك" : "محركات"} على كرت الشاشة` : "على المعالج") + (idle != null ? ` (فاضية بدون شغل ${idle}% من الوقت)` : "");
   m.replaceChildren(
     el("span", { textContent: r.length ? `سرعة الصوت آخر دقيقة: ${avg} حرف/ث (${lo} إلى ${hi})` : "سرعة الصوت: أقيس…" }),
     el("span", { textContent: ` · ${eng}${mem} ` }),

@@ -195,7 +195,7 @@ const tick = () => new Promise((r) => { const c = new MessageChannel(); c.port1.
 
 /** What the audio is doing now, for the factory page's meter: engines, and characters a
  *  second over each 10 seconds of the last few minutes. */
-export const stats = { on: false, engines: 0, dev: "", rates: [], since: 0, chars: 0 };
+export const stats = { on: false, engines: 0, dev: "", rates: [], since: 0, chars: 0, idle: [] };
 function statChars(n) {
   const now = performance.now();
   if (!stats.since) stats.since = now;
@@ -296,10 +296,26 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
       for (let m = 0; m < ps.length; m++) yield { k, text: ps[m], last: m === ps.length - 1 };
     }
   }
-  const it = units(i), start = () => { const x = it.next(); return x.done ? null : { u: x.value, pr: eng.run(x.value.text) }; };
+  // Dec 21 (3.1): the chip went 80% → 30-50% and back. The jobs were refilled only when the
+  // OLDEST one came back (the audio has to be written in order), so one engine on a slow
+  // sentence held back new work for all the others, and they ran dry. Now every engine gets
+  // its next job the moment it finishes one; finished sentences wait in order (a bounded
+  // number) for the slow one. The meter shows how often an engine sat with nothing to do.
+  let inflight = 0, stopping = false;
   const q = [];
-  const fill = () => { while (q.length < depth()) { const x = start(); if (!x) break; q.push(x); } };
-  Object.assign(stats, { on: true, dev: eng.dev, engines: eng.pool ? eng.size : 1, rates: [], since: 0, chars: 0 });
+  const start = () => {
+    const x = it.next();
+    if (x.done) return null;
+    const job = { u: x.value };
+    inflight++;
+    job.pr = eng.run(x.value.text).then((r) => { inflight--; fill(); return r; }, () => { inflight--; fill(); return null; });
+    return job;
+  };
+  const it = units(i);
+  const fill = () => { while (!stopping && inflight < depth() && q.length < depth() * 3) { const x = start(); if (!x) break; q.push(x); } };
+  Object.assign(stats, { on: true, dev: eng.dev, engines: eng.pool ? eng.size : 1, rates: [], since: 0, chars: 0, idle: [] });
+  // how often an engine had nothing queued (sampled twice a second, last minute)
+  const idleT = eng.pool ? setInterval(() => { const n = eng.ws.length, free = eng.ws.filter((w) => !w.busy).length; stats.idle.push(n ? free / n : 0); if (stats.idle.length > 120) stats.idle.shift(); }, 500) : null;
   fill();
   let acc = [], asr = 24000;
   while (q.length) {
@@ -338,11 +354,13 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
     if (done - i0 >= 5) { const per = (performance.now() - t0) / 1000 / (done - i0); eta = "، باقي تقريباً " + Math.ceil((per * (C.length - done) + 30) / 60) + " دقيقة"; }
     onStatus(`أحوّله لصوت${eng.pool ? " (سوبر تشارج، " + eng.size + " محركات)" : ""}: ${Math.floor(done / C.length * 100)}%${eta}${slow}`, done / C.length);
     if (shouldStop() && done < C.length) {
+      stopping = true;
       for (const x of q.splice(0)) await x.pr.catch(() => {});
       if (since) await cut(done, true);
       await saving;
       if (eng.pool) eng.kill();
       if (ew) ew.kill();
+      if (idleT) clearInterval(idleT);
       stats.on = false;
       return null;
     }
@@ -351,6 +369,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
   await saving;
   if (eng.pool) eng.kill();
   if (ew) ew.kill();
+  if (idleT) clearInterval(idleT);
   stats.on = false;
   const meta = { v: 1, title: j.title, lang: "en", text: T, pages: j.pages, pairs: j.pairs, voice: j.voice, sr: SR, kbps: KB };
   const js = new TextEncoder().encode(JSON.stringify(meta)), head = new Uint8Array(8);
