@@ -66,6 +66,9 @@ export const setGameMode = (on) => { try { localStorage.setItem("bsum.game", on 
 // Super charge: for when he's asleep or away. Several voice engines, each in
 // its own worker on the graphics chip, are kept fed so the chip stays near full
 // load without stops. Off unless turned on; it turns game mode off.
+/** Engines in super charge: fixed (Dec 21: adding engines on the fly raised memory and swings). */
+export const superEngines = () => { try { const n = +localStorage.getItem("bsum.engines"); return n >= 1 && n <= 4 ? n : 2; } catch (e) { return 2; } };
+export const setSuperEngines = (n) => { try { localStorage.setItem("bsum.engines", String(n)); } catch (e) { /* ignore */ } };
 export const superMode = () => { try { return localStorage.getItem("bsum.super") === "1"; } catch (e) { return false; } };
 export const setSuperMode = (on) => { try { localStorage.setItem("bsum.super", on ? "1" : "0"); if (on) localStorage.setItem("bsum.game", "0"); } catch (e) { /* ignore */ } };
 
@@ -81,20 +84,20 @@ const GSRC = `import {KokoroTTS} from "${KURL}";let tts=null,chain=Promise.resol
 self.onmessage=e=>{const m=e.data;
   if(m.type==='load'){(async()=>{try{if(!self.navigator.gpu||!(await self.navigator.gpu.requestAdapter()))throw new Error('no gpu in worker');
     tts=await KokoroTTS.from_pretrained('${KMODEL}',{dtype:'fp32',device:'webgpu'});self.postMessage({type:'ready'})}catch(err){self.postMessage({type:'fail',err:String(err)})}})()}
-  else if(m.type==='gen'){chain=chain.then(async()=>{try{const a=await tts.generate(m.text,{voice:m.voice});self.postMessage({type:'audio',id:m.id,pcm:a.audio,sr:a.sampling_rate},[a.audio.buffer])}catch(err){self.postMessage({type:'audio',id:m.id,err:String(err)})}})}};`;
+  else if(m.type==='gen'){chain=chain.then(async()=>{const t0=performance.now();try{const a=await tts.generate(m.text,{voice:m.voice});self.postMessage({type:'audio',id:m.id,pcm:a.audio,sr:a.sampling_rate,ms:performance.now()-t0},[a.audio.buffer])}catch(err){self.postMessage({type:'audio',id:m.id,err:String(err),ms:performance.now()-t0})}})}};`;
 function gpuWorker() {
   return new Promise((res, rej) => {
     let w;
     try { w = new Worker(URL.createObjectURL(new Blob([GSRC], { type: "text/javascript" })), { type: "module" }); } catch (e) { return rej(e); }
     const wait = new Map();
     let n = 0;
-    const me = { busy: 0, kill: () => w.terminate(),
-      run: (t) => new Promise((r) => { const id = ++n; me.busy++; wait.set(id, r); w.postMessage({ type: "gen", id, text: t, voice: VOICE }); }) };
+    const me = { busy: 0, jobs: 0, gpuMs: 0, kill: () => w.terminate(),
+      run: (t) => new Promise((r) => { const id = ++n; me.busy++; me.jobs++; wait.set(id, r); w.postMessage({ type: "gen", id, text: t, voice: VOICE }); }) };
     w.onmessage = (e) => {
       const m = e.data;
       if (m.type === "ready") res(me);
       else if (m.type === "fail") { w.terminate(); rej(new Error(m.err)); }
-      else if (m.type === "audio") { me.busy--; const f = wait.get(m.id); wait.delete(m.id); if (f) f(m.err ? null : { pcm: m.pcm, sr: m.sr }); }
+      else if (m.type === "audio") { me.busy--; me.gpuMs += m.ms || 0; const f = wait.get(m.id); wait.delete(m.id); if (f) f(m.err ? null : { pcm: m.pcm, sr: m.sr }); }
     };
     w.onerror = (e) => { w.terminate(); rej(e); };
     w.postMessage({ type: "load" });
@@ -107,8 +110,17 @@ async function gpuPool(size) {
   return {
     dev: "gpu", pool: true, ws,
     get size() { return ws.length; },
-    run: (t) => ws.reduce((a, b) => (b.busy < a.busy ? b : a)).run(t),
+    run: (t) => ws.filter((w) => !w.retiring).reduce((a, b) => (b.busy < a.busy ? b : a)).run(t),
     add: async () => { ws.push(await gpuWorker()); },
+    // a fresh engine in place of an old one: the new one loads while the others work on, and the
+    // old one finishes what it holds and goes (with all the memory it gathered)
+    renew: async (old) => {
+      const nw = await gpuWorker();
+      ws.push(nw);
+      old.retiring = true;
+      const end = () => { if (old.busy) return setTimeout(end, 300); old.kill(); const k = ws.indexOf(old); if (k >= 0) ws.splice(k, 1); };
+      end();
+    },
     drop: () => { if (ws.length > 1) { const w = ws.pop(); const end = () => (w.busy ? setTimeout(end, 500) : w.kill()); end(); } },
     kill: () => { for (const w of ws.splice(0)) w.kill(); },
   };
@@ -122,13 +134,14 @@ onmessage=e=>{const m=e.data;if(m.type==='enc'){const s16=m.pcm?rs(m.pcm,m.sr):m
   else if(m.type==='flush'){const d=enc.flush();postMessage({type:'flushed',out:d.length?[new Uint8Array(d)]:[]});enc=new lamejs.Mp3Encoder(1,${sr},${kb})}};`;
   const w = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
   const got = [], flushes = [];
-  w.onmessage = (e) => { got.push(...e.data.out); if (e.data.type === "flushed") { const f = flushes.shift(); const all = got.splice(0); if (f) f(all); } };
-  return {
-    enc: (s16) => w.postMessage({ type: "enc", s16 }, [s16.buffer]),
-    encPcm: (pcm, rate) => w.postMessage({ type: "enc", pcm, sr: rate }, [pcm.buffer]),
+  const me = { pending: 0 };   // sentences sent to the encoder and not encoded yet (for the log)
+  w.onmessage = (e) => { if (e.data.type === "data") me.pending--; got.push(...e.data.out); if (e.data.type === "flushed") { const f = flushes.shift(); const all = got.splice(0); if (f) f(all); } };
+  return Object.assign(me, {
+    enc: (s16) => { me.pending++; w.postMessage({ type: "enc", s16 }, [s16.buffer]); },
+    encPcm: (pcm, rate) => { me.pending++; w.postMessage({ type: "enc", pcm, sr: rate }, [pcm.buffer]); },
     flush: () => new Promise((r) => { flushes.push(r); w.postMessage({ type: "flush" }); }),
     kill: () => w.terminate(),
-  };
+  });
 }
 
 let onLoadMsg = () => {};
@@ -195,7 +208,30 @@ const tick = () => new Promise((r) => { const c = new MessageChannel(); c.port1.
 
 /** What the audio is doing now, for the factory page's meter: engines, and characters a
  *  second over each 10 seconds of the last few minutes. */
-export const stats = { on: false, engines: 0, dev: "", rates: [], since: 0, chars: 0, idle: [] };
+export const stats = { on: false, engines: 0, dev: "", rates: [], since: 0, chars: 0, idle: [], diag: [], info: null };
+/** The audio log (Dec 21, 3.2): one row every 10 seconds while audio runs, so his own numbers
+ *  can show where the time and memory go. The factory page keeps the last hours and lets him
+ *  download them. */
+const diagNow = { t0: 0, jobs: 0, chars: 0, gpuMs: 0, waitMs: 0, idle: [], renews: 0 };
+function diagRow(eng, ew, q, inflight) {
+  const now = performance.now();
+  if (!diagNow.t0) { diagNow.t0 = now; return; }
+  if (now - diagNow.t0 < 10000) return;
+  const sec = (now - diagNow.t0) / 1000;
+  const ws = eng.pool ? eng.ws : [];
+  const gpu = ws.reduce((a, w) => a + (w.gpuMs || 0), 0);
+  const row = {
+    t: Date.now(), engines: ws.filter((w) => !w.retiring).length || 1, jobs: diagNow.jobs, chars: diagNow.chars, charsPerSec: Math.round(diagNow.chars / sec),
+    gpuBusyPct: ws.length ? Math.round(100 * (gpu - (diagNow.gpu0 || 0)) / (sec * 1000 * ws.length)) : null,
+    waitMsPerSec: Math.round(diagNow.waitMs / sec), idlePct: diagNow.idle.length ? Math.round(100 * diagNow.idle.reduce((a, b) => a + b, 0) / diagNow.idle.length) : null,
+    inflight, buffered: q.length, encBacklog: ew ? ew.pending : 0, renews: diagNow.renews,
+    heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
+    jobsPerEngine: ws.map((w) => w.jobs).join("/"),
+  };
+  stats.diag.push(row);
+  if (stats.diag.length > 2160) stats.diag.shift();
+  Object.assign(diagNow, { t0: now, jobs: 0, chars: 0, waitMs: 0, idle: [], renews: 0, gpu0: gpu });
+}
 function statChars(n) {
   const now = performance.now();
   if (!stats.since) stats.since = now;
@@ -229,7 +265,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
   let eng = null, ew = null;
   if (superMode()) {
     onStatus("سوبر تشارج: أشغّل محركات الصوت على كرت الشاشة…", j.next / C.length);
-    try { eng = await gpuPool(2); ew = encWorker(SR, KB); } catch (e) { console.warn("super charge off:", e); eng = null; }
+    try { eng = await gpuPool(superEngines()); ew = encWorker(SR, KB); } catch (e) { console.warn("super charge off:", e); eng = null; }
   }
   if (!eng) eng = await kLoad();
   if (!window.lamejs) await loadScript(CDN + "lamejs/1.2.1/lame.min.js");
@@ -264,7 +300,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
   // own copy of the voice in memory (about half a gigabyte), so no more than 4, and 3 on a
   // computer with little memory.
   const MAX_ENG = (navigator.deviceMemory || 8) < 8 ? 3 : 4;
-  const ramp = { at: performance.now() + 20000, chars: 0, rates: {}, fixed: !eng.pool };
+  const ramp = { at: performance.now() + 20000, chars: 0, rates: {}, fixed: true };   // the count is his choice now
   const measure = async (n) => {
     if (ramp.fixed) return;
     ramp.chars += n;
@@ -315,13 +351,25 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
   const fill = () => { while (!stopping && inflight < depth() && q.length < depth() * 3) { const x = start(); if (!x) break; q.push(x); } };
   Object.assign(stats, { on: true, dev: eng.dev, engines: eng.pool ? eng.size : 1, rates: [], since: 0, chars: 0, idle: [] });
   // how often an engine had nothing queued (sampled twice a second, last minute)
-  const idleT = eng.pool ? setInterval(() => { const n = eng.ws.length, free = eng.ws.filter((w) => !w.busy).length; stats.idle.push(n ? free / n : 0); if (stats.idle.length > 120) stats.idle.shift(); }, 500) : null;
+  const idleT = eng.pool ? setInterval(() => { const live = eng.ws.filter((w) => !w.retiring), n = live.length, free = live.filter((w) => !w.busy).length; const v = n ? free / n : 0; stats.idle.push(v); diagNow.idle.push(v); if (stats.idle.length > 120) stats.idle.shift(); }, 500) : null;
+  // engines are swapped for fresh ones every so many sentences: a long run gathers memory inside
+  // the voice engine (on the graphics chip and in RAM), and a fresh engine starts clean
+  const RENEW_AFTER = globalThis.__bsumRenewAfter || 1500;
+  let renewing = null;
+  if (eng.pool && !stats.info) navigator.gpu.requestAdapter().then((a) => { const i = (a && a.info) || {}; stats.info = { gpu: [i.vendor, i.architecture, i.device, i.description].filter(Boolean).join(" "), ramGB: navigator.deviceMemory || null, cores: navigator.hardwareConcurrency || null, engines: eng.size }; }).catch(() => {});
+  Object.assign(diagNow, { t0: 0, jobs: 0, chars: 0, gpuMs: 0, waitMs: 0, idle: [], renews: 0, gpu0: 0 });
   fill();
   let acc = [], asr = 24000;
   while (q.length) {
-    const fl0 = q.shift(), u = fl0.u, r = await fl0.pr;
+    const fl0 = q.shift(), u = fl0.u, w0 = performance.now(), r = await fl0.pr;
+    diagNow.waitMs += performance.now() - w0;
     fill();
-    if (r) { statChars(u.text.length); await measure(u.text.length); stats.engines = eng.pool ? eng.size : 1; }
+    if (r) { statChars(u.text.length); diagNow.jobs++; diagNow.chars += u.text.length; await measure(u.text.length); stats.engines = eng.pool ? eng.ws.filter((w) => !w.retiring).length : 1; }
+    diagRow(eng, ew, q, inflight);
+    if (eng.pool) {
+      const old = !renewing && eng.ws.find((w) => !w.retiring && w.jobs >= RENEW_AFTER);
+      if (old) { diagNow.renews++; renewing = eng.renew(old).catch((e) => console.warn("renew:", e)).finally(() => { renewing = null; }); }
+    }
     if (r) { acc.push(r.pcm); asr = r.sr || asr; }
     if (!u.last) continue;
     i = u.k;
@@ -358,6 +406,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
       for (const x of q.splice(0)) await x.pr.catch(() => {});
       if (since) await cut(done, true);
       await saving;
+      if (renewing) await renewing;
       if (eng.pool) eng.kill();
       if (ew) ew.kill();
       if (idleT) clearInterval(idleT);
@@ -367,6 +416,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
   }
   if (since) await cut(C.length, true);
   await saving;
+  if (renewing) await renewing;
   if (eng.pool) eng.kill();
   if (ew) ew.kill();
   if (idleT) clearInterval(idleT);

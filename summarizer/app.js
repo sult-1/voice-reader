@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261221e";
-import { marked } from "./vendor/marked.esm.js?v=20261221e";
-import * as core from "./core.js?v=20261221e";
-import { readBook } from "./pdftext.js?v=20261221e";
-import { findFigures } from "./figures.js?v=20261221e";
-import { buildPdf } from "./pdfbuild.js?v=20261221e";
-import { svgToPng } from "./mathsvg.js?v=20261221e";
-import * as tts from "./tts.js?v=20261221e";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261221e";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261221f";
+import { marked } from "./vendor/marked.esm.js?v=20261221f";
+import * as core from "./core.js?v=20261221f";
+import { readBook } from "./pdftext.js?v=20261221f";
+import { findFigures } from "./figures.js?v=20261221f";
+import { buildPdf } from "./pdfbuild.js?v=20261221f";
+import { svgToPng } from "./mathsvg.js?v=20261221f";
+import * as tts from "./tts.js?v=20261221f";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261221f";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261221e";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261221f";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -981,6 +981,39 @@ function paintMeter() {
     el("span", { className: "spark", title: "السرعة كل 10 ثواني، آخر 5 دقائق", textContent: spark }));
 }
 setInterval(paintMeter, 2000);
+// Super charge's engine count (2 unless he picks another; it applies from the next book or restart)
+$("superEngines").value = String(tts.superEngines());
+$("superEngines").onchange = () => { tts.setSuperEngines(+$("superEngines").value); say(`سوبر تشارج: ${$("superEngines").value} محركات، من الكتاب الجاي (أو لما توقف المصنع وتشغله).`); };
+// The audio log: rows every 10 s while audio runs, kept 12 hours (older rows deleted), downloadable as a small text file
+const DIAG_KEEP = 12 * 3600e3;
+let diagSaved = 0;
+async function saveDiag() {
+  const rows = tts.stats.diag.filter((r) => r.t > diagSaved);
+  if (!rows.length) return;
+  const d = (await kv("diag").catch(() => null)) || { rows: [] };
+  const cut = Date.now() - DIAG_KEEP;
+  d.rows = d.rows.filter((r) => r.t > cut).concat(rows);
+  d.info = tts.stats.info || d.info || null;
+  diagSaved = rows[rows.length - 1].t;
+  await kv("diag", d);
+}
+setInterval(() => { saveDiag().catch((e) => console.warn("diag:", e)); }, 60000);
+$("diagBtn").onclick = async () => {
+  await saveDiag().catch(() => {});
+  const d = (await kv("diag").catch(() => null)) || { rows: [] };
+  const rows = d.rows.filter((r) => r.t > Date.now() - DIAG_KEEP);
+  if (!rows.length) { say("ما فيه سجل للحين: السجل يبدأ لما يشتغل تحويل الصوت، ويكتب سطر كل 10 ثواني.", true); return; }
+  const cols = ["time", "engines", "jobs", "chars", "charsPerSec", "gpuBusyPct", "idlePct", "waitMsPerSec", "inflight", "buffered", "encBacklog", "renews", "heapMB", "jobsPerEngine"];
+  const lines = [
+    "factory " + document.querySelector("h1 small").textContent.trim() + " | gemini tool " + (bridge || "?") + " | audio " + audioMode() + " | engines set " + tts.superEngines(),
+    "machine: " + JSON.stringify(d.info || {}),
+    cols.join(","),
+    ...rows.map((r) => [new Date(r.t).toLocaleTimeString("en-GB"), r.engines, r.jobs, r.chars, r.charsPerSec, r.gpuBusyPct, r.idlePct, r.waitMsPerSec, r.inflight, r.buffered, r.encBacklog, r.renews, r.heapMB, r.jobsPerEngine].join(",")),
+  ];
+  const a = el("a", { href: URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "text/plain" })), download: "سجل الصوت " + new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", "-") + ".txt" });
+  document.body.append(a); a.click(); a.remove();
+  say(`نزّلت سجل الصوت (${rows.length} سطر، آخر ${Math.round(rows.length / 6)} دقيقة تقريباً). أرسله لي في المحادثة.`);
+};
 const audioModes = () => { $("game").checked = tts.gameMode(); $("superCharge").checked = tts.superMode(); };
 audioModes();
 // a change takes effect at once: the audio in hand stops at the sentence it is on and goes on in the new mode
