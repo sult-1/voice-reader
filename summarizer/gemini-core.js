@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.5.1";
+  const VERSION = "3.5.2";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -530,7 +530,11 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     }
     // no strong model now: wait, then look again (sooner if Gemini says when it comes back)
     const said = parseReset(lastMenu);
-    const until = Math.min(Math.max(said || 0, Date.now() + 2 * 60000), Date.now() + MODEL_WAIT * 60000);
+    let until = Math.min(Math.max(said || 0, Date.now() + 2 * 60000), Date.now() + MODEL_WAIT * 60000);
+    // Dec 21 (3.5.2): when the other tab already knows when the limit resets, wait for that same
+    // time rather than looking again every few minutes
+    const hd = hold();
+    if (hd && hd.lane !== SLOT && hd.until > until) until = hd.until;
     Object.assign(s, { state: "limit", until, phase: "send", limits: (s.limits || 0) + 1 });
     setHold(until, "ما فيه Neon ولا Helium");
     const t = new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -1263,6 +1267,14 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     try { await attachOnce(force); } finally { attaching = false; }
   }
   async function attachOnce(force) {
+    // the other tab hit Gemini's limit: wait for the same reset instead of trying a new chat now (3.5.2)
+    const hd = hold();
+    if (hd && hd.lane !== SLOT && hd.until > Date.now() + 1000) {
+      Object.assign(st, { state: "limit", until: hd.until, phase: "send" });
+      const t = new Date(hd.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      note(`التبويب الثاني وصل لحد جيميناي${hd.why ? " («" + hd.why.slice(0, 80) + "»)" : ""}. أكمّل الجزء ${st.k} الساعة ${t} معه.`);
+      return save(st);
+    }
     let files = null;
     try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
     files = chatFile(st, files);
