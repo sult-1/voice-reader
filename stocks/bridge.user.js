@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         لوحة الأسهم - جسر البيانات
 // @namespace    stock-board
-// @version      1.0.0
+// @version      1.1.0
 // @description  يخلي «لوحة الأسهم» تقرأ الأسعار والأوبشنز والأخبار من ياهو وفينفيز وقوقل نيوز. يقرأ بس: ما يرسل أي أمر لأي موقع، وما يشتغل إلا على صفحة اللوحة.
 // @match        https://sult-1.github.io/voice-reader/stocks/*
 // @grant        GM_xmlhttpRequest
@@ -27,7 +27,7 @@
 */
 (function () {
   "use strict";
-  const V = "1.0";
+  const V = "1.1";
   const DATA = ["query1.finance.yahoo.com", "query2.finance.yahoo.com", "fc.yahoo.com", "feeds.finance.yahoo.com",
     "finviz.com", "news.google.com", "www.barchart.com", "api.nasdaq.com"];
   const YAHOO = /(^|\.)yahoo\.com$/;
@@ -35,7 +35,8 @@
   say({ sbridge: "hello", v: V });
   window.addEventListener("message", (e) => {
     const d = e.data;
-    if (e.source !== window || !d || typeof d !== "object") return;
+    // only messages from the board page itself (Tampermonkey's sandbox wraps window, so e.source can't be compared with it)
+    if (e.origin !== location.origin || !d || typeof d !== "object") return;
     if (d.sbridge === "ping") return say({ sbridge: "hello", v: V });
     if (d.sbridge !== "get") return;
     let u;
