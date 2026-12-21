@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261221c";
-import { marked } from "./vendor/marked.esm.js?v=20261221c";
-import * as core from "./core.js?v=20261221c";
-import { readBook } from "./pdftext.js?v=20261221c";
-import { findFigures } from "./figures.js?v=20261221c";
-import { buildPdf } from "./pdfbuild.js?v=20261221c";
-import { svgToPng } from "./mathsvg.js?v=20261221c";
-import * as tts from "./tts.js?v=20261221c";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261221c";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261221d";
+import { marked } from "./vendor/marked.esm.js?v=20261221d";
+import * as core from "./core.js?v=20261221d";
+import { readBook } from "./pdftext.js?v=20261221d";
+import { findFigures } from "./figures.js?v=20261221d";
+import { buildPdf } from "./pdfbuild.js?v=20261221d";
+import { svgToPng } from "./mathsvg.js?v=20261221d";
+import * as tts from "./tts.js?v=20261221d";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261221d";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261221c";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261221d";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -336,6 +336,7 @@ async function paintQueue() {
     const btn = (t, fn) => { const x = el("button", { textContent: t }); x.onclick = fn; row.append(x); };
     if (b.s && ["built", "done"].includes(b.s.status)) btn("افتح الملخص", () => openSummary(b.stem));
     if (b.s && b.s.status === "failed") btn("أعد المحاولة", () => retry(b.stem));
+    if (b.s && ["built", "done"].includes(b.s.status)) btn("أعد بناء الـPDF", () => rebuildPdf(b.stem));
     if (b.s && ["built", "done"].includes(b.s.status)) btn("أعد التلخيص", () => redoBook(b.stem));
     if (b.s && b.s.status === "gemini") btn("الصق الردود يدوياً", () => showPaste(b.stem));
     if (row.childElementCount) card.append(row);
@@ -385,6 +386,29 @@ async function redoBook(stem) {
   const shelved = ((await kv("shelved").catch(() => null)) || []).filter((x) => x !== stem + core.SHORT_SUFFIX + ".vrbook");
   await kv("shelved", shelved);   // the new audio goes on the reader's shelf in place of the old one
   say(`«${stem}» رجع للطابور، والمصنع يلخصه من جديد بدوره.`);
+  poke(); paintSoon();
+}
+
+/** Build a finished book's summary again from Gemini's replies already saved in «الأجزاء»,
+ *  with the factory's current PDF rules (2.9: no equation code in the PDF), then make its
+ *  audio again. Nothing goes to Gemini. The old summary is replaced when the new one is
+ *  built; the old audio stays until the new audio is done. */
+async function rebuildPdf(stem) {
+  const s = await loadState(stem);
+  let text = null;
+  try { text = await readText(await workDir(stem, false), REPLIES); } catch (e) { text = null; }
+  if (!s || !s.plan || !text || !text.trim()) {
+    say(`ما لقيت ردود جيميناي المحفوظة لـ«${stem}» في «${WORK}» (تنمسح مع «بداية نظيفة»)، فما أقدر أبنيه بدون جيميناي. «أعد التلخيص» يرسله لجيميناي من أول.`, true);
+    return;
+  }
+  if (!confirm(`أعيد بناء ملخص «${stem}» من ردود جيميناي المحفوظة، بدون ما أرسل شيء لجيميناي؟
+بعدها أحوّل صوته من جديد. الملخص الجديد ياخذ مكان القديم لما يخلص بناؤه، والصوت القديم يبقى لين يخلص الجديد.`)) return;
+  const a = await kv("audio").catch(() => null);
+  if (a && a.stem === stem) await dropAudio();
+  const shelved = ((await kv("shelved").catch(() => null)) || []).filter((x) => x !== stem + core.SHORT_SUFFIX + ".vrbook");
+  await kv("shelved", shelved);   // the new audio goes on the reader's shelf in place of the old one
+  await update(stem, (x) => { x.status = "replies"; x.note = ""; x.failedAt = null; });
+  say(`«${stem}»: أبني الملخص من جديد من ردوده المحفوظة، وبعده الصوت.`);
   poke(); paintSoon();
 }
 
@@ -659,12 +683,13 @@ async function build(stem) {
     { title: stem + core.SHORT_SUFFIX, parts, figures, edges: core.edgeWords(book), overview, rtl, toc });
   const name = stem + core.SHORT_SUFFIX + ".pdf";
   await write(await sub(root, FINAL), name, bytes);
+  await driveForce(name);
   syncDrive();
   const missing = parts.filter((p) => !p.clean).map((p) => p.index);
   const lines = [
     `الملخص: ${FINAL}/${name}`, `الصفحات: ${report.pages}`,
     `الصور: ${figures.length} لقيتها، ${report.placed.length} حطيتها` + (report.unknown.length ? `، وما عرفت ${report.unknown.length} علامة: ${report.unknown.join("، ")}` : ""),
-    `المعادلات: ${report.mathOk} تمام` + (report.mathFailed ? `، ${report.mathFailed} ما انرسمت (طلعت كنص)` : ""),
+    `المعادلات: ${report.mathOk} تمام` + (report.mathFailed.length ? `، ${report.mathFailed.length} ما انرسمت فانشالت من الملخص: ${report.mathFailed.map((t) => t.replace(/\s+/g, " ").slice(0, 80)).join(" | ")}` : ""),
     missing.length ? `أجزاء ناقصة: ${missing.join("، ")}` : "كل الأجزاء موجودة",
     ...notes, "",
     ...parts.filter((p) => p.clean).map((p) => `الجزء ${p.index}: ${core.fmt(p.words || 0)} كلمة من ${core.fmt(p.targetWords || 0)}` + (p.problems && p.problems.length ? ` (${p.problems.join("، ")})` : "")),
@@ -672,7 +697,7 @@ async function build(stem) {
   await write(dir, REPORT, lines.join("\n") + "\n");
   await update(stem, (x) => {
     Object.assign(x, { status: NO_AUDIO ? "done" : "built", built: Date.now(), note: missing.length ? `أجزاء ناقصة: ${missing.join("، ")}` : "",
-      report: { pages: report.pages, figures: figures.length, placed: report.placed.length, math: report.mathOk, mathFailed: report.mathFailed } });
+      report: { pages: report.pages, figures: figures.length, placed: report.placed.length, math: report.mathOk, mathFailed: report.mathFailed.length } });
   });
   if (s.job) fire("bsum:forget", s.job);
   setLive(stem, null);
@@ -709,6 +734,7 @@ async function makeAudio(stem) {
   }).finally(() => { audioBusy = false; });
   if (!blob) return setLive(stem, null);                        // factory stopped; carries on later
   await write(await sub(root, FINAL), short + ".vrbook", blob);
+  await driveForce(short + ".vrbook");
   await dropAudio();
   await update(stem, (s) => { s.status = "done"; s.audioMB = +(blob.size / 1048576).toFixed(1); });
   setLive(stem, null);
@@ -772,6 +798,7 @@ function syncDrive() {
   if (!syncing) syncing = copyToDrive().catch((e) => { console.error(e); driveNote("ما قدرت أنسخ للدرايف: " + ((e && e.message) || e) + ". أحاول مرة ثانية بعد شوي.", true); }).finally(() => { syncing = null; });
   return syncing;
 }
+async function driveForce(name) { const f = new Set((await kv("driveForce").catch(() => null)) || []); f.add(name); await kv("driveForce", [...f]); }
 async function copyToDrive() {
   if (!root || (await driveStatus()) !== "ok") return;
   const fin = await sub(root, FINAL), dest = await driveDest();
@@ -779,13 +806,16 @@ async function copyToDrive() {
   for await (const [name, h] of fin.entries()) if (h.kind === "file" && finished(name)) names.push(name);
   names.sort((a, b) => numOf(a) - numOf(b) || a.localeCompare(b, undefined, { numeric: true }));  // PDF before its audio
   let copied = 0;
+  // a book built again («أعد بناء الـPDF») is copied over its old copy, same name, even if the size matches
+  const force = new Set((await kv("driveForce").catch(() => null)) || []);
   for (const name of names) {
     const f = await read(fin, name);
     let have = -1;
     try { have = (await read(dest, name)).size; } catch (e) { /* not there yet */ }
-    if (have === f.size) continue;
+    if (have === f.size && !force.has(name)) continue;
     driveNote(`أنسخ للدرايف: ${name}…`);
     await write(dest, name, f);
+    if (force.delete(name)) await kv("driveForce", [...force]);
     copied++;
   }
   const count = names.length;
@@ -868,7 +898,8 @@ async function geminiLane() {
   while (factoryOn) {
     const books = await queue().catch(() => []);
     // a book already in Gemini goes on first, so a book put back in the queue (or added with a lower number) waits its turn
-    const b = books.find((x) => x.s && x.s.status === "gemini") || books.find((x) => !x.s || ["planned", "gemini", "replies"].includes(x.s.status));
+    // replies waiting to be built go first: building needs no Gemini, so it doesn't wait for a book in Gemini («أعد بناء الـPDF»)
+    const b = books.find((x) => x.s && x.s.status === "replies") || books.find((x) => x.s && x.s.status === "gemini") || books.find((x) => !x.s || ["planned", "gemini", "replies"].includes(x.s.status));
     if (!b) { await nap(30000); continue; }
     const stem = b.stem;
     const at = !b.s ? "plan" : b.s.status === "replies" ? "build" : "gemini";
