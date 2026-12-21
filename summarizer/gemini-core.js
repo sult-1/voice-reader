@@ -1701,13 +1701,13 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       grab: () => grabFile(responses()[responses().length - 1]),
       emptyBox: () => emptyBox([]),
       // a real part in this tab, as a lane would send it (go=false: just show the message and files)
-      trial: async (k, go) => {
+      trial: async (k, go, extra) => {
         const b = book();
         if (!b || !b.parts || !b.parts[k - 1]) return "no part " + k;
         const t = { id: b.id, parts: b.parts, chatStart: k, to: Math.min(k + CHAT_MAX - 1, b.parts.length), k, started: false, redo: false };
         let files = null; try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
         files = chatFile(t, files);
-        const msg = msgFor(t, b.parts[k - 1]);
+        const msg = msgFor(t, b.parts[k - 1]) + (extra ? "\n\n" + extra : "");
         if (!go) return { target: b.parts[k - 1].target, pages: b.parts[k - 1].pages, msg, files: (files || []).map((f) => f.name + " " + f.text.length) };
         if (!(await newChat(true))) return "no new chat";
         if (!tempReady(t) && !(await tempOn())) return "no temp";
