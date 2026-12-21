@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261221a";
-import { marked } from "./vendor/marked.esm.js?v=20261221a";
-import * as core from "./core.js?v=20261221a";
-import { readBook } from "./pdftext.js?v=20261221a";
-import { findFigures } from "./figures.js?v=20261221a";
-import { buildPdf } from "./pdfbuild.js?v=20261221a";
-import { svgToPng } from "./mathsvg.js?v=20261221a";
-import * as tts from "./tts.js?v=20261221a";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261221a";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261221b";
+import { marked } from "./vendor/marked.esm.js?v=20261221b";
+import * as core from "./core.js?v=20261221b";
+import { readBook } from "./pdftext.js?v=20261221b";
+import { findFigures } from "./figures.js?v=20261221b";
+import { buildPdf } from "./pdfbuild.js?v=20261221b";
+import { svgToPng } from "./mathsvg.js?v=20261221b";
+import * as tts from "./tts.js?v=20261221b";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261221b";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261221a";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261221b";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -505,6 +505,15 @@ $("pauseGemini").onclick = () => {
   say(gemPaused ? "رجّعت جيميناي. التبويبات تكمّل من نفس الجزء." : "وقّفت جيميناي مؤقتاً. التبويبات تخلص الرد اللي تكتبه الحين وما ترسل شيء بعده. الصوت يكمّل عادي.");
 };
 document.addEventListener("bsum:lanes", (e) => { const n = +e.detail; if (n !== gemTabs) { gemTabs = n; paintBridge(); } });
+// Gemini's freezes, counted by the Gemini tool (3.5.0+): the last hour and the last day
+document.addEventListener("bsum:freezes", (e) => {
+  let f = null; try { f = JSON.parse(e.detail); } catch (err) { return; }
+  const box = $("gemFreeze");
+  if (!f || !f.day || !f.day.n) { box.classList.add("hide"); return; }
+  box.classList.remove("hide");
+  const part = (w) => (w && w.k ? ` (الجزء ${w.k}${w.stem ? " من «" + w.stem + "»" : ""})` : "");
+  box.textContent = `تعليق صفحات جيميناي: آخر ساعة ${f.hour.n} مرة، أطولها ${Math.round(f.hour.max)} ثانية${part(f.hour.worst)}. آخر 24 ساعة ${f.day.n} مرة، مجموعها ${f.day.total} ثانية، أطولها ${Math.round(f.day.max)} ثانية${part(f.day.worst)}.`;
+});
 document.addEventListener("bsum:progress", (e) => { try { onProgress(JSON.parse(e.detail)); } catch (err) { console.error(err); } });
 setInterval(paintBridge, 15000);
 

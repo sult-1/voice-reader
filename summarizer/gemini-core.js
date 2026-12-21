@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.4.9";
+  const VERSION = "3.5.0";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -75,7 +75,13 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     GM_addValueChangeListener("last", (name, old, val) => { if (val) push(String(val).split("|")[0]); });
     // how many Gemini tabs work now (up to two, each in its own chats)
     const tabsNow = () => ["a", "b"].filter((x) => { try { const o = JSON.parse(GM_getValue("owner_" + x, "null")); return !!o && Date.now() - o.t < 75000; } catch (e) { return false; } }).length;
-    const beat = () => { const t = +GM_getValue("gem_beat", 0); sendEvt("bsum:beat", String(t ? Date.now() - t : 1e12)); sendEvt("bsum:lanes", String(tabsNow())); };
+    // Gemini's freezes (3.5.0): how many and how long in the last hour and day, for the factory page
+    const freezes = () => {
+      let l = []; try { l = JSON.parse(GM_getValue("freezes", "[]")) || []; } catch (e) { l = []; }
+      const sum = (from) => { const x = l.filter((f) => f.t > from); return { n: x.length, max: x.reduce((a, f) => Math.max(a, f.s), 0), total: Math.round(x.reduce((a, f) => a + f.s, 0)), worst: x.reduce((a, f) => (!a || f.s > a.s ? f : a), null) }; };
+      return { hour: sum(Date.now() - 36e5), day: sum(Date.now() - 864e5) };
+    };
+    const beat = () => { const t = +GM_getValue("gem_beat", 0); sendEvt("bsum:beat", String(t ? Date.now() - t : 1e12)); sendEvt("bsum:lanes", String(tabsNow())); sendEvt("bsum:freezes", freezes()); };
     GM_addValueChangeListener("gem_beat", beat);
     setInterval(beat, 5000);
     // The pulse: a Gemini tab in the background or behind other windows gets its
@@ -830,6 +836,59 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     return "none";
   }
 
+  // ------------------------------------------------------------ freezes --
+  // Dec 21 (3.5.0): every time Gemini's page blocks for 1.5 seconds or more, the tab notes how
+  // long, on which part and reply, so freezes can be followed over days without anyone
+  // watching. Chrome reports each block when it ends ("longtask"). The list keeps 3 days.
+  const FZ_MIN = 1.5, FZ_BAD = 8, FZ_BAD_SUM = 20, FZ_KEEP = 3 * 864e5;
+  let fzCur = null;   // { key, n, max, total }: the reply being written now
+  const fzKey = (s) => s ? `${s.id}|${s.k}|${s.half || 0}|${s.redo ? 1 : 0}` : "";
+  const fzList = () => { try { return JSON.parse(GM_getValue("freezes", "[]")) || []; } catch (e) { return []; } };
+  function onFreeze(sec) {
+    if (DEBUG || !SLOT) return;
+    const s = st && st.state === "run" ? st : null;
+    const key = fzKey(s);
+    if (!fzCur || fzCur.key !== key) fzCur = { key, n: 0, max: 0, total: 0 };
+    fzCur.n++; fzCur.max = Math.max(fzCur.max, sec); fzCur.total += sec;
+    const cut = Date.now() - FZ_KEEP;
+    const l = fzList().filter((x) => x.t > cut);
+    l.push({ t: Date.now(), lane: SLOT, stem: s ? s.stem : "", k: s ? (s.half ? s.k + "." + s.half : s.k) : "", redo: s && s.redo ? 1 : 0, ph: s ? s.phase : "", s: +sec.toFixed(1) });
+    GM_setValue("freezes", JSON.stringify(l.slice(-400)));
+  }
+  try {
+    if (location.hostname === "gemini.google.com" && window.PerformanceObserver && (PerformanceObserver.supportedEntryTypes || []).includes("longtask")) {
+      new PerformanceObserver((list) => { for (const e of list.getEntries()) if (e.duration >= FZ_MIN * 1000) onFreeze(e.duration / 1000); }).observe({ type: "longtask", buffered: false });
+    } else if (location.hostname === "gemini.google.com") {
+      // no longtask reports: a clock that should tick every half second, counted only while the tab shows
+      let last = performance.now();
+      const beat = () => { const now = performance.now(), gap = (now - last - 500) / 1000; last = now; if (!document.hidden && gap >= FZ_MIN) onFreeze(gap); NATIVE_T(beat, 500); };
+      NATIVE_T(beat, 500);
+      document.addEventListener("visibilitychange", () => { last = performance.now(); });
+    }
+  } catch (e) { /* no freeze count */ }
+  /** After a reply: its freezes go in the part's log, and a book whose replies still freeze
+   *  badly gets shorter replies (a lower cap) from its next part on. */
+  function freezeAfter(s, entry) {
+    const f = fzCur && fzCur.key === fzKey(s) ? fzCur : null;
+    fzCur = null;
+    if (!f) return;
+    entry.fz = { n: f.n, max: +f.max.toFixed(1), total: +f.total.toFixed(1) };
+    if (f.max < FZ_BAD && f.total < FZ_BAD_SUM) return;
+    const now = s.halfCap || bookCap(s.id) || CAP;
+    const cap = Math.max(CAP_MIN, Math.floor(now * 0.75 / 50) * 50);
+    if (cap < (bookCap(s.id) || 1e9)) {
+      GM_setValue(capKey(s.id), cap);
+      entry.cap = cap;
+      s.fzNote = `جيميناي علّق ${Math.round(f.max)} ثانية في الجزء ${s.k}، فالردود الجاية لهالكتاب أقصر (حوالي ${cap} كلمة لكل رد)`;
+    }
+  }
+  /** For the factory page and the panel: freezes in the last hour and today. */
+  function freezeSummary() {
+    const l = fzList(), now = Date.now();
+    const sum = (from) => { const x = l.filter((f) => f.t > from); return { n: x.length, max: x.reduce((a, f) => Math.max(a, f.s), 0), total: Math.round(x.reduce((a, f) => a + f.s, 0)), worst: x.reduce((a, f) => (!a || f.s > a.s ? f : a), null) }; };
+    return { hour: sum(now - 36e5), day: sum(now - 864e5) };
+  }
+
   // ------------------------------------------------------------- runner --
   let working = false, busyFrom = 0;
   const gemPaused = () => +GM_getValue("gem_pause", 0) > 0;
@@ -965,6 +1024,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
    *  length; the tool joins the two halves into the part's one reply. */
   const DENSE = 12;          // math symbols per 100 words of the book's text
   const SPLIT_FROM = 1600;   // words: a dense part shorter than this goes in one reply
+  // (3.4.8's two halves for dense parts; kept for a part already started that way)
   function halves(s, part) {
     if (!part || !part.pages || !(part.target >= SPLIT_FROM) || GM_getValue("split_dense", "1") !== "1") return null;
     const { map, sym } = bookPageStats(s && s.id);
@@ -978,25 +1038,76 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     const tail = (/\[\[END PART \d+ \|[^\]]*\]\]/.exec(part.fresh || part.message || "") || [`[[END PART ${part.index} | NEXT PAGE ${part.pages[1] + 1}]]`])[0];
     const half = Math.round(part.target * acc / w / 50) * 50;
     return [
-      { index: part.index, n: 1, pages: [part.pages[0], cut], target: half, head: `[[PART ${part.index} | PAGES ${part.pages[0]}-${cut}]]`, tail: `[[END PART ${part.index} | NEXT PAGE ${cut + 1}]]` },
-      { index: part.index, n: 2, pages: [cut + 1, part.pages[1]], target: part.target - half, head: `[[PART ${part.index} | PAGES ${cut + 1}-${part.pages[1]}]]`, tail },
+      { index: part.index, n: 1, of: 2, pages: [part.pages[0], cut], target: half, head: `[[PART ${part.index} | PAGES ${part.pages[0]}-${cut}]]`, tail: `[[END PART ${part.index} | NEXT PAGE ${cut + 1}]]` },
+      { index: part.index, n: 2, of: 2, pages: [cut + 1, part.pages[1]], target: part.target - half, head: `[[PART ${part.index} | PAGES ${cut + 1}-${part.pages[1]}]]`, tail },
     ];
   }
-  /** The half of the part this chat writes now (null: the part goes in one reply). */
-  function halfNow(s, part) {
-    const hs = halves(s, part);
-    if (!hs) return null;
-    if (s.halfK !== s.k) Object.assign(s, { halfK: s.k, half: 1, halfGot: {} });
-    return hs[(s.half || 1) - 1];
+  /** Dec 21 (3.5.0): the freezes went on in parts that weren't dense by our count (book 33,
+   *  part 8: 40 pages, 3,300 words; and redos of 3,000+ words). How long Gemini's page blocks
+   *  grows with the reply's length, math or not. So every reply is kept short: a part longer
+   *  than the cap goes as 2 or 3 replies in the same chat, each on its share of the pages, and
+   *  the tool joins them into the part's one reply. The cap is lower for a dense part, and a
+   *  book whose replies still freeze gets a lower cap for its next parts (see freezes below). */
+  const CAP = 1800, CAP_DENSE = 1500, CAP_MIN = 800;
+  const capKey = (id) => "cap_" + id;
+  const bookCap = (id) => +GM_getValue(capKey(id), 0) || 0;
+  function pieces(s, part, cap) {
+    if (!part || !part.pages || !(part.target > 0) || GM_getValue("split_dense", "1") !== "1") return null;
+    const { map, sym } = bookPageStats(s && s.id);
+    const pgs = [];
+    for (let p = part.pages[0]; p <= part.pages[1]; p++) if ((map.get(p) || 0) > 20) pgs.push(p);
+    const w = pgs.reduce((a, p) => a + map.get(p), 0), m = pgs.reduce((a, p) => a + (sym.get(p) || 0), 0);
+    if (!w) return null;
+    if (!cap) { const bc = bookCap(s && s.id); cap = Math.min(100 * m / w >= DENSE ? CAP_DENSE : CAP, bc || 1e9); }
+    const N = Math.min(4, Math.ceil(part.target / cap), Math.floor(pgs.length / 3));
+    if (N < 2) return null;
+    const tail = (/\[\[END PART \d+ \|[^\]]*\]\]/.exec(part.fresh || part.message || "") || [`[[END PART ${part.index} | NEXT PAGE ${part.pages[1] + 1}]]`])[0];
+    const out = [];
+    let acc = 0, from = part.pages[0], given = 0, i = 0;
+    for (const p of pgs) {
+      acc += map.get(p);
+      if (out.length < N - 1 && acc >= w * (out.length + 1) / N && p < part.pages[1]) {
+        const t = Math.round(part.target * acc / w / 50) * 50 - given;
+        out.push({ index: part.index, n: out.length + 1, of: N, pages: [from, p], target: t, head: `[[PART ${part.index} | PAGES ${from}-${p}]]`, tail: `[[END PART ${part.index} | NEXT PAGE ${p + 1}]]` });
+        given += t; from = p + 1;
+      }
+      i++;
+    }
+    if (!out.length) return null;
+    out.push({ index: part.index, n: out.length + 1, of: out.length + 1, pages: [from, part.pages[1]], target: part.target - given, head: `[[PART ${part.index} | PAGES ${from}-${part.pages[1]}]]`, tail });
+    for (const x of out) x.of = out.length;
+    return out;
   }
-  const halfLine = (h) => `النص ${h.n === 1 ? "الأول" : "الثاني"} من الجزء ${h.index}: صفحات ${h.pages[0]}-${h.pages[1]}، حوالي ${h.target} كلمة. أول سطر ${h.head} وآخر سطر ${h.tail}`;
+  /** How the part in hand is cut, fixed when the part starts (a cap that drops later
+   *  applies to the next parts, so the pieces already written still fit together). */
+  function piecesNow(s, part) {
+    if (s.halfK === s.k && s.halfOf === undefined && s.half) return halves(s, part);   // started by 3.4.9
+    if (s.halfK === s.k) return s.halfCap ? pieces(s, part, s.halfCap) : null;
+    return pieces(s, part);
+  }
+  /** The piece of the part this chat writes now (null: the part goes in one reply). */
+  function halfNow(s, part) {
+    // a lane cuts the part when it first asks for it; a reply already asked for whole stays whole
+    if (s.halfK !== s.k && s.state && (s.phase !== "send" || s.redo)) return null;
+    if (s.halfK !== s.k && s.state) {
+      const hs = pieces(s, part);
+      let cap = 0;
+      if (hs) { const { map, sym } = bookPageStats(s.id); let w = 0, m = 0; for (let p = part.pages[0]; p <= part.pages[1]; p++) { w += map.get(p) || 0; m += sym.get(p) || 0; } cap = Math.min(w && 100 * m / w >= DENSE ? CAP_DENSE : CAP, bookCap(s.id) || 1e9); }
+      Object.assign(s, { halfK: s.k, half: hs ? 1 : 0, halfOf: hs ? hs.length : 0, halfCap: cap, halfGot: {} });
+    }
+    const hs = piecesNow(s, part);
+    if (!hs) return null;
+    return hs[Math.max(1, s.half || 1) - 1];
+  }
+  const ORD = ["الأول", "الثاني", "الثالث", "الرابع"];
+  const halfLine = (h) => `النص ${ORD[h.n - 1]} من ${h.of || 2} من الجزء ${h.index}: صفحات ${h.pages[0]}-${h.pages[1]}، حوالي ${h.target} كلمة. أول سطر ${h.head} وآخر سطر ${h.tail}`;
   function msgFor(s, part) {
     const h = halfNow(s, part);
     let m = part.fresh && !s.started && s.k === (s.chatStart || 1) ? onlyParts(part.fresh, part.index, (s.to || part.index)) : s.redo ? part.redo : part.message;
     if (h) {
       const first = part.fresh && !s.started && s.k === (s.chatStart || 1);
-      const why = "الجزء طويل ومليان معادلات، فاكتبه على ردين.";
-      m = first ? m.replace(/\n*اكتب الحين الجزء \d+ فقط\.?\s*$/, "") + `\n\n${why} اكتب الحين ${halfLine(h)} فقط. النص الثاني أطلبه منك بعده.`
+      const of = h.of || 2, why = `الجزء طويل، فاكتبه على ${of === 2 ? "ردين" : of + " ردود"}.`;
+      m = first ? m.replace(/\n*اكتب الحين الجزء \d+ فقط\.?\s*$/, "") + `\n\n${why} اكتب الحين ${halfLine(h)} فقط. ${of === 2 ? "النص الثاني" : "الباقي"} أطلبه منك بعده.`
         : s.redo ? `ردك على ${halfLine(h).split(":")[0]} طلع قصير أو ناقص. أعد كتابة ${halfLine(h)} كامل. نفس الشروط.`
         : h.n === 1 ? `اكتب ${halfLine(h)}. ${why} نفس الشروط.`
         : `اكتب الحين ${halfLine(h)}. كمّل من حيث وقفت بدون ما تعيد شيء. نفس الشروط.`;
@@ -1274,10 +1385,13 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       const store = h ? (s.halfGot = s.halfGot || {}) : s.got;
       const prev = store[h ? h.n : s.k];
       if (!prev || j.words > prev.words || j.ok) store[h ? h.n : s.k] = { text, words: j.words, pct: j.pct, ok: j.ok, redo: !!s.redo };
-      s.log.push({ k: key, redo: !!s.redo, words: j.words, pct: j.pct, problems: j.problems });
+      const entry = { k: key, redo: !!s.redo, words: j.words, pct: j.pct, problems: j.problems };
+      freezeAfter(s, entry);
+      s.log.push(entry);
+      if (s.fzNote) { note(s.fzNote); s.fzNote = null; }
       s.log = s.log.slice(-30);
       s.tries = s.tries || {};
-      const what = h ? `النص ${h.n === 1 ? "الأول" : "الثاني"} من الجزء ${s.k}` : "الجزء " + s.k;
+      const what = h ? `النص ${ORD[h.n - 1]} من الجزء ${s.k}` : "الجزء " + s.k;
       if (!j.ok) {
         const n = s.tries[key] = (s.tries[key] || 0) + 1;
         const best = store[h ? h.n : s.k];
@@ -1289,21 +1403,21 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         }
         if (!usable) return giveUp(s, `${what} ما زبط بعد ${n} محاولات (${j.problems.join("، ")})`);
       }
-      if (h && h.n === 1) {
-        // the first half is in: the second half goes next, in the same chat
-        Object.assign(s, { half: 2, redo: false, phase: "send" });
-        note(what + " وصل. أطلب النص الثاني");
+      if (h && h.n < (h.of || 2)) {
+        // this piece is in: the next one goes next, in the same chat
+        Object.assign(s, { half: h.n + 1, redo: false, phase: "send" });
+        note(what + " وصل. أطلب النص " + ORD[h.n]);
         return save(s);
       }
       if (h) {
-        // both halves in: one reply for the part, with the part's own first and last lines
-        const a = s.halfGot[1], b = s.halfGot[2];
-        const body1 = a.text.replace(HEAD_LINE, "").replace(TAIL_LINE, "").trim(), body2 = b.text.replace(HEAD_LINE, "").replace(TAIL_LINE, "").trim();
-        const hs = halves(s, part);
-        const joined = `[[PART ${part.index} | PAGES ${part.pages[0]}-${part.pages[1]}]]\n${body1}\n\n${body2}\n${hs[1].tail}`;
-        const jw = a.words + b.words;
-        s.got[s.k] = { text: joined, words: jw, pct: Math.round(100 * jw / Math.max(1, part.target)), ok: a.ok && b.ok, redo: !!(a.redo || b.redo), halves: true };
-        Object.assign(s, { halfK: null, half: 0, halfGot: {} });
+        // every piece in: one reply for the part, with the part's own first and last lines
+        const hs = piecesNow(s, part);
+        const got = hs.map((x) => s.halfGot[x.n]);
+        const bodies = got.map((g) => g.text.replace(HEAD_LINE, "").replace(TAIL_LINE, "").trim());
+        const joined = `[[PART ${part.index} | PAGES ${part.pages[0]}-${part.pages[1]}]]\n${bodies.join("\n\n")}\n${hs[hs.length - 1].tail}`;
+        const jw = got.reduce((a, g) => a + g.words, 0);
+        s.got[s.k] = { text: joined, words: jw, pct: Math.round(100 * jw / Math.max(1, part.target)), ok: got.every((g) => g.ok), redo: got.some((g) => g.redo), halves: true };
+        Object.assign(s, { halfK: null, half: 0, halfOf: undefined, halfCap: undefined, halfGot: {} });
       }
       if (s.k >= (s.to || s.parts.length)) {
         // this chat's parts are done; the next ones go in a new chat (here or in the other tab)
@@ -1446,6 +1560,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (gemPaused()) line(st && st.state === "run" && (st.phase === "wait" || st.phase === "copy")
       ? "⏸ موقف مؤقتاً من صفحة المصنع. آخذ الرد اللي جيميناي يكتبه الحين، بعدين أوقف."
       : "⏸ موقف مؤقتاً من صفحة المصنع. ما أرسل شيء لين ترجّعه من هناك.", "margin-top:4px;font-weight:bold;color:#ffd27a");
+    { const f = freezeSummary().hour; if (f.n) line(`تعليق جيميناي آخر ساعة (التبويبين): ${f.n} مرة، أطولها ${Math.round(f.max)} ثانية`, "margin-top:4px;opacity:.8"); }
     if (st && st.noPicker && active(st)) line("ما شفت زر اختيار الموديل. تأكد إنه Neon أو Helium.", "margin-top:4px;color:#f6aea9");
     const otherLane = SLOT === "a" ? "b" : "a";
     if (st && (active(st) || st.state === "free") && staleOwner(ownerOf(otherLane))) line("عشان يخلص أسرع: افتح تبويب جيميناي ثاني من زر «افتح جيميناي» في صفحة المصنع.", "opacity:.75;margin-top:4px");
@@ -1567,11 +1682,13 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     setInterval(() => { if (st && (st.state === "limit" || st.state === "retry")) paint(); }, 1000);
     GM_addValueChangeListener("job", () => { if (idle()) setTimeout(tick, 300); });
   }
-  if (typeof window !== "undefined") window.__bsumTest = { parseReset, isLimit, LIMIT_PLAIN };
+  if (typeof window !== "undefined") window.__bsumTest = { parseReset, isLimit, LIMIT_PLAIN, freeze: (sec) => onFreeze(sec), freezes: () => freezeSummary() };
   if (DEBUG) {
     const desc = (b) => b ? { tag: b.tagName, aria: b.getAttribute("aria-label"), text: (b.innerText || "").trim().slice(0, 40), icon: iconOf(b), tid: b.getAttribute("data-test-id") } : null;
     W.__bsum = {
       version: VERSION,
+      // does Chrome report the page's long blocks to the tool? (a 1.2 s busy loop should show as one)
+      fzProbe: async () => { let got = 0; const o = new PerformanceObserver((l) => { got += l.getEntries().length; }); o.observe({ type: "longtask" }); const t = performance.now(); while (performance.now() - t < 1200) { /* busy */ } await sleep(800); o.disconnect(); return { got, list: freezeSummary() }; },
       look: () => ({ path: location.pathname, fresh: freshChat(), editor: !!editor(), temp: tempState(), tempBtn: desc(tempButton()), newChatBtn: desc(newChatButton()), model: modelName(), modelBtn: desc(modelButton()), queries: $$("user-query").length, replies: responses().length, tempSaid }),
       newChat: (force) => newChat(force),
       tempOn: () => tempOn(),
