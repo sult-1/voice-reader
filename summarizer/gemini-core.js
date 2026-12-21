@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.6.0";
+  const VERSION = "3.7.0";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -26,6 +26,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   const jget = (k, d) => { try { const v = JSON.parse(GM_getValue(k, "null")); return v == null ? d : v; } catch (e) { return d; } };
   const TERMINAL = ["done", "failed", "stopped", "collected"];
+  const vnum = (v) => { const x = String(v || "0").split(".").map(Number); return (x[0] || 0) * 1e6 + (x[1] || 0) * 1e3 + (x[2] || 0); };
   const sendEvt = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
 
   // ------------------------------------------------------ steady timers --
@@ -87,6 +88,11 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       GM_deleteValue("book"); GM_deleteValue("job");
     };
     migrateBooks(); pruneBooks();
+    // 3.7.0: the factory page looks at the site every few minutes and says which version of this
+    // tool is there; the Gemini tabs update themselves to it at a safe moment
+    const sayVer = (v) => { if (/^\d+\.\d+(\.\d+)?$/.test(String(v)) && vnum(v) > vnum(GM_getValue("core_ver", "0"))) GM_setValue("core_ver", String(v)); };
+    sayVer(VERSION);
+    document.addEventListener("bsum:corever", (e) => sayVer(e.detail));
     document.addEventListener("bsum:send", (e) => {
       const job = JSON.parse(e.detail);
       migrateBooks();
@@ -961,11 +967,51 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   let working = false, busyFrom = 0;
   const gemPaused = () => +GM_getValue("gem_pause", 0) > 0;
   GM_addValueChangeListener("gem_pause", () => { paint(); if (!gemPaused()) setTimeout(tick, 300); });
+  // ------------------------------------------------------- self update --
+  // 3.7.0: when a newer version of this tool is on the site (the factory page says so, or another
+  // page loaded it), the tab finishes what it is on (the reply being written, and the part's next
+  // piece in the same chat), hands it back, and reloads itself before it opens its next chat.
+  // A version that still doesn't load is tried again after 30 minutes, three times at most.
+  let verLen = -1, verKept = null;
+  function siteVersion() {
+    const c = GM_getValue("core_code", "") || "";
+    if (c.length !== verLen) { verLen = c.length; const m = /const VERSION = "([\d.]+)"/.exec(c.slice(0, 4000)); verKept = m ? m[1] : null; }
+    const said = GM_getValue("core_ver", "0");
+    return vnum(said) >= vnum(verKept) ? said : verKept;
+  }
+  function wantUpdate() {
+    const v = siteVersion();
+    if (!v || vnum(v) <= vnum(VERSION)) return null;
+    let t = null; try { t = JSON.parse(sessionStorage.getItem("bsum_upd") || "null"); } catch (e) { t = null; }
+    if (t && t.v === v && (t.n >= 3 || Date.now() - t.t < 30 * 60000)) return null;
+    return v;
+  }
+  /** Nothing is lost by reloading now: no reply being written, no piece of a part still to ask in this chat. */
+  function safeToReload() {
+    if (working || attaching || going || resetting) return false;
+    if (!st || !active(st)) return true;
+    if (["attach", "needfiles", "needtemp", "limit", "retry"].includes(st.state)) return !st.started;
+    return false;
+  }
+  function selfUpdate() {
+    if (DEBUG) return false;
+    const v = wantUpdate();
+    if (!v || !safeToReload()) return false;
+    let t = null; try { t = JSON.parse(sessionStorage.getItem("bsum_upd") || "null"); } catch (e) { t = null; }
+    sessionStorage.setItem("bsum_upd", JSON.stringify({ v, t: Date.now(), n: t && t.v === v ? (t.n || 0) + 1 : 1 }));
+    note("أحدّث الأداة للنسخة " + v + "، وأكمّل بعدها من نفس المكان…");
+    if (st) save(st);
+    paint();
+    location.reload();
+    return true;
+  }
+
   async function tick() {
     lastTick = Date.now();
     await lookLocks();
     heartbeat();
     if (!isOwner()) return paint();
+    if (selfUpdate()) return;
     // a step that hangs (a page that never answers) doesn't stop the tab for good
     if ((working || attaching || going) && busyFrom && Date.now() - busyFrom > 15 * 60000) { working = attaching = going = false; }
     if (working || resetting || attaching || going) return;
@@ -1669,6 +1715,8 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       ? "⏸ موقف مؤقتاً من صفحة المصنع. آخذ الرد اللي جيميناي يكتبه الحين، بعدين أوقف."
       : "⏸ موقف مؤقتاً من صفحة المصنع. ما أرسل شيء لين ترجّعه من هناك.", "margin-top:4px;font-weight:bold;color:#ffd27a");
     { const f = freezeSummary().hour; if (f.n) line(`تعليق جيميناي آخر ساعة (التبويبين): ${f.n} مرة، أطولها ${Math.round(f.max)} ثانية`, "margin-top:4px;opacity:.8"); }
+    { const v = !DEBUG && wantUpdate(); if (v) line("فيه نسخة جديدة من الأداة (" + v + "). أحدّث هالتبويب بنفسي أول ما يخلص الرد اللي ينكتب.", "margin-top:4px;opacity:.85"); }
+    { let t = null; try { t = JSON.parse(sessionStorage.getItem("bsum_upd") || "null"); } catch (e) { t = null; } if (t && vnum(t.v) > vnum(VERSION) && t.n >= 3) line("حاولت أحدّث للنسخة " + t.v + " وما نزلت. حدّث الصفحة بنفسك (F5).", "margin-top:4px;color:#f6aea9"); }
     if (st && st.noPicker && active(st)) line("ما شفت زر اختيار الموديل. تأكد إنه Neon أو Helium.", "margin-top:4px;color:#f6aea9");
     const otherLane = SLOT === "a" ? "b" : "a";
     if (st && (active(st) || st.state === "free") && staleOwner(ownerOf(otherLane))) line("عشان يخلص أسرع: افتح تبويب جيميناي ثاني من زر «افتح جيميناي» في صفحة المصنع.", "opacity:.75;margin-top:4px");
@@ -1790,6 +1838,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     setInterval(() => { if (st && (st.state === "limit" || st.state === "retry")) paint(); }, 1000);
     GM_addValueChangeListener("job", () => { if (idle()) setTimeout(tick, 300); });
     GM_addValueChangeListener("books", () => { if (idle()) setTimeout(tick, 300); });
+    GM_addValueChangeListener("core_ver", () => setTimeout(tick, 500));
   }
   if (typeof window !== "undefined") window.__bsumTest = { parseReset, isLimit, LIMIT_PLAIN, freeze: (sec) => onFreeze(sec), freezes: () => freezeSummary() };
   if (DEBUG) {
