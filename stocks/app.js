@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=1.3";
-import * as S from "./sources.js?v=1.3";
+import * as C from "./calc.js?v=1.4";
+import * as S from "./sources.js?v=1.4";
 
-const VERSION = "1.3", BRIDGE_V = "1.1";
+const VERSION = "1.4", BRIDGE_V = "1.2", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -98,17 +98,17 @@ async function loadAll() {
 }
 
 // ---------------------------------------------------------------- bridge --
-let bridgeV = null, seq = 0;
+let bridgeV = null, loaderV = null, seq = 0;
 const waiting = new Map();
 window.addEventListener("message", (e) => {
   const d = e.data;
   if (e.origin !== location.origin || !d || typeof d !== "object") return;
-  if (d.sbridge === "hello") { bridgeV = d.v; paintBridge(); }
+  if (d.sbridge === "hello") { bridgeV = d.v; loaderV = d.loader || null; paintBridge(); }
   else if (d.sbridge === "res") { const w = waiting.get(d.id); if (w) { waiting.delete(d.id); w({ status: d.status, text: d.text || "" }); } }
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=1.3")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=1.4")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -116,7 +116,7 @@ async function get(url, opt = {}) {
     window.postMessage({ sbridge: "get", id, url, article: !!opt.article }, location.origin);
   });
 }
-const bridgeOk = () => TEST || (bridgeV && !older(bridgeV, BRIDGE_V));
+const bridgeOk = () => TEST || (bridgeV && !older(bridgeV, "1.1"));   // 1.1 and up answer the page
 const older = (a, b) => { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
 
 // ------------------------------------------------------------------ data --
@@ -621,21 +621,27 @@ $("pickFolder").onclick = async () => {
 $("allowFolder").onclick = async () => { await root.requestPermission({ mode: "readwrite" }); if ((await paintFolder()) === "ok") { await loadAll(); paintAll(); } };
 
 // ---------------------------------------------------------------- bridge --
-// the bridge file is cached by the browser for minutes, so always ask for the exact version
-$("bridgeLink").href = "bridge.user.js?v=" + BRIDGE_V;
+// the loader file is cached by the browser for minutes, so always ask for the exact version
+$("bridgeLink").href = "bridge.user.js?v=" + LOADER_V;
 $("bridgeCopy").onclick = async () => {
   try {
-    const t = await (await fetch("bridge.user.js?v=" + BRIDGE_V + "&t=" + Date.now(), { cache: "no-store" })).text();
+    const t = await (await fetch("bridge.user.js?v=" + LOADER_V + "&t=" + Date.now(), { cache: "no-store" })).text();
     await navigator.clipboard.writeText(t);
-    note(`نسخت كود الجسر ${BRIDGE_V}. في Tampermonkey افتح «لوحة الأسهم - جسر البيانات»، امسح الكود كله والصق هذا، واحفظ (Ctrl+S)، وارجع حدّث هالصفحة.`);
+    note("نسخت كود الجسر. في Tampermonkey افتح «لوحة الأسهم - جسر البيانات»، امسح الكود كله والصق هذا، واحفظ (Ctrl+S)، وارجع حدّث هالصفحة. هذي آخر مرة: من الحين الجسر يتحدث لحاله.");
   } catch (e) { note("ما قدرت أنسخ: " + e.message, true); }
 };
 function paintBridge() {
   const s = $("bridgeState"), inst = $("bridgeInstall");
   if (TEST) { s.textContent = "وضع التجربة: بيانات وهمية، بدون الجسر."; inst.classList.add("hide"); return; }
-  if (!bridgeV) { s.className = "bad"; s.textContent = `اللوحة ما تشوف الجسر ${BRIDGE_V}. اضغط «انسخ كود الجسر»، وفي Tampermonkey الصقه مكان الكود القديم في «لوحة الأسهم - جسر البيانات» (أو سكربت جديد) واحفظ، وحدّث هالصفحة.`; inst.classList.remove("hide"); }
-  else if (older(bridgeV, BRIDGE_V)) { s.className = "bad"; s.textContent = `الجسر عندك نسخة ${bridgeV}، واللوحة تحتاج ${BRIDGE_V}. اضغط «انسخ كود الجسر» والصقه مكان الكود القديم في Tampermonkey واحفظ، وارجع حدّث هالصفحة.`; inst.classList.remove("hide"); }
-  else { s.className = "ok"; s.textContent = `الجسر شغّال ✓ نسخة ${bridgeV}`; inst.classList.add("hide"); tick(); }
+  const paste = "اضغط «انسخ كود الجسر»، وفي Tampermonkey الصقه مكان الكود القديم في «لوحة الأسهم - جسر البيانات» واحفظ، وحدّث هالصفحة. هذي آخر مرة تلصقه: بعدها الجسر يتحدث لحاله.";
+  if (!bridgeV) { s.className = "bad"; s.textContent = "اللوحة ما تشوف الجسر. " + paste; inst.classList.remove("hide"); }
+  else if (!loaderV || older(loaderV, LOADER_V)) {
+    s.className = bridgeOk() ? "muted" : "bad";
+    s.textContent = (bridgeOk() ? `الجسر شغّال (نسخة ${bridgeV})، بس ما يتحدث لحاله. ` : `الجسر عندك نسخة ${bridgeV} وما يرد على اللوحة. `) + paste;
+    inst.classList.remove("hide");
+    if (bridgeOk()) tick();
+  }
+  else { s.className = "ok"; s.textContent = `الجسر شغّال ✓ نسخة ${bridgeV} · يتحدث لحاله`; inst.classList.add("hide"); tick(); }
 }
 
 // ------------------------------------------------------------- tickers --
