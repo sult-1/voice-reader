@@ -84,7 +84,8 @@ const GSRC = `import {KokoroTTS} from "${KURL}";let tts=null,chain=Promise.resol
 self.onmessage=e=>{const m=e.data;
   if(m.type==='load'){(async()=>{try{if(!self.navigator.gpu||!(await self.navigator.gpu.requestAdapter()))throw new Error('no gpu in worker');
     tts=await KokoroTTS.from_pretrained('${KMODEL}',{dtype:'fp32',device:'webgpu'});self.postMessage({type:'ready'})}catch(err){self.postMessage({type:'fail',err:String(err)})}})()}
-  else if(m.type==='gen'){chain=chain.then(async()=>{const t0=performance.now();try{const a=await tts.generate(m.text,{voice:m.voice});self.postMessage({type:'audio',id:m.id,pcm:a.audio,sr:a.sampling_rate,ms:performance.now()-t0},[a.audio.buffer])}catch(err){self.postMessage({type:'audio',id:m.id,err:String(err),ms:performance.now()-t0})}})}};`;
+  else if(m.type==='gen'){chain=chain.then(async()=>{const t0=performance.now();try{const a=await tts.generate(m.text,{voice:m.voice});self.postMessage({type:'audio',id:m.id,pcm:a.audio,sr:a.sampling_rate,ms:performance.now()-t0,mem:(self.performance.memory&&self.performance.memory.usedJSHeapSize)||0},[a.audio.buffer])}catch(err){self.postMessage({type:'audio',id:m.id,err:String(err),ms:performance.now()-t0})}})}};`;
+let gpuAll = 0;   // every engine's time on sentences, kept when an engine goes
 function gpuWorker() {
   return new Promise((res, rej) => {
     let w;
@@ -97,7 +98,7 @@ function gpuWorker() {
       const m = e.data;
       if (m.type === "ready") res(me);
       else if (m.type === "fail") { w.terminate(); rej(new Error(m.err)); }
-      else if (m.type === "audio") { me.busy--; me.gpuMs += m.ms || 0; const f = wait.get(m.id); wait.delete(m.id); if (f) f(m.err ? null : { pcm: m.pcm, sr: m.sr }); }
+      else if (m.type === "audio") { me.busy--; me.gpuMs += m.ms || 0; gpuAll += m.ms || 0; if (m.mem) me.mem = m.mem; const f = wait.get(m.id); wait.delete(m.id); if (f) f(m.err ? null : { pcm: m.pcm, sr: m.sr }); }
     };
     w.onerror = (e) => { w.terminate(); rej(e); };
     w.postMessage({ type: "load" });
@@ -208,18 +209,18 @@ const tick = () => new Promise((r) => { const c = new MessageChannel(); c.port1.
 
 /** What the audio is doing now, for the factory page's meter: engines, and characters a
  *  second over each 10 seconds of the last few minutes. */
-export const stats = { on: false, engines: 0, dev: "", rates: [], since: 0, chars: 0, idle: [], diag: [], info: null };
+export const stats = { on: false, engines: 0, dev: "", rates: [], since: 0, chars: 0, idle: [], diag: [], info: null, doing: new Set(), backoff: 0 };
 /** The audio log (Dec 21, 3.2): one row every 10 seconds while audio runs, so his own numbers
  *  can show where the time and memory go. The factory page keeps the last hours and lets him
  *  download them. */
-const diagNow = { t0: 0, jobs: 0, chars: 0, gpuMs: 0, waitMs: 0, idle: [], renews: 0 };
+const diagNow = { t0: 0, jobs: 0, chars: 0, gpuMs: 0, waitMs: 0, idle: [], renews: 0, lag: 0, mpc: [] };
 function diagRow(eng, ew, q, inflight) {
   const now = performance.now();
   if (!diagNow.t0) { diagNow.t0 = now; return; }
   if (now - diagNow.t0 < 10000) return;
   const sec = (now - diagNow.t0) / 1000;
   const ws = eng.pool ? eng.ws : [];
-  const gpu = ws.reduce((a, w) => a + (w.gpuMs || 0), 0);
+  const gpu = gpuAll;
   const row = {
     t: Date.now(), engines: ws.filter((w) => !w.retiring).length || 1, jobs: diagNow.jobs, chars: diagNow.chars, charsPerSec: Math.round(diagNow.chars / sec),
     gpuBusyPct: ws.length ? Math.round(100 * (gpu - (diagNow.gpu0 || 0)) / (sec * 1000 * ws.length)) : null,
@@ -227,10 +228,18 @@ function diagRow(eng, ew, q, inflight) {
     inflight, buffered: q.length, encBacklog: ew ? ew.pending : 0, renews: diagNow.renews,
     heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
     jobsPerEngine: ws.map((w) => w.jobs).join("/"),
+    // 3.4: how long each engine took for one character (ms), how late the page's own clock ran
+    // (the whole computer stalling, e.g. Windows writing memory to disk), the engines' own memory,
+    // whether the page was hidden, and what else the factory was doing at the time
+    msPerChar: diagNow.chars && ws.length ? +((gpu - (diagNow.gpu0 || 0)) / diagNow.chars).toFixed(1) : null,
+    lagMs: Math.round(diagNow.lag), engMB: ws.length ? Math.round(ws.reduce((a, w) => a + (w.mem || 0), 0) / 1048576) : null,
+    hidden: typeof document !== "undefined" && document.hidden ? 1 : 0, doing: [...stats.doing].join("+") || "-", backoff: stats.backoff,
   };
   stats.diag.push(row);
   if (stats.diag.length > 2160) stats.diag.shift();
-  Object.assign(diagNow, { t0: now, jobs: 0, chars: 0, waitMs: 0, idle: [], renews: 0, gpu0: gpu });
+  Object.assign(diagNow, { t0: now, jobs: 0, chars: 0, waitMs: 0, idle: [], renews: 0, gpu0: gpu, lag: 0 });
+  if (row.msPerChar != null && row.jobs >= 3) { diagNow.mpc.push(row.msPerChar); if (diagNow.mpc.length > 30) diagNow.mpc.shift(); }
+  return row;
 }
 function statChars(n) {
   const now = performance.now();
@@ -351,13 +360,32 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
   const fill = () => { while (!stopping && inflight < depth() && q.length < depth() * 3) { const x = start(); if (!x) break; q.push(x); } };
   Object.assign(stats, { on: true, dev: eng.dev, engines: eng.pool ? eng.size : 1, rates: [], since: 0, chars: 0, idle: [] });
   // how often an engine had nothing queued (sampled twice a second, last minute)
-  const idleT = eng.pool ? setInterval(() => { const live = eng.ws.filter((w) => !w.retiring), n = live.length, free = live.filter((w) => !w.busy).length; const v = n ? free / n : 0; stats.idle.push(v); diagNow.idle.push(v); if (stats.idle.length > 120) stats.idle.shift(); }, 500) : null;
+  let lastT = performance.now();
+  const idleT = eng.pool ? setInterval(() => { const tn = performance.now(); diagNow.lag = Math.max(diagNow.lag, tn - lastT - 500); lastT = tn; const live = eng.ws.filter((w) => !w.retiring), n = live.length, free = live.filter((w) => !w.busy).length; const v = n ? free / n : 0; stats.idle.push(v); diagNow.idle.push(v); if (stats.idle.length > 120) stats.idle.shift(); }, 500) : null;
   // engines are swapped for fresh ones every so many sentences: a long run gathers memory inside
   // the voice engine (on the graphics chip and in RAM), and a fresh engine starts clean
   const RENEW_AFTER = globalThis.__bsumRenewAfter || 1500;
   let renewing = null;
   if (eng.pool && !stats.info) navigator.gpu.requestAdapter().then((a) => { const i = (a && a.info) || {}; stats.info = { gpu: [i.vendor, i.architecture, i.device, i.description].filter(Boolean).join(" "), ramGB: navigator.deviceMemory || null, cores: navigator.hardwareConcurrency || null, engines: eng.size }; }).catch(() => {});
-  Object.assign(diagNow, { t0: 0, jobs: 0, chars: 0, gpuMs: 0, waitMs: 0, idle: [], renews: 0, gpu0: 0 });
+  Object.assign(diagNow, { t0: 0, jobs: 0, chars: 0, gpuMs: 0, waitMs: 0, idle: [], renews: 0, gpu0: 0, lag: 0, mpc: [] });
+  // 3.4: when every sentence suddenly takes far longer (his log, Dec 21: 15 → 40-77 ms a character
+  // while Windows ran out of memory and wrote it to disk), one engine goes, which frees its memory;
+  // after 10 calm minutes it comes back, up to the number he picked
+  const want = eng.pool ? eng.size : 1;
+  let slowRows = 0, calmSince = performance.now(), adding = false;
+  stats.backoff = 0;
+  const backoff = (row) => {
+    if (!eng.pool || !row || row.msPerChar == null) return;
+    const m = diagNow.mpc.slice(0, -1).slice().sort((a, b) => a - b), base = m.length >= 6 ? m[m.length >> 1] : null;
+    const live = eng.ws.filter((w) => !w.retiring).length;
+    if (base && row.msPerChar > base * 2.5 && row.jobs >= 1) slowRows++; else slowRows = 0;
+    if (slowRows >= 3 && live > 1) { eng.drop(); stats.backoff++; slowRows = 0; calmSince = performance.now(); diagNow.mpc = []; return; }
+    if (slowRows) { calmSince = performance.now(); return; }
+    if (live < want && !adding && performance.now() - calmSince > 10 * 60000) {
+      adding = true; calmSince = performance.now();
+      eng.add().then(() => { stats.backoff = Math.max(0, stats.backoff - 1); }, () => {}).finally(() => { adding = false; });
+    }
+  };
   fill();
   let acc = [], asr = 24000;
   while (q.length) {
@@ -365,7 +393,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
     diagNow.waitMs += performance.now() - w0;
     fill();
     if (r) { statChars(u.text.length); diagNow.jobs++; diagNow.chars += u.text.length; await measure(u.text.length); stats.engines = eng.pool ? eng.ws.filter((w) => !w.retiring).length : 1; }
-    diagRow(eng, ew, q, inflight);
+    backoff(diagRow(eng, ew, q, inflight));
     if (eng.pool) {
       const old = !renewing && eng.ws.find((w) => !w.retiring && w.jobs >= RENEW_AFTER);
       if (old) { diagNow.renews++; renewing = eng.renew(old).catch((e) => console.warn("renew:", e)).finally(() => { renewing = null; }); }
