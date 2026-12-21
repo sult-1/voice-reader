@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261221i";
-import { marked } from "./vendor/marked.esm.js?v=20261221i";
-import * as core from "./core.js?v=20261221i";
-import { readBook } from "./pdftext.js?v=20261221i";
-import { findFigures } from "./figures.js?v=20261221i";
-import { buildPdf } from "./pdfbuild.js?v=20261221i";
-import { svgToPng } from "./mathsvg.js?v=20261221i";
-import * as tts from "./tts.js?v=20261221i";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261221i";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261222a";
+import { marked } from "./vendor/marked.esm.js?v=20261222a";
+import * as core from "./core.js?v=20261222a";
+import { readBook } from "./pdftext.js?v=20261222a";
+import { findFigures } from "./figures.js?v=20261222a";
+import { buildPdf } from "./pdfbuild.js?v=20261222a";
+import { svgToPng } from "./mathsvg.js?v=20261222a";
+import * as tts from "./tts.js?v=20261222a";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261222a";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261221i";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261222a";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -1028,12 +1028,12 @@ $("diagBtn").onclick = async () => {
   const d = (await kv("diag").catch(() => null)) || { rows: [] };
   const rows = d.rows.filter((r) => r.t > Date.now() - DIAG_KEEP);
   if (!rows.length) { say("ما فيه سجل للحين: السجل يبدأ لما يشتغل تحويل الصوت، ويكتب سطر كل 10 ثواني.", true); return; }
-  const cols = ["time", "engines", "jobs", "chars", "charsPerSec", "gpuBusyPct", "idlePct", "waitMsPerSec", "inflight", "buffered", "encBacklog", "renews", "heapMB", "jobsPerEngine", "msPerChar", "lagMs", "engMB", "gpuBufMB", "gpuBufs", "pageTotalMB", "audioHeldMB", "hidden", "doing", "backoff"];
+  const cols = ["time", "engines", "jobs", "chars", "charsPerSec", "gpuBusyPct", "idlePct", "waitMsPerSec", "inflight", "buffered", "encBacklog", "renews", "heapMB", "jobsPerEngine", "msPerChar", "lagMs", "engMB", "gpuBufMB", "gpuBufs", "pageTotalMB", "audioHeldMB", "bufCap", "hidden", "doing", "backoff"];
   const lines = [
     "factory " + document.querySelector("h1 small").textContent.trim() + " | gemini tool " + (bridge || "?") + " | audio " + audioMode() + " | engines set " + tts.superEngines(),
     "machine: " + JSON.stringify(d.info || {}),
     cols.join(","),
-    ...rows.map((r) => [new Date(r.t).toLocaleTimeString("en-GB"), r.engines, r.jobs, r.chars, r.charsPerSec, r.gpuBusyPct, r.idlePct, r.waitMsPerSec, r.inflight, r.buffered, r.encBacklog, r.renews, r.heapMB, r.jobsPerEngine, r.msPerChar, r.lagMs, r.engMB, r.gpuBufMB, r.gpuBufs, r.pageTotalMB, r.audioHeldMB, r.hidden, r.doing, r.backoff].map((v) => (v == null ? "" : v)).join(",")),
+    ...rows.map((r) => [new Date(r.t).toLocaleTimeString("en-GB"), r.engines, r.jobs, r.chars, r.charsPerSec, r.gpuBusyPct, r.idlePct, r.waitMsPerSec, r.inflight, r.buffered, r.encBacklog, r.renews, r.heapMB, r.jobsPerEngine, r.msPerChar, r.lagMs, r.engMB, r.gpuBufMB, r.gpuBufs, r.pageTotalMB, r.audioHeldMB, r.bufCap, r.hidden, r.doing, r.backoff].map((v) => (v == null ? "" : v)).join(",")),
   ];
   const a = el("a", { href: URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "text/plain" })), download: "سجل الصوت " + new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", "-") + ".txt" });
   document.body.append(a); a.click(); a.remove();

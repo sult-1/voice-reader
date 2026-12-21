@@ -82,11 +82,24 @@ self.onmessage=async e=>{const m=e.data;
 // one voice engine on the graphics chip, in a worker (jobs run one after another inside it)
 // (3.4) the worker counts the graphics-chip memory its voice engine holds (buffers made minus
 // buffers let go), for the log; Windows can spill that memory into RAM when the chip is full
-const GSRC = `import {KokoroTTS} from "${KURL}";let tts=null,chain=Promise.resolve();const gb={n:0,b:0};
+// (3.6) The voice engine (onnxruntime on WebGPU) keeps the graphics-chip buffers it is done with, to
+// reuse them, up to a fixed number of each size: for the big sizes that is up to about 4 GB per
+// engine. Kokoro's big buffers change size with every sentence, so they pile up (measured on his PC,
+// Dec 22: one engine held 2.2 GB after a few sentences; the model itself is 0.35 GB), and Windows
+// moves what doesn't fit on the chip into RAM. The engine reads its limits from a Map built when it
+// starts; the worker hands it a Map that keeps fewer of the big ones. Same model, same sound.
+// Measured on his PC (Dec 22, one engine, same 18 sentences, turns with the unchanged engine):
+// unchanged 2.2 GB, 32-37 characters a second; kept under 1.6 GB, 38 (same speed); 1.2 GB, 18 (too
+// tight: it keeps remaking big buffers); 3 per size, 1.0 GB but about a quarter slower.
+// So: once the engine holds 1.6 GB on the chip, a big buffer it is done with is let go.
+const BUF_CAP = "(k>=8388608&&gb.b>1600*1048576)?0:v";
+const GSRC = `let tts=null,chain=Promise.resolve();const gb={n:0,b:0};let capOn=0;
 try{const D=self.GPUDevice&&self.GPUDevice.prototype,B=self.GPUBuffer&&self.GPUBuffer.prototype;if(D&&B){const cb=D.createBuffer,de=B.destroy;D.createBuffer=function(d){const x=cb.call(this,d);gb.n++;gb.b+=(d&&d.size)||0;try{x.__bs=(d&&d.size)||0}catch(e){}return x};B.destroy=function(){if(this.__bs!==undefined&&!this.__bd){this.__bd=1;gb.n--;gb.b-=this.__bs}return de.call(this)}}}catch(e){}
+const M0=self.Map;try{class BM extends M0{constructor(a){super(a);try{if(Array.isArray(a)&&a.length>20&&a.some(x=>Array.isArray(x)&&x[0]===167772160)){const g=M0.prototype.get.bind(this);this.get=k=>{const v=g(k);return v===undefined?v:(${BUF_CAP})};capOn=1}}catch(e){}}}self.Map=BM}catch(e){}
 self.onmessage=e=>{const m=e.data;
   if(m.type==='load'){(async()=>{try{if(!self.navigator.gpu||!(await self.navigator.gpu.requestAdapter()))throw new Error('no gpu in worker');
-    tts=await KokoroTTS.from_pretrained('${KMODEL}',{dtype:'fp32',device:'webgpu'});self.postMessage({type:'ready'})}catch(err){self.postMessage({type:'fail',err:String(err)})}})()}
+    const {KokoroTTS}=await import("${KURL}");
+    tts=await KokoroTTS.from_pretrained('${KMODEL}',{dtype:'fp32',device:'webgpu'});await tts.generate('Ready.',{voice:'${VOICE}'});self.Map=M0;self.postMessage({type:'ready',capOn})}catch(err){self.Map=M0;self.postMessage({type:'fail',err:String(err)})}})()}
   else if(m.type==='gen'){chain=chain.then(async()=>{const t0=performance.now();try{const a=await tts.generate(m.text,{voice:m.voice});self.postMessage({type:'audio',id:m.id,pcm:a.audio,sr:a.sampling_rate,ms:performance.now()-t0,mem:(self.performance.memory&&self.performance.memory.usedJSHeapSize)||0,gbn:gb.n,gbb:gb.b},[a.audio.buffer])}catch(err){self.postMessage({type:'audio',id:m.id,err:String(err),ms:performance.now()-t0})}})}};`;
 let gpuAll = 0;   // every engine's time on sentences, kept when an engine goes
 function gpuWorker() {
@@ -99,7 +112,7 @@ function gpuWorker() {
       run: (t) => new Promise((r) => { const id = ++n; me.busy++; me.jobs++; wait.set(id, r); w.postMessage({ type: "gen", id, text: t, voice: VOICE }); }) };
     w.onmessage = (e) => {
       const m = e.data;
-      if (m.type === "ready") res(me);
+      if (m.type === "ready") { me.capOn = !!m.capOn; res(me); }
       else if (m.type === "fail") { w.terminate(); rej(new Error(m.err)); }
       else if (m.type === "audio") { me.busy--; me.gpuMs += m.ms || 0; gpuAll += m.ms || 0; if (m.mem) me.mem = m.mem; if (m.gbb !== undefined) { me.gbn = m.gbn; me.gbb = m.gbb; if (me.jobs >= 20 && me.gb0 === undefined) me.gb0 = m.gbb; } const f = wait.get(m.id); wait.delete(m.id); if (f) f(m.err ? null : { pcm: m.pcm, sr: m.sr }); }
     };
@@ -239,6 +252,7 @@ function diagRow(eng, ew, q, inflight) {
     gpuBufMB: ws.some((w) => w.gbb !== undefined) ? Math.round(ws.reduce((a, w) => a + (w.gbb || 0), 0) / 1048576) : null,
     gpuBufs: ws.some((w) => w.gbn !== undefined) ? ws.reduce((a, w) => a + (w.gbn || 0), 0) : null,
     pageTotalMB: performance.memory ? Math.round(performance.memory.totalJSHeapSize / 1048576) : null, audioHeldMB: Math.round((stats.heldBytes || 0) / 1048576),
+    bufCap: ws.length ? ws.filter((w) => w.capOn).length : null,
     hidden: typeof document !== "undefined" && document.hidden ? 1 : 0, doing: [...stats.doing].join("+") || "-", backoff: stats.backoff,
   };
   stats.diag.push(row);
