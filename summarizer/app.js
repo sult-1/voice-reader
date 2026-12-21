@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261221f";
-import { marked } from "./vendor/marked.esm.js?v=20261221f";
-import * as core from "./core.js?v=20261221f";
-import { readBook } from "./pdftext.js?v=20261221f";
-import { findFigures } from "./figures.js?v=20261221f";
-import { buildPdf } from "./pdfbuild.js?v=20261221f";
-import { svgToPng } from "./mathsvg.js?v=20261221f";
-import * as tts from "./tts.js?v=20261221f";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261221f";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261221g";
+import { marked } from "./vendor/marked.esm.js?v=20261221g";
+import * as core from "./core.js?v=20261221g";
+import { readBook } from "./pdftext.js?v=20261221g";
+import { findFigures } from "./figures.js?v=20261221g";
+import { buildPdf } from "./pdfbuild.js?v=20261221g";
+import { svgToPng } from "./mathsvg.js?v=20261221g";
+import * as tts from "./tts.js?v=20261221g";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261221g";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261221f";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261221g";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -295,6 +295,7 @@ function statusOf(b) {
       if (g.state === "paused") return { text: "موقف في جيميناي. اضغط «كمّل» في لوحة الأداة هناك.", cls: "bad" };
       if (g.state === "run") return { text: `يلخّص في جيميناي: خلص ${got} من ${n} جزء`, frac: got / n };
       if (g.state === "attach") return { text: "يرفق ملفات الكتاب في محادثة جديدة…", frac: 0 };
+      if (g.state === "queued" && geminiAlive()) return { text: "دوره في جيميناي: يبدأ أول ما يفضى تبويب من الكتاب اللي قبله", cls: "muted", frac: 0 };
       return { text: geminiAlive() ? "يفتح محادثة جديدة في جيميناي…" : "ينتظر تبويب جيميناي (اضغط «افتح جيميناي» فوق).", frac: 0 };
     }
     case "replies": return { text: "يبني الـPDF…", frac: 1 };
@@ -473,6 +474,7 @@ async function plan(b) {
 
 // --------------------------------------------------------------- bridge --
 // The Tampermonkey script marks the page and talks through DOM events.
+let gemOld = 0;   // Gemini tabs on a version before 3.6.0
 let bridge = null, beatAt = 0, gemTabs = null;   // gemTabs: Gemini tabs working now (the script says, from 3.1)
 const geminiAlive = () => Date.now() - beatAt < BEAT_FRESH;
 const older = (a, b) => { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
@@ -494,6 +496,7 @@ function paintBridge() {
     st.textContent = `الأداة متصلة ✓ (نسخة ${bridge}).` + (gemTabs != null
       ? (gemTabs ? ` تبويبات جيميناي الشغالة: ${gemTabs} من 2 ✓` + (gemTabs < 2 ? " (افتح الثاني عشان يخلص أسرع)" : "") : " تبويب جيميناي مو مفتوح.")
       : geminiAlive() ? " تبويب جيميناي مفتوح ✓" : " تبويب جيميناي مو مفتوح.");
+    if (gemOld) { st.className = "bad"; st.textContent += ` ${gemOld === 1 ? "تبويب جيميناي واحد" : "تبويبين جيميناي"} على نسخة قديمة من الأداة: حدّثه (F5) عشان ياخذ الكتاب اللي بعده.`; }
   }
   $("bridgeInstall").classList.toggle("hide", !!bridge && !older(bridge, US_VERSION));
 }
@@ -529,6 +532,7 @@ $("pauseGemini").onclick = () => {
   say(gemPaused ? "رجّعت جيميناي. التبويبات تكمّل من نفس الجزء." : "وقّفت جيميناي مؤقتاً. التبويبات تخلص الرد اللي تكتبه الحين وما ترسل شيء بعده. الصوت يكمّل عادي.");
 };
 document.addEventListener("bsum:lanes", (e) => { const n = +e.detail; if (n !== gemTabs) { gemTabs = n; paintBridge(); } });
+document.addEventListener("bsum:oldtabs", (e) => { const n = +e.detail || 0; if (n !== gemOld) { gemOld = n; paintBridge(); } });
 // Gemini's freezes, counted by the Gemini tool (3.5.0+): the last hour and the last day
 document.addEventListener("bsum:freezes", (e) => {
   let f = null; try { f = JSON.parse(e.detail); } catch (err) { return; }
@@ -899,7 +903,13 @@ async function geminiLane() {
     const books = await queue().catch(() => []);
     // a book already in Gemini goes on first, so a book put back in the queue (or added with a lower number) waits its turn
     // replies waiting to be built go first: building needs no Gemini, so it doesn't wait for a book in Gemini («أعد بناء الـPDF»)
-    const b = books.find((x) => x.s && x.s.status === "replies") || books.find((x) => x.s && x.s.status === "gemini") || books.find((x) => !x.s || ["planned", "gemini", "replies"].includes(x.s.status));
+    // 3.3: with a Gemini tool of 3.6.0 or later, two books can be in Gemini at once: a tab with nothing
+    // left in the first book (its last part is in the other tab) starts the next one instead of waiting
+    const inGem = books.filter((x) => x.s && x.s.status === "gemini").length;
+    const cap = !FAKE && bridge && !older(bridge, "3.6.0") ? 2 : 1;
+    const b = books.find((x) => x.s && x.s.status === "replies")
+      || (inGem < cap && books.find((x) => !x.s || x.s.status === "planned"))
+      || books.find((x) => x.s && x.s.status === "gemini") || books.find((x) => !x.s || ["planned", "gemini", "replies"].includes(x.s.status));
     if (!b) { await nap(30000); continue; }
     const stem = b.stem;
     const at = !b.s ? "plan" : b.s.status === "replies" ? "build" : "gemini";

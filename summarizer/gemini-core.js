@@ -18,12 +18,14 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.5.3";
+  const VERSION = "3.6.0";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
   try { if (window.self !== window.top) return; } catch (e) { return; }
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
+  const jget = (k, d) => { try { const v = JSON.parse(GM_getValue(k, "null")); return v == null ? d : v; } catch (e) { return d; } };
+  const TERMINAL = ["done", "failed", "stopped", "collected"];
   const sendEvt = (name, detail) => document.dispatchEvent(new CustomEvent(name, { detail: typeof detail === "string" ? detail : JSON.stringify(detail) }));
 
   // ------------------------------------------------------ steady timers --
@@ -64,15 +66,44 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   if (location.hostname !== "gemini.google.com") {
     document.documentElement.dataset.bsumBridge = VERSION;
     const push = (id) => { const v = GM_getValue("prog_" + id, null); if (v) sendEvt("bsum:progress", v); };
+    // 3.6.0: books waiting for Gemini are a list ("books"), each with its own files ("jobfiles_<id>"),
+    // so a tab with nothing left in one book starts the next book at once. Only this page writes the list.
+    const dropBook = (id) => {
+      GM_setValue("books", JSON.stringify(jget("books", []).filter((x) => x.id !== id)));
+      GM_deleteValue("jobfiles_" + id);
+      for (const k of GM_listValues()) if (k.startsWith("arch_") && k.endsWith("_" + id)) GM_deleteValue(k);
+    };
+    const pruneBooks = () => { for (const b of jget("books", [])) { const pg = jget("prog_" + b.id, null); if (pg && TERMINAL.includes(pg.state)) dropBook(b.id); } };
+    // a book handed over by a version before 3.6.0 ("book" or a waiting "job") joins the list
+    const migrateBooks = () => {
+      if (Array.isArray(jget("books", null))) return;
+      const list = [], b = jget("book", null), j = jget("job", null);
+      if (b && b.id && Array.isArray(b.parts)) {
+        const pg = jget("prog_" + b.id, null), f = jget("jobfiles", null);
+        if (!(pg && TERMINAL.includes(pg.state)) && f) { GM_setValue("jobfiles_" + b.id, JSON.stringify(f)); list.push({ id: b.id, stem: b.stem, parts: b.parts, created: b.created || Date.now() }); }
+      }
+      if (j && !j.claimed && j.id && Array.isArray(j.parts) && j.files && !list.some((x) => x.id === j.id)) { GM_setValue("jobfiles_" + j.id, JSON.stringify(j.files)); list.push({ id: j.id, stem: j.stem, parts: j.parts, created: j.created || Date.now() }); }
+      GM_setValue("books", JSON.stringify(list));
+      GM_deleteValue("book"); GM_deleteValue("job");
+    };
+    migrateBooks(); pruneBooks();
     document.addEventListener("bsum:send", (e) => {
       const job = JSON.parse(e.detail);
-      GM_setValue("job", JSON.stringify(job));
+      migrateBooks();
+      for (const x of jget("books", [])) if (x.id === job.id || x.stem === job.stem) dropBook(x.id);   // a book sent again replaces its older run
+      GM_setValue("jobfiles_" + job.id, JSON.stringify(job.files));
+      const l = jget("books", []).concat([{ id: job.id, stem: job.stem, parts: job.parts, created: job.created || Date.now() }]);
+      for (const x of l.slice(0, -4)) dropBook(x.id);
+      GM_setValue("books", JSON.stringify(l.slice(-4)));
     });
     // new messages for a book already running (a new chat every few parts)
-    document.addEventListener("bsum:parts", (e) => { GM_setValue("parts_upd", e.detail); });
+    document.addEventListener("bsum:parts", (e) => {
+      GM_setValue("parts_upd", e.detail);
+      try { const u = JSON.parse(e.detail), l = jget("books", []), b = l.find((x) => x.id === u.id); if (b && Array.isArray(u.parts) && u.parts.length === b.parts.length) { b.parts = u.parts; GM_setValue("books", JSON.stringify(l)); } } catch (err) { /* bad update */ }
+    });
     document.addEventListener("bsum:pull", () => { for (const k of GM_listValues()) if (k.startsWith("prog_")) push(k.slice(5)); sendEvt("bsum:paused", +GM_getValue("gem_pause", 0) > 0 ? "1" : "0"); });
-    document.addEventListener("bsum:forget", (e) => { GM_deleteValue("prog_" + e.detail); });
-    GM_addValueChangeListener("last", (name, old, val) => { if (val) push(String(val).split("|")[0]); });
+    document.addEventListener("bsum:forget", (e) => { GM_deleteValue("prog_" + e.detail); dropBook(e.detail); });
+    GM_addValueChangeListener("last", (name, old, val) => { if (val) { push(String(val).split("|")[0]); pruneBooks(); } });
     // how many Gemini tabs work now (up to two, each in its own chats)
     const tabsNow = () => ["a", "b"].filter((x) => { try { const o = JSON.parse(GM_getValue("owner_" + x, "null")); return !!o && Date.now() - o.t < 75000; } catch (e) { return false; } }).length;
     // Gemini's freezes (3.5.0): how many and how long in the last hour and day, for the factory page
@@ -81,7 +112,9 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       const sum = (from) => { const x = l.filter((f) => f.t > from); return { n: x.length, max: x.reduce((a, f) => Math.max(a, f.s), 0), total: Math.round(x.reduce((a, f) => a + f.s, 0)), worst: x.reduce((a, f) => (!a || f.s > a.s ? f : a), null) }; };
       return { hour: sum(Date.now() - 36e5), day: sum(Date.now() - 864e5) };
     };
-    const beat = () => { const t = +GM_getValue("gem_beat", 0); sendEvt("bsum:beat", String(t ? Date.now() - t : 1e12)); sendEvt("bsum:lanes", String(tabsNow())); sendEvt("bsum:freezes", freezes()); };
+    // Gemini tabs still on a version before 3.6.0 (they don't see the book list): the page asks him to refresh them
+    const oldTabs = () => ["a", "b"].filter((x) => { const o = jget("owner_" + x, null); if (!o || Date.now() - o.t >= 75000) return false; const v = String(o.v || "0").split(".").map(Number); return (v[0] || 0) * 1e6 + (v[1] || 0) * 1e3 + (v[2] || 0) < 3006000; }).length;
+    const beat = () => { const t = +GM_getValue("gem_beat", 0); sendEvt("bsum:beat", String(t ? Date.now() - t : 1e12)); sendEvt("bsum:lanes", String(tabsNow())); sendEvt("bsum:oldtabs", String(oldTabs())); sendEvt("bsum:freezes", freezes()); };
     GM_addValueChangeListener("gem_beat", beat);
     setInterval(beat, 5000);
     // The pulse: a Gemini tab in the background or behind other windows gets its
@@ -91,7 +124,8 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     // «بداية نظيفة»: the page wipes its work folder and asks us to forget every run
     document.documentElement.dataset.bsumReset = "1";
     document.addEventListener("bsum:reset", () => {
-      for (const k of GM_listValues()) if (["bsum_run_v2", "job", "jobfiles", "last", "book", "lane_a", "lane_b", "hold"].includes(k) || k.startsWith("prog_")) GM_deleteValue(k);
+      for (const k of GM_listValues()) if (["bsum_run_v2", "job", "jobfiles", "last", "book", "lane_a", "lane_b", "hold"].includes(k) || /^(prog_|jobfiles_|arch_)/.test(k)) GM_deleteValue(k);
+      GM_setValue("books", "[]");
       GM_setValue("reset", Date.now());   // the Gemini tab cleans its input box and opens a new chat
     });
     // the Gemini panel's «بداية نظيفة» button asks the page to do it
@@ -158,7 +192,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   const laneNo = (x) => (x === "b" ? 2 : 1);
   let SLOT = null, slotAt = 0;
   const isOwner = () => !!SLOT && (ownerOf(SLOT) || {}).tab === TAB;
-  function claim() { if (!SLOT) return; GM_setValue("owner_" + SLOT, JSON.stringify({ tab: TAB, t: Date.now(), lk: lockSince ? 1 : 0, since: lockSince })); GM_setValue("gem_beat", Date.now()); }
+  function claim() { if (!SLOT) return; GM_setValue("owner_" + SLOT, JSON.stringify({ tab: TAB, t: Date.now(), lk: lockSince ? 1 : 0, since: lockSince, v: VERSION })); GM_setValue("gem_beat", Date.now()); }
   // A check tab (sessionStorage bsum_debug=1) never takes a lane: it only lets the steps be tried by hand.
   const DEBUG = (() => { try { if (/bsum[-_]check/.test(location.href)) sessionStorage.setItem("bsum_debug", "1"); return sessionStorage.getItem("bsum_debug") === "1"; } catch (e) { return false; } })();
   function heartbeat() {
@@ -670,7 +704,10 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     publish(s);
   }
   /** Both lanes' runs of this book. */
-  const lanesOf = (id) => LANES.map((x) => (x === SLOT ? st : loadLane(x))).filter((l) => l && l.id === id);
+  // a lane that moved on to the next book leaves its replies of this book behind ("arch_<lane>_<id>")
+  const lanesOf = (id) => LANES.map((x) => (x === SLOT ? st : loadLane(x))).filter((l) => l && l.id === id)
+    .concat(LANES.map((x) => jget("arch_" + x + "_" + id, null)).filter(Boolean));
+  const otherRun = (id) => LANES.filter((x) => x !== SLOT).map(loadLane).find((l) => l && l.id === id);
   /** Every reply of the book, from both lanes (a good one beats a short one). */
   function allGot(id) {
     const got = {};
@@ -691,7 +728,8 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     let state = "run", until = null;
     if (has("failed").length) state = "failed";
     else if (has("stopped").length) state = "stopped";
-    else if (!missing.length) state = "done";
+    // every part has a reply, and no tab is still redoing one (a weak first reply is kept while its redo is asked, 3.6.0)
+    else if (!missing.length && !ls.some(active)) state = "done";
     else if (has("run", "attach").length) state = has("run").length ? "run" : "attach";
     else if (has("needfiles").length) state = "needfiles";
     else if (has("paused").length) state = "paused";
@@ -1166,8 +1204,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   const MATH_SYM = new Set("=±√∫∑∏∂∞≈≠≤≥×÷→⇒∝′″αβγδεζηθικλμνξπρστυφχψωΓΔΘΛΞΠΣΦΨΩ²³⁴ⁿ₀₁₂");
   function bookPageStats(id) {
     if (pageWords && pageWords.id === id) return pageWords;
-    let files = null;
-    try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
+    const files = filesOf(id);
     const map = new Map(), sym = new Map();
     for (const f of files || []) for (const piece of String(f.text).split(/(?==== PAGE \d+ ===)/)) {
       const m = /^=== PAGE (\d+) ===/.exec(piece);
@@ -1255,16 +1292,15 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (!st.chatStart) st.chatStart = 1;
     if (!st.from) st.from = st.chatStart;
     st.to = Math.min(st.chatStart + chunkSize(u.parts) - 1, u.parts.length);
-    const b = book();
+    const b = book();   // a factory page before 3.6.0 keeps one book; 3.6.0's page updates its list itself
     if (b && b.id === st.id) { b.parts = u.parts; GM_setValue("book", JSON.stringify(b)); }
     save(st);
   }
   /** My run is for a book the factory moved on from, or the other tab stopped it. */
   function dropOld() {
     if (!st || !active(st)) return;
-    const j = pendingJob();
-    const o = lanesOf(st.id).find((l) => l.lane !== SLOT);
-    if ((j && j.id !== st.id) || (o && ["failed", "stopped"].includes(o.state))) { st.state = "stopped"; note("وقفت: الكتاب انتهى في التبويب الثاني أو المصنع انتقل للي بعده"); save(st); }
+    const o = otherRun(st.id);
+    if (bookGone(st.id) || (o && ["failed", "stopped"].includes(o.state))) { st.state = "stopped"; note("وقفت: الكتاب انتهى في التبويب الثاني أو المصنع انتقل للي بعده"); save(st); }
   }
   async function attachAgain(force) {
     if (attaching) return;
@@ -1280,8 +1316,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       note(`التبويب الثاني وصل لحد جيميناي${hd.why ? " («" + hd.why.slice(0, 80) + "»)" : ""}. أكمّل الجزء ${st.k} الساعة ${t} معه.`);
       return save(st);
     }
-    let files = null;
-    try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
+    let files = filesOf(st.id);
     files = chatFile(st, files);
     if (files) st.files = files.map((f) => f.name);
     st.state = "attach"; st.attachedIn = null; st.chat = "/app"; st.started = false; save(st); paint();
@@ -1474,9 +1509,11 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   }
 
   // --------------------------------------------------------------- jobs --
-  // The factory hands over one book at a time ("job"). It becomes "book", and
-  // each tab takes the next group of parts nobody has: tab 1 parts 1-3, tab 2
-  // parts 4-6, then whoever is free takes 7-9, and so on.
+  // The factory hands books over in a list ("books", 3.6.0), each with its files in
+  // "jobfiles_<id>". Each tab takes the next group of parts nobody has, oldest book first:
+  // tab 1 part 1, tab 2 part 2, then whoever is free takes the next one. A tab with
+  // nothing left in a book (the last part is in the other tab) starts the next book.
+  // A factory page before 3.6.0 hands over one book at a time ("job", then "book").
   const pendingJob = () => { try { const j = JSON.parse(GM_getValue("job", "null")); return j && !j.claimed && j.parts ? j : null; } catch (e) { return null; } };
   const book = () => { try { return JSON.parse(GM_getValue("book", "null")); } catch (e) { return null; } };
   function takeJob(job) {
@@ -1484,47 +1521,75 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     GM_setValue("jobfiles", JSON.stringify(job.files));
     GM_setValue("job", JSON.stringify({ id: job.id, stem: job.stem, claimed: true, created: job.created }));
   }
+  /** The books to work on, oldest first. */
+  function bookList(look) {
+    const l = jget("books", null);
+    if (!Array.isArray(l) && !look) { const job = pendingJob(); if (job) takeJob(job); }
+    const out = (Array.isArray(l) ? l : []).filter((x) => x && x.id && Array.isArray(x.parts) && x.parts.length);
+    const b = book();   // kept by an older page, or by a run from before 3.1
+    if (b && b.id && Array.isArray(b.parts) && b.parts.length && !out.some((x) => x.id === b.id)) out.unshift(b);
+    return out;
+  }
+  const bookGone = (id) => { const l = jget("books", null); if (!Array.isArray(l)) { const j = pendingJob(); return !!j && j.id !== id; } const b = book(); return !l.some((x) => x.id === id) && !(b && b.id === id); };
+  function filesOf(id) {
+    const f = jget("jobfiles_" + id, null);
+    if (f) return f;
+    const b = book();
+    return !b || b.id === id ? jget("jobfiles", null) : null;
+  }
+  /** This lane moves on to another book: its replies of the last one stay where the other tab can count them. */
+  function leaveBook(s) {
+    if (!s || !s.id || !Object.keys(s.got || {}).length) return;
+    GM_setValue("arch_" + SLOT + "_" + s.id, JSON.stringify({ id: s.id, stem: s.stem, lane: SLOT, parts: s.parts, got: s.got, state: "done", note: "" }));
+  }
   const overlap = (l, a, z) => !!l.from && l.from <= z && (l.to || l.parts.length) >= a;
   let going = false;
   async function nextWork() {
     if (going || !isOwner()) return;
-    const job = pendingJob();
-    if (job) takeJob(job);
-    const b = book();
-    if (!b || !b.parts || !b.parts.length) return;
-    if (st && st.id === b.id && ["done", "failed", "stopped"].includes(st.state)) return;
-    try { const pg = JSON.parse(GM_getValue("prog_" + b.id, "null")); if (pg && pg.state === "done") return; } catch (e) { /* no record */ }   // a book already handed back
-    const o = lanesOf(b.id).find((l) => l.lane !== SLOT);   // the other tab's run of this book
-    if (o && ["failed", "stopped"].includes(o.state)) return;
+    const list = bookList();
+    if (!list.length) return;
     going = true;
     try {
-      if (!st || st.id !== b.id) st = { id: b.id, stem: b.stem, lane: SLOT, parts: b.parts, files: [], got: {}, log: [], k: 1, state: "free", started: Date.now(), moves: 0 };
-      const got = allGot(b.id), n = b.parts.length, cp = chunkSize(b.parts);
-      if (b.parts.every((p) => got[p.index])) { st.state = "done"; note("خلص «" + b.stem + "». الردود رجعت للمصنع، وأنتظر الكتاب الجاي."); return save(st); }
-      const oLive = !!o && !staleOwner(ownerOf(o.lane));
-      for (let a = 1; a <= n; a += cp) {
-        const z = Math.min(a + cp - 1, n);
-        const left = b.parts.slice(a - 1, z).map((p) => p.index).filter((i) => !got[i]);
-        if (!left.length) continue;
-        if (o && active(o) && overlap(o, a, z)) {
-          if (oLive) continue;   // the other tab is on these
-          // the other tab is gone (silent for 3 minutes): take its parts over
-          GM_setValue(laneKey(o.lane), JSON.stringify(Object.assign({}, o, { state: "moved", moves: (o.moves || 0) + 1, note: "كمّلها التبويب الثاني" })));
+      let busyIn = null;
+      for (const b of list) {
+        if (st && st.id === b.id && ["failed", "stopped"].includes(st.state)) continue;
+        const pg = jget("prog_" + b.id, null);
+        if (pg && TERMINAL.includes(pg.state)) continue;   // a book already handed back
+        const o = otherRun(b.id);   // the other tab's run of this book
+        if (o && ["failed", "stopped"].includes(o.state)) continue;
+        const got = allGot(b.id), n = b.parts.length, cp = chunkSize(b.parts);
+        if (b.parts.every((p) => got[p.index])) {
+          if (st && st.id === b.id && st.state !== "done") { st.state = "done"; note("خلص «" + b.stem + "». الردود رجعت للمصنع."); save(st); }
+          continue;
         }
-        Object.assign(st, { lane: SLOT, from: left[0], to: z, k: left[0], chatStart: left[0], redo: false, tries: {}, errs: {}, restarts: 0, attachTries: 0, autoAgain: false,
-          failSend: 0, failSince: null, busy: 0, busySince: null, phase: "send", state: "attach", chat: "/app", started: false, until: null, attachedIn: null, tempSkip: false, tempMiss: 0 });
-        note(`آخذ الأجزاء ${left[0]} إلى ${z}…`);
-        save(st); paint();
-        if (SLOT === "b") {
-          // both tabs may pick the same parts at the same moment: tab 1 keeps them
-          await sleep(2500);
-          const o2 = loadLane("a");
-          if (o2 && o2.id === st.id && active(o2) && overlap(o2, st.from, st.to)) { st.state = "free"; note("التبويب الأول أخذ هالأجزاء. آخذ اللي بعدها"); return save(st); }
+        const oLive = !!o && !staleOwner(ownerOf(o.lane));
+        for (let a = 1; a <= n; a += cp) {
+          const z = Math.min(a + cp - 1, n);
+          const left = b.parts.slice(a - 1, z).map((p) => p.index).filter((i) => !got[i]);
+          if (!left.length) continue;
+          if (o && active(o) && overlap(o, a, z)) {
+            if (oLive) continue;   // the other tab is on these
+            // the other tab is gone (silent for 3 minutes): take its parts over
+            GM_setValue(laneKey(o.lane), JSON.stringify(Object.assign({}, o, { state: "moved", moves: (o.moves || 0) + 1, note: "كمّلها التبويب الثاني" })));
+          }
+          if (!st || st.id !== b.id) { leaveBook(st); st = { id: b.id, stem: b.stem, lane: SLOT, parts: b.parts, files: [], got: {}, log: [], k: 1, state: "free", started: Date.now(), moves: 0 }; }
+          Object.assign(st, { lane: SLOT, from: left[0], to: z, k: left[0], chatStart: left[0], redo: false, tries: {}, errs: {}, restarts: 0, attachTries: 0, autoAgain: false,
+            failSend: 0, failSince: null, busy: 0, busySince: null, phase: "send", state: "attach", chat: "/app", started: false, until: null, attachedIn: null, tempSkip: false, tempMiss: 0 });
+          note((list[0].id !== b.id ? "«" + b.stem + "»: " : "") + `آخذ الأجزاء ${left[0]} إلى ${z}…`);
+          save(st); paint();
+          if (SLOT === "b") {
+            // both tabs may pick the same parts at the same moment: tab 1 keeps them
+            await sleep(2500);
+            const o2 = loadLane("a");
+            if (o2 && o2.id === st.id && active(o2) && overlap(o2, st.from, st.to)) { st.state = "free"; note("التبويب الأول أخذ هالأجزاء. آخذ اللي بعدها"); return save(st); }
+          }
+          going = false;
+          return attachAgain();
         }
-        going = false;
-        return attachAgain();
+        if (o && active(o)) busyIn = busyIn || o;
       }
-      const wait = o ? `باقي الأجزاء في التبويب ${laneNo(o.lane)}. أنتظره يخلص` : "أنتظر";
+      if (!st || st.state === "done") return;
+      const wait = busyIn ? `باقي الأجزاء في التبويب ${laneNo(busyIn.lane)}، وما فيه كتاب ثاني جاهز. أنتظر` : "أنتظر الكتاب الجاي من المصنع";
       if (st.state !== "free" || st.note !== wait) { st.state = "free"; note(wait); save(st); }
     } finally { going = false; }
   }
@@ -1724,6 +1789,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     }, TICK_MS);
     setInterval(() => { if (st && (st.state === "limit" || st.state === "retry")) paint(); }, 1000);
     GM_addValueChangeListener("job", () => { if (idle()) setTimeout(tick, 300); });
+    GM_addValueChangeListener("books", () => { if (idle()) setTimeout(tick, 300); });
   }
   if (typeof window !== "undefined") window.__bsumTest = { parseReset, isLimit, LIMIT_PLAIN, freeze: (sec) => onFreeze(sec), freezes: () => freezeSummary() };
   if (DEBUG) {
@@ -1746,10 +1812,10 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       emptyBox: () => emptyBox([]),
       // a real part in this tab, as a lane would send it (go=false: just show the message and files)
       trial: async (k, go, extra) => {
-        const b = book();
+        const b = bookList(true)[0];
         if (!b || !b.parts || !b.parts[k - 1]) return "no part " + k;
         const t = { id: b.id, parts: b.parts, chatStart: k, to: Math.min(k + CHAT_MAX - 1, b.parts.length), k, started: false, redo: false };
-        let files = null; try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
+        let files = filesOf(b.id);
         files = chatFile(t, files);
         const msg = msgFor(t, b.parts[k - 1]) + (extra ? "\n\n" + extra : "");
         if (!go) return { target: b.parts[k - 1].target, pages: b.parts[k - 1].pages, msg, files: (files || []).map((f) => f.name + " " + f.text.length) };
@@ -1778,12 +1844,11 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       last: () => { const r = responses()[responses().length - 1]; const t = unfence(fullText(r), r); return { busy: !!busy(), words: words(t), head: HEAD.test(t), tail: TAIL.test(t), start: t.slice(0, 200), end: t.slice(-300) }; },
       state: () => {
         const lane = (x) => { const l = loadLane(x); return l && { id: l.id, stem: l.stem, state: l.state, k: l.k, from: l.from, to: l.to, note: l.note, log: (l.log || []).slice(-8), stops: Object.entries(l.got || {}).filter(([, g]) => /\[\[\s*STOP/i.test(g.text || "")).map(([k, g]) => k + ": " + (/\[\[\s*STOP[\s\S]{0,300}/i.exec(g.text) || [""])[0]) }; };
-        let files = null; try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
-        let job = null; try { job = JSON.parse(GM_getValue("book", "null")); } catch (e) { job = null; }
-        return { a: lane("a"), b: lane("b"), book: job && { id: job.id, stem: job.stem, parts: (job.parts || []).length }, files: (files || []).map((f) => ({ name: f.name, len: f.text.length })) };
+        const list = bookList(true), job = list[0] || null, files = job ? filesOf(job.id) : null;
+        return { a: lane("a"), b: lane("b"), books: list.map((x) => ({ id: x.id, stem: x.stem, parts: x.parts.length })), book: job && { id: job.id, stem: job.stem, parts: (job.parts || []).length }, files: (files || []).map((f) => ({ name: f.name, len: f.text.length })) };
       },
       pages: (from, to) => {
-        let files = null; try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
+        const b0 = bookList(true)[0], files = b0 ? filesOf(b0.id) : null;
         const out = [];
         for (const f of files || []) for (const piece of String(f.text).split(/(?==== PAGE \d+ ===)/)) { const m = /^=== PAGE (\d+) ===/.exec(piece); if (m && +m[1] >= from && +m[1] <= to) out.push(piece.slice(0, 600)); }
         return out;
