@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.5.0";
+  const VERSION = "3.5.1";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -364,6 +364,26 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   // saved, so nothing lands in Downloads. If no file can be caught twice in a
   // book, that book goes on with the reply written in the chat.
   const fileMode = () => GM_getValue("file_mode", "0") === "1";   // off: on the real Gemini (Dec 19) the "file" came back as a code block in the chat, not a file
+  /** Dec 21 (3.5.1): the freezes come from Gemini drawing the reply's math. Each equation
+   *  becomes hundreds of page elements, and Gemini draws the whole reply again with every
+   *  piece that streams in (book 33's part 8, pages 259-277: 755 words, 173 equations, 12,490
+   *  elements, the page blocked 4, 9, then 19 seconds). Asked to write the reply inside one
+   *  code block, Gemini shows it as plain text: the same part came back longer (1,155 words),
+   *  as 90 elements, and the page never blocked more than a third of a second. The text inside
+   *  is the same markdown with the same LaTeX, so the PDF is built from it as before. */
+  const codeMode = () => GM_getValue("code_block", "1") === "1";
+  const CODE_LINE = "مهم: اكتب الرد كله داخل كتلة كود واحدة (```text في أولها و``` في آخرها)، من أول سطر [[PART ...]] لآخر سطر [[END PART ...]]، وما تكتب شيء برا الكتلة. المعادلات تبقى بنفس صيغة LaTeX داخل الكتلة.";
+  /** The reply's own text: inside its code block(s) when it has them. */
+  function unfence(text, r) {
+    const t = String(text || "");
+    const blocks = [...t.matchAll(/```[^\n`]*\n([\s\S]*?)(?:\n```|$(?![\s\S]))/g)].map((m) => m[1]);
+    if (blocks.length && HEAD.test(blocks.join("\n"))) return blocks.join("\n").trim() + "\n";
+    if (r && !/```/.test(t)) {
+      const inner = [...r.querySelectorAll("pre")].map((p) => (p.querySelector("code") || p).textContent).filter(Boolean);
+      if (inner.length && HEAD.test(inner.join("\n"))) return inner.join("\n").trim() + "\n";
+    }
+    return t;
+  }
   const FILE_LINE = (k) => `اكتب الجزء ${k} كله في ملف Markdown واحد (.md) اسمه part-${k}.md، من أول سطر [[PART ${k} ...]] لآخر سطر، وفي المحادثة اكتب بس: تم.`;
   let grabbing = false, grabbed = null;
   const blobs = new Map();
@@ -874,6 +894,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (!f) return;
     entry.fz = { n: f.n, max: +f.max.toFixed(1), total: +f.total.toFixed(1) };
     if (f.max < FZ_BAD && f.total < FZ_BAD_SUM) return;
+    setCaps();
     const now = s.halfCap || bookCap(s.id) || CAP;
     const cap = Math.max(CAP_MIN, Math.floor(now * 0.75 / 50) * 50);
     if (cap < (bookCap(s.id) || 1e9)) {
@@ -1048,10 +1069,14 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
    *  than the cap goes as 2 or 3 replies in the same chat, each on its share of the pages, and
    *  the tool joins them into the part's one reply. The cap is lower for a dense part, and a
    *  book whose replies still freeze gets a lower cap for its next parts (see freezes below). */
-  const CAP = 1800, CAP_DENSE = 1500, CAP_MIN = 800;
+  const CAP_PLAIN = 1800, CAP_DENSE_PLAIN = 1500, CAP_MIN = 800;
+  // in code-block replies (3.5.1) the page doesn't freeze, so a part goes in one reply unless very long
+  let CAP = 1800, CAP_DENSE = 1500;
+  const setCaps = () => { const c = codeMode(); CAP = c ? 3600 : CAP_PLAIN; CAP_DENSE = c ? 3600 : CAP_DENSE_PLAIN; };
   const capKey = (id) => "cap_" + id;
   const bookCap = (id) => +GM_getValue(capKey(id), 0) || 0;
   function pieces(s, part, cap) {
+    setCaps();
     if (!part || !part.pages || !(part.target > 0) || GM_getValue("split_dense", "1") !== "1") return null;
     const { map, sym } = bookPageStats(s && s.id);
     const pgs = [];
@@ -1114,7 +1139,8 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       part = h;
     }
     m += lengthPlan(s, part);
-    return fileMode() && !s.noFile ? m + "\n\n" + FILE_LINE(part.index) : m;
+    if (fileMode() && !s.noFile) return m + "\n\n" + FILE_LINE(part.index);
+    return codeMode() ? m + "\n\n" + CODE_LINE : m;
   }
   /** A "fresh" message names only the parts this chat writes (a factory page from before
    *  one part per chat lists two). */
@@ -1371,7 +1397,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     }
     if (s.phase === "copy") {
       const r = responses()[s.before];
-      let text = captured != null ? captured : fullText(r);
+      let text = unfence(captured != null ? captured : fullText(r), r);
       const h = halfNow(s, part);
       const j = judge(text, h || part);
       // Gemini refused ([[STOP ...]]): asking again in the same chat rarely helps, so start the book clean once
@@ -1731,7 +1757,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         await sleep(2000);
         return { sent: await typeAndSend(msg), model: modelName(), temp: tempState() };
       },
-      last: () => { const r = responses()[responses().length - 1]; const t = fullText(r); return { busy: !!busy(), words: words(t), head: HEAD.test(t), tail: TAIL.test(t), start: t.slice(0, 200), end: t.slice(-300) }; },
+      last: () => { const r = responses()[responses().length - 1]; const t = unfence(fullText(r), r); return { busy: !!busy(), words: words(t), head: HEAD.test(t), tail: TAIL.test(t), start: t.slice(0, 200), end: t.slice(-300) }; },
       state: () => {
         const lane = (x) => { const l = loadLane(x); return l && { id: l.id, stem: l.stem, state: l.state, k: l.k, from: l.from, to: l.to, note: l.note, log: (l.log || []).slice(-8), stops: Object.entries(l.got || {}).filter(([, g]) => /\[\[\s*STOP/i.test(g.text || "")).map(([k, g]) => k + ": " + (/\[\[\s*STOP[\s\S]{0,300}/i.exec(g.text) || [""])[0]) }; };
         let files = null; try { files = JSON.parse(GM_getValue("jobfiles", "null")); } catch (e) { files = null; }
