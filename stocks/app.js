@@ -1,0 +1,684 @@
+// لوحة الأسهم: a stock board in the browser, built like the book factory.
+// Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
+// (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
+// per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
+import * as C from "./calc.js?v=1.0";
+import * as S from "./sources.js?v=1.0";
+
+const VERSION = "1.0", BRIDGE_V = "1.0";
+const Q = new URLSearchParams(location.search);
+const TEST = Q.has("test");
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter((k) => k != null && k !== false)); return e; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;
+const FILE = "لوحة الأسهم.json", DAYS_FILE = "ملخص يومي.json";
+const MARKET = [["^GSPC", "S&P 500"], ["^IXIC", "ناسداك"], ["ES=F", "عقود S&P"], ["NQ=F", "عقود ناسداك"],
+  ["^VIX", "VIX"], ["^TNX", "عائد 10 سنوات"], ["BZ=F", "برنت"], ["DX-Y.NYB", "الدولار"]];
+
+// ------------------------------------------------------------ formatting --
+const n2 = (x, d = 2) => (x == null || !Number.isFinite(x) ? "—" : x.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }));
+const pct = (x, d = 2) => (x == null || !Number.isFinite(x) ? "—" : (x > 0 ? "+" : "") + n2(x * 100, d) + "%");
+const big = (x) => (x == null || !Number.isFinite(x) ? "—" : Math.abs(x) >= 1e9 ? n2(x / 1e9, 2) + "B" : Math.abs(x) >= 1e6 ? n2(x / 1e6, 2) + "M" : Math.abs(x) >= 1e3 ? n2(x / 1e3, 1) + "K" : n2(x, 0));
+const tRiyadh = (ms) => (ms ? new Date(ms).toLocaleString("ar-SA-u-nu-latn", { timeZone: "Asia/Riyadh", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
+const dRiyadh = (ms) => new Date(ms).toLocaleDateString("ar-SA-u-nu-latn", { timeZone: "Asia/Riyadh", year: "numeric", month: "short", day: "numeric" });
+const ago = (ms) => { if (!ms) return "—"; const m = Math.round((Date.now() - ms) / MIN); return m < 1 ? "الحين" : m < 60 ? `قبل ${m} د` : m < 1440 ? `قبل ${Math.round(m / 60)} س` : `قبل ${Math.round(m / 1440)} يوم`; };
+const nyDay = (ms) => new Date(ms).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+const dateOf = (sec) => new Date(sec * 1000).toISOString().slice(0, 10);
+const tone = (x) => (x > 0 ? "up" : x < 0 ? "down" : "");
+
+// --------------------------------------------------------------- storage --
+let dbP = null;
+function idb() {
+  return dbP || (dbP = new Promise((res, rej) => {
+    const r = indexedDB.open(TEST ? "stocks-test" : "stocks", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("kv");
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => { dbP = null; rej(r.error); };
+  }));
+}
+async function kv(key, value) {
+  const db = await idb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction("kv", value === undefined ? "readonly" : "readwrite");
+    const st = tx.objectStore("kv");
+    const r = value === undefined ? st.get(key) : value === null ? st.delete(key) : st.put(value, key);
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+// his things: one object, kept in the browser and in the folder
+let mine = { v: 1, savedAt: 0, tickers: ["TSLA"], stance: {}, journal: [], articles: [], settings: { rate: 4 } };
+let days = {};                      // sym -> [{d, ...one summary line per trading day}]
+let root = null;                    // folder handle
+
+async function folderStatus() {
+  if (TEST || !window.showDirectoryPicker) return TEST ? "test" : "unsupported";
+  const h = await kv("root").catch(() => null);
+  if (!h) return "none";
+  root = h;
+  return (await h.queryPermission({ mode: "readwrite" })) === "granted" ? "ok" : "ask";
+}
+async function readFolderJson(name) {
+  try { return JSON.parse(await (await (await root.getFileHandle(name)).getFile()).text()); } catch (e) { return null; }
+}
+async function writeFolder(name, obj) {
+  const fh = await root.getFileHandle(name, { create: true });
+  const w = await fh.createWritable();
+  await w.write(JSON.stringify(obj, null, 1));
+  await w.close();
+}
+let saveT = null;
+function saveMine() {
+  mine.savedAt = Date.now();
+  clearTimeout(saveT);
+  saveT = setTimeout(async () => {
+    await kv("mine", mine).catch(console.error);
+    if ((await folderStatus()) === "ok") await writeFolder(FILE, mine).catch((e) => note("ما قدرت أحفظ في المجلد: " + e.message, true));
+  }, 800);
+}
+let daysDirty = false, daysSavedAt = 0;
+async function saveDays(force) {
+  if (!daysDirty) return;
+  await kv("days", days).catch(console.error);
+  if (!force && Date.now() - daysSavedAt < 10 * MIN) return;   // the folder copy at most every 10 minutes
+  if ((await folderStatus()) === "ok") { await writeFolder(DAYS_FILE, days).catch(console.error); daysSavedAt = Date.now(); daysDirty = false; }
+}
+async function loadAll() {
+  const m = await kv("mine").catch(() => null);
+  if (m) mine = Object.assign(mine, m);
+  days = (await kv("days").catch(() => null)) || {};
+  if ((await folderStatus()) === "ok") {
+    const f = await readFolderJson(FILE);
+    if (f && (f.savedAt || 0) > (mine.savedAt || 0)) mine = Object.assign(mine, f);
+    const fd = await readFolderJson(DAYS_FILE);
+    if (fd) for (const [s, rows] of Object.entries(fd)) if (!days[s] || rows.length > days[s].length) days[s] = rows;
+  }
+  if (!mine.tickers || !mine.tickers.length) mine.tickers = ["TSLA"];
+}
+
+// ---------------------------------------------------------------- bridge --
+let bridgeV = null, seq = 0;
+const waiting = new Map();
+window.addEventListener("message", (e) => {
+  const d = e.data;
+  if (e.source !== window || !d || typeof d !== "object") return;
+  if (d.sbridge === "hello") { bridgeV = d.v; paintBridge(); }
+  else if (d.sbridge === "res") { const w = waiting.get(d.id); if (w) { waiting.delete(d.id); w({ status: d.status, text: d.text || "" }); } }
+});
+let fake = null;
+async function get(url, opt = {}) {
+  if (TEST) { fake = fake || (await import("./fake.js?v=1.0")); return fake.get(url, opt); }
+  return new Promise((res) => {
+    const id = ++seq;
+    const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
+    waiting.set(id, (r) => { clearTimeout(t); res(r); });
+    window.postMessage({ sbridge: "get", id, url, article: !!opt.article }, location.origin);
+  });
+}
+const bridgeOk = () => TEST || (bridgeV && !older(bridgeV, BRIDGE_V));
+const older = (a, b) => { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
+
+// ------------------------------------------------------------------ data --
+let sym = Q.get("s") || null;
+const D = {};                       // sym -> raw data (memory only, except a small cache)
+const mkt = { rows: {}, at: 0 };
+const fails = {};                   // source -> message
+const box = (s) => (D[s] = D[s] || { daily: null, intra: null, opt: null, fv: null, news: null });
+let idx = null;                     // ^GSPC daily for beta
+
+function sessionNow(meta) {
+  const p = meta && meta.currentTradingPeriod, now = Date.now() / 1000;
+  if (!p) return "closed";
+  if (now >= p.regular.start && now < p.regular.end) return "regular";
+  if (now >= p.pre.start && now < p.pre.start + 86400 && now < p.regular.start) return "pre";
+  if (now >= p.regular.end && now < p.post.end) return "post";
+  return "closed";
+}
+const live = () => { const b = D[sym]; return b && b.intra ? sessionNow(b.intra.meta) !== "closed" : true; };
+
+const jobs = {
+  intra: { every: () => (live() ? MIN : 15 * MIN), run: async (s) => { box(s).intra = Object.assign(await S.chart(get, s, "1d", "1m", true), { at: Date.now() }); } },
+  daily: { every: () => 30 * MIN, run: async (s) => {
+    box(s).daily = Object.assign(await S.chart(get, s, "2y", "1d"), { at: Date.now() });
+    if (!idx || Date.now() - idx.at > 6 * HOUR) idx = Object.assign(await S.chart(get, "^GSPC", "2y", "1d"), { at: Date.now() });
+  } },
+  market: { every: () => (live() ? 2 * MIN : 30 * MIN), run: async () => {
+    for (const [m] of MARKET) {
+      try { const c = await S.chart(get, m, "1d", "15m"); const me = c.meta; mkt.rows[m] = { p: me.regularMarketPrice, prev: me.chartPreviousClose ?? me.previousClose, t: (me.regularMarketTime || 0) * 1000 }; }
+      catch (e) { mkt.rows[m] = mkt.rows[m] || null; }
+    }
+    mkt.at = Date.now();
+  } },
+  options: { every: () => (live() ? 15 * MIN : 3 * HOUR), run: async (s) => {
+    const head = await S.optionDates(get, s);
+    const chains = {};
+    for (const d of head.dates) { chains[d] = await S.optionChain(get, s, d); await sleep(250); }
+    box(s).opt = { dates: head.dates, quote: head.quote, chains, at: Date.now() };
+  } },
+  finviz: { every: () => HOUR, run: async (s) => { box(s).fv = { v: await S.finviz(get, s), at: Date.now() }; } },
+  news: { every: () => 15 * MIN, run: async (s) => {
+    const words = { TSLA: "Tesla OR TSLA OR Musk" }[s] || s;
+    const r = await S.news(get, s, words);
+    box(s).news = { items: r.items, at: Date.now() };
+    if (r.errs.length) throw new Error(r.errs.join("، ") + " ما ردّت");
+  } },
+};
+const NAMES = { intra: "السعر اللحظي (ياهو)", daily: "التاريخ اليومي (ياهو)", market: "السوق (ياهو)", options: "سلسلة الأوبشنز (ياهو)", finviz: "فينفيز", news: "الأخبار" };
+const lastTry = {};
+let busy = false;
+async function tick(force) {
+  if (busy || !bridgeOk() || !sym) return;
+  busy = true;
+  try {
+    for (const [k, j] of Object.entries(jobs)) {
+      const key = k + ":" + sym;
+      if (!force && lastTry[key] && Date.now() - lastTry[key] < j.every()) continue;
+      lastTry[key] = Date.now();
+      $("status").textContent = "أجيب: " + NAMES[k] + "…";
+      try { await j.run(sym); delete fails[k]; } catch (e) { fails[k] = e.message || String(e); console.error(k, e); }
+      paint();
+    }
+    recordDay();
+    await saveDays();
+    await kv("cache:" + sym, slimCache()).catch(() => {});
+  } finally { busy = false; $("status").textContent = "آخر تحديث: " + tRiyadh(Date.now()); }
+}
+// a small copy so the page opens with numbers before the first fetch (no option chains: too big)
+function slimCache() { const b = D[sym]; return { daily: b.daily, intra: b.intra, fv: b.fv, news: b.news, mkt, idx, opt: b.opt && { at: b.opt.at, dates: b.opt.dates, quote: b.opt.quote, sum: b.sum } }; }
+
+// --------------------------------------------------------------- metrics --
+function analyze() {
+  const b = D[sym]; if (!b) return null;
+  const out = { sym };
+  const d = b.daily, im = b.intra && b.intra.meta;
+  if (d) {
+    const c = d.c.slice(), v = d.v.slice();
+    const lastDay = d.t.length ? nyDay(d.t[d.t.length - 1] * 1000) : null;
+    // daily candles include today while the session runs; keep "completed days" apart for averages
+    const today = nyDay(Date.now());
+    const done = lastDay === today && live() ? d.t.length - 1 : d.t.length;
+    out.price = im ? im.regularMarketPrice : C.last(c);
+    out.prev = im ? (im.chartPreviousClose ?? im.previousClose) : c[done - 2];
+    out.chg = out.prev ? out.price / out.prev - 1 : null;
+    out.priceT = im ? im.regularMarketTime * 1000 : d.t[d.t.length - 1] * 1000;
+    out.session = im ? sessionNow(im) : "closed";
+    // extended hours: last minute bar outside the regular session
+    if (b.intra) {
+      const t = b.intra.t, cc = b.intra.c, p = im.currentTradingPeriod;
+      for (let i = t.length - 1; i >= 0; i--) if (Number.isFinite(cc[i])) {
+        if (t[i] < p.regular.start || t[i] >= p.regular.end) { out.ext = cc[i]; out.extT = t[i] * 1000; out.extChg = cc[i] / out.price - 1; }
+        break;
+      }
+    }
+    out.vol = im ? im.regularMarketVolume : v[v.length - 1];
+    const vDone = v.slice(0, done).filter(Number.isFinite);
+    out.avgVol50 = C.sma(vDone, 50); out.avgVol10 = C.sma(vDone, 10);
+    out.relVol = out.avgVol50 ? out.vol / out.avgVol50 : null;
+    if (im && out.session === "regular") {
+      const p = im.currentTradingPeriod.regular, f = Math.min(Math.max((Date.now() / 1000 - p.start) / (p.end - p.start), 0.02), 1);
+      out.relVolPace = out.avgVol50 ? out.vol / (out.avgVol50 * f) : null;   // compared with the same share of a normal day
+    }
+    const cl = c.slice(0, d.t.length); cl[cl.length - 1] = out.price;           // today's bar at the live price
+    out.sma20 = C.sma(cl, 20); out.sma50 = C.sma(cl, 50); out.sma200 = C.sma(cl, 200);
+    out.rsi = C.rsi(cl, 14); out.macd = C.macd(cl); out.hv20 = C.hv(cl, 20); out.hv30 = C.hv(cl, 30);
+    out.atr = C.atr(d.h, d.l, cl, 14); out.bb = C.bollB(cl, 20);
+    const yr = cl.slice(-252).filter(Number.isFinite), hi = d.h.slice(-252).filter(Number.isFinite), lo = d.l.slice(-252).filter(Number.isFinite);
+    out.hi52 = Math.max(...hi, out.price); out.lo52 = Math.min(...lo, out.price);
+    out.perf = { w: cl.length > 5 ? out.price / cl[cl.length - 6] - 1 : null, m: cl.length > 21 ? out.price / cl[cl.length - 22] - 1 : null,
+      q: cl.length > 63 ? out.price / cl[cl.length - 64] - 1 : null, y: yr.length > 250 ? out.price / yr[0] - 1 : null };
+    if (idx) {
+      const m1 = new Map(), m2 = new Map();
+      d.t.forEach((t, i) => Number.isFinite(d.c[i]) && m1.set(nyDay(t * 1000), d.c[i]));
+      idx.t.forEach((t, i) => Number.isFinite(idx.c[i]) && m2.set(nyDay(t * 1000), idx.c[i]));
+      out.beta1y = C.beta(m1, m2, 252); out.beta6m = C.beta(m1, m2, 126);
+    }
+    out.series = { t: d.t.slice(-260), c: cl.slice(-260), s50: rolling(cl, 50).slice(-260), s200: rolling(cl, 200).slice(-260) };
+    out.dailyAt = d.at;
+  }
+  if (b.fv) {
+    const f = b.fv.v, num = (s) => { const m = /-?[\d.,]+/.exec(s || ""); return m ? parseFloat(m[0].replace(/,/g, "")) : null; };
+    out.fv = { shortFloat: f["Short Float"], shortRatio: f["Short Ratio"], shortInt: f["Short Interest"], beta: num(f["Beta"]), earnings: f["Earnings"],
+      target: f["Target Price"], recom: f["Recom"], pe: f["P/E"], fpe: f["Forward P/E"], cap: f["Market Cap"], inst: f["Inst Own"], insider: f["Insider Own"],
+      rsi: num(f["RSI (14)"]), at: b.fv.at };
+  }
+  if (b.opt && b.opt.chains) b.sum = optionsSummary(b.opt, out.price || (b.opt.quote && b.opt.quote.regularMarketPrice));
+  out.opt = b.sum || null;
+  if (b.opt && b.opt.quote) out.yBeta = b.opt.quote.beta ?? null;
+  return out;
+}
+function rolling(a, n) { const out = []; let s = 0; for (let i = 0; i < a.length; i++) { s += a[i] || 0; if (i >= n) s -= a[i - n] || 0; out.push(i >= n - 1 ? s / n : null); } return out; }
+
+const rate = () => (Number(mine.settings.rate) || 4) / 100;
+const yearsTo = (dateSec) => Math.max((dateSec * 1000 + 21 * HOUR - Date.now()) / (365 * DAY), 0);   // expiry close ~4 PM NY
+function legRows(ch, S0, type) {
+  const T = yearsTo(ch.date), r = rate();
+  return (type === "C" ? ch.calls : ch.puts).map((x) => {
+    const mid = x.bid > 0 && x.ask > 0 ? (x.bid + x.ask) / 2 : x.lastP;
+    const iv = (mid && C.impliedVol(mid, S0, x.K, T, r, type)) || (x.iv > 0.02 ? x.iv : null);
+    const g = iv ? C.bs(S0, x.K, T, r, iv, type) : null;
+    return { ...x, type, T, mid, ivc: iv, delta: g && g.delta, gamma: g && g.gamma, theta: g && g.theta, vega: g && g.vega };
+  });
+}
+function optionsSummary(opt, S0) {
+  if (!S0) return null;
+  const per = [];
+  let cv = 0, pv = 0, co = 0, po = 0, cvN = 0, pvN = 0, g = 0;
+  const walls = { call: null, put: null };
+  for (const d of opt.dates) {
+    const ch = opt.chains[d]; if (!ch) continue;
+    const calls = legRows(ch, S0, "C"), puts = legRows(ch, S0, "P");
+    const days_ = Math.round(yearsTo(d) * 365);
+    const sv = (a, k) => a.reduce((x, y) => x + (y[k] || 0), 0);
+    const e = { date: d, days: days_, callVol: sv(calls, "vol"), putVol: sv(puts, "vol"), callOI: sv(calls, "oi"), putOI: sv(puts, "oi") };
+    const ks = new Map();
+    for (const c of calls) ks.set(c.K, { strike: c.K, callOI: c.oi, putOI: 0 });
+    for (const p of puts) (ks.get(p.K) || ks.set(p.K, { strike: p.K, callOI: 0, putOI: 0 }).get(p.K)).putOI = p.oi;
+    e.maxPain = C.maxPain([...ks.values()]);
+    // ATM IV: the strike closest to the price, call and put averaged
+    const near = (a) => a.filter((x) => x.ivc).sort((x, y) => Math.abs(x.K - S0) - Math.abs(y.K - S0))[0];
+    const nc = near(calls), np = near(puts);
+    e.atmIV = nc && np ? (nc.ivc + np.ivc) / 2 : (nc || np || {}).ivc || null;
+    e.gex = C.gex(S0, [...calls, ...puts].map((x) => ({ type: x.type, gamma: x.gamma, oi: x.oi })));
+    per.push(e);
+    cv += e.callVol; pv += e.putVol; co += e.callOI; po += e.putOI; g += e.gex;
+    if (days_ <= 45) { cvN += e.callVol; pvN += e.putVol; }
+    if (days_ <= 60) for (const x of calls) if (!walls.call || x.oi > walls.call.oi) walls.call = { K: x.K, oi: x.oi, date: d };
+    if (days_ <= 60) for (const x of puts) if (!walls.put || x.oi > walls.put.oi) walls.put = { K: x.K, oi: x.oi, date: d };
+  }
+  // IV30: total variance between the two expiries around 30 days
+  let iv30 = null;
+  const ok = per.filter((e) => e.atmIV && e.days > 2);
+  const a = ok.filter((e) => e.days <= 30).pop(), b2 = ok.find((e) => e.days >= 30);
+  if (a && b2 && a !== b2) { const w = (30 - a.days) / (b2.days - a.days); iv30 = Math.sqrt(((1 - w) * a.atmIV ** 2 * a.days + w * b2.atmIV ** 2 * b2.days) / 30); }
+  else if (a || b2) iv30 = (a || b2).atmIV;
+  const leaps = ok.filter((e) => e.days >= 365);
+  return { at: opt.at, per, pcVol: cv ? pv / cv : null, pcOI: co ? po / co : null, pcNear: cvN ? pvN / cvN : null, gex: g, walls, iv30,
+    leapsIV: leaps.length ? leaps[leaps.length - 1].atmIV : null, leapsDate: leaps.length ? leaps[leaps.length - 1].date : null, S0 };
+}
+
+// one line per trading day (New York date), kept lean: ~25 numbers
+function recordDay() {
+  const a = analyze(); if (!a || !a.price) return;
+  const day = nyDay(a.priceT || Date.now());
+  const rows = (days[sym] = days[sym] || []);
+  const o = a.opt || {}, m = (s) => mkt.rows[s] && mkt.rows[s].p;
+  const row = { d: day, close: r2(a.price), chg: r4(a.chg), vol: a.vol, avg50: Math.round(a.avgVol50 || 0) || null, rsi: r2(a.rsi), sma50: r2(a.sma50), sma200: r2(a.sma200),
+    beta: r2(a.beta1y), hv30: r4(a.hv30), iv30: r4(o.iv30), ivL: r4(o.leapsIV), pcV: r2(o.pcVol), pcOI: r2(o.pcOI), mp: o.per && o.per.find((e) => e.days >= 1)?.maxPain || null,
+    gex: o.gex ? Math.round(o.gex / 1e6) : null, sf: a.fv ? a.fv.shortFloat : null, vix: r2(m("^VIX")), spx: r2(m("^GSPC")), ndx: r2(m("^IXIC")), tnx: r2(m("^TNX")), brent: r2(m("BZ=F")), dxy: r2(m("DX-Y.NYB")) };
+  const i = rows.findIndex((x) => x.d === day);
+  if (i >= 0) { for (const k in row) if (row[k] == null && rows[i][k] != null) row[k] = rows[i][k]; rows[i] = row; } else rows.push(row);
+  rows.sort((x, y) => (x.d < y.d ? -1 : 1));
+  if (rows.length > 800) rows.splice(0, rows.length - 800);          // ~3 years, then the oldest go
+  daysDirty = true;
+}
+const r2 = (x) => (Number.isFinite(x) ? Math.round(x * 100) / 100 : null);
+const r4 = (x) => (Number.isFinite(x) ? Math.round(x * 10000) / 10000 : null);
+function ivRank(cur) {
+  const rows = (days[sym] || []).filter((r) => Number.isFinite(r.iv30)).slice(-252);
+  if (!Number.isFinite(cur) || rows.length < 10) return { n: rows.length };
+  const v = rows.map((r) => r.iv30), lo = Math.min(...v, cur), hi = Math.max(...v, cur);
+  return { n: rows.length, rank: hi > lo ? (cur - lo) / (hi - lo) : null, pctl: v.filter((x) => x < cur).length / v.length };
+}
+
+// ------------------------------------------------------------------ paint --
+function note(t, bad) { const n = $("note"); n.textContent = t; n.className = bad ? "bad" : "muted"; }
+const STALE = { price: 5 * MIN, options: 45 * MIN, daily: 2 * HOUR, finviz: 6 * HOUR, market: 10 * MIN };
+const isStale = (kind, at) => at && live() && Date.now() - at > STALE[kind];
+function card(label, value, sub, opts = {}) {
+  return el("div", { className: "card" + (opts.stale ? " stale" : "") + (opts.cls ? " " + opts.cls : ""), title: opts.title || "" },
+    el("div", { className: "lab", textContent: label }), el("div", { className: "val " + (opts.tone || ""), textContent: value }), sub ? el("div", { className: "sub", textContent: sub }) : null);
+}
+function paint() {
+  const a = analyze();
+  paintHead(a); paintBoard(a); paintMarket(); paintOptions(a); paintFails(); paintNews();
+  if ($("tab-calc").classList.contains("on")) paintCalcChoices(a, true);
+}
+const SES = { regular: "السوق مفتوح", pre: "قبل الافتتاح", post: "بعد الإغلاق", closed: "السوق مقفل" };
+function paintHead(a) {
+  const h = $("head"); h.replaceChildren();
+  if (!a || !a.price) { h.append(el("div", { className: "muted", textContent: bridgeOk() ? "أجيب البيانات…" : "" })); return; }
+  h.append(el("div", { className: "big" }, el("span", { textContent: sym + " " }), el("b", { textContent: n2(a.price) }), " ",
+    el("span", { className: tone(a.chg), textContent: pct(a.chg) })),
+    el("div", { className: "muted" + (isStale("price", a.priceT) ? " bad" : "") }, `${SES[a.session] || ""} · سعر ياهو ${tRiyadh(a.priceT)} بتوقيت الرياض`),
+    a.ext ? el("div", { className: "muted" }, `${a.extT && new Date(a.extT).getUTCHours() < 14 ? "قبل الافتتاح" : "بعد الإغلاق"}: `, el("b", { textContent: n2(a.ext) }), " ", el("span", { className: tone(a.extChg), textContent: pct(a.extChg) })) : null);
+  const st = mine.stance[sym];
+  if (st && st.text) h.append(el("div", { className: "stance " + (st.bias || "") }, el("b", { textContent: "توجهي: " + (BIAS[st.bias] || "") + " " }), st.text, el("span", { className: "muted", textContent: " · " + dRiyadh(st.t) })));
+}
+const BIAS = { bull: "صعودي", bear: "هبوطي", side: "متذبذب", "": "" };
+function paintBoard(a) {
+  const g = $("grid"); g.replaceChildren();
+  if (!a || !a.price) return;
+  const st = isStale("daily", a.dailyAt);
+  const vsMA = (ma) => (ma ? `${pct(a.price / ma - 1)} عن السعر` : "");
+  g.append(
+    card("الحجم اليوم", big(a.vol), `متوسط 50 يوم ${big(a.avgVol50)} · 10 أيام ${big(a.avgVol10)}`),
+    card("الحجم النسبي", a.relVolPace != null ? n2(a.relVolPace) + "x" : n2(a.relVol) + "x", a.relVolPace != null ? `بنفس وقت اليوم العادي · لليوم كامل ${n2(a.relVol)}x` : "مقابل متوسط 50 يوم", { tone: (a.relVolPace ?? a.relVol) > 1.3 ? "up" : "" }),
+    card("بيتا", n2(a.beta1y), `سنة مقابل S&P (حسابي) · 6 شهور ${n2(a.beta6m)} · فينفيز ${n2(a.fv && a.fv.beta)}${a.yBeta ? " · ياهو " + n2(a.yBeta) : ""}`, { stale: st }),
+    card("متوسط 50 يوم", n2(a.sma50), vsMA(a.sma50), { tone: tone(a.price - a.sma50), stale: st }),
+    card("متوسط 200 يوم", n2(a.sma200), vsMA(a.sma200), { tone: tone(a.price - a.sma200), stale: st }),
+    card("متوسط 20 يوم", n2(a.sma20), vsMA(a.sma20), { tone: tone(a.price - a.sma20), stale: st }),
+    card("RSI 14", n2(a.rsi, 1), (a.rsi > 70 ? "تشبع شراء" : a.rsi < 30 ? "تشبع بيع" : "محايد") + (a.fv && a.fv.rsi ? ` · فينفيز ${n2(a.fv.rsi, 1)} (إغلاق أمس)` : ""), { tone: a.rsi > 70 ? "down" : a.rsi < 30 ? "up" : "", stale: st }),
+    card("MACD", a.macd ? n2(a.macd.macd) : "—", a.macd ? `الإشارة ${n2(a.macd.signal)} · الفرق ${n2(a.macd.hist)}` : "", { tone: a.macd ? tone(a.macd.hist) : "", stale: st }),
+    card("بولنجر %B", n2(a.bb), "0 = الحد السفلي · 1 = العلوي", { stale: st }),
+    card("ATR 14", n2(a.atr), a.atr ? `${pct(a.atr / a.price)} حركة يومية معتادة` : "", { stale: st }),
+    card("التذبذب التاريخي", pct(a.hv30, 1).replace("+", ""), `30 يوم · 20 يوم ${pct(a.hv20, 1).replace("+", "")}`, { stale: st }),
+    card("أعلى/أدنى 52 أسبوع", `${n2(a.hi52)} / ${n2(a.lo52)}`, `من الأعلى ${pct(a.price / a.hi52 - 1)} · من الأدنى ${pct(a.price / a.lo52 - 1)}`),
+    card("الأداء", `أسبوع ${pct(a.perf.w, 1)}`, `شهر ${pct(a.perf.m, 1)} · 3 شهور ${pct(a.perf.q, 1)} · سنة ${pct(a.perf.y, 1)}`),
+  );
+  if (a.fv) g.append(
+    card("الفائدة القصيرة", a.fv.shortFloat || "—", `${a.fv.shortInt || ""} سهم · أيام التغطية ${a.fv.shortRatio || "—"}`, { stale: isStale("finviz", a.fv.at), title: "فينفيز، تتحدث مرتين بالشهر" }),
+    card("الأرباح القادمة/الأخيرة", a.fv.earnings || "—", "من فينفيز"),
+    card("هدف المحللين", a.fv.target || "—", `التوصية ${a.fv.recom || "—"} (1 شراء قوي، 5 بيع)`),
+    card("التقييم", `P/E ${a.fv.pe || "—"}`, `المستقبلي ${a.fv.fpe || "—"} · القيمة ${a.fv.cap || "—"}`),
+    card("الملكية", `مؤسسات ${a.fv.inst || "—"}`, `ملاك داخليين ${a.fv.insider || "—"}`),
+  );
+  const o = a.opt;
+  if (o) {
+    const ir = ivRank(o.iv30), so = isStale("options", o.at);
+    g.append(
+      card("IV 30 يوم", pct(o.iv30, 1).replace("+", ""), `مقابل التذبذب التاريخي ${pct(a.hv30, 1).replace("+", "")}`, { stale: so }),
+      card("IV rank", ir.rank != null ? n2(ir.rank * 100, 0) + "%" : "—", ir.rank != null ? `بالنسبة ${n2(ir.pctl * 100, 0)}% · على ${ir.n} يوم من سجلك` : `يبدأ بعد 10 أيام من السجل (عندك ${ir.n})`, { stale: so }),
+      card("IV عقود LEAPS", pct(o.leapsIV, 1).replace("+", ""), o.leapsDate ? "عند السعر، " + dateOf(o.leapsDate) : "", { stale: so }),
+      card("بوت/كول", `${n2(o.pcVol)} حجم`, `${n2(o.pcOI)} عقود مفتوحة · قريبة (45 يوم) ${n2(o.pcNear)}`, { stale: so }),
+      card("الماكس بين", n2((o.per.find((e) => e.days >= 1) || {}).maxPain, 0), `أقرب تاريخ ${dateOf((o.per.find((e) => e.days >= 1) || {}).date || 0)} · التفاصيل في الأوبشنز`, { stale: so }),
+      card("غاما الصناع (GEX)", (o.gex >= 0 ? "+" : "") + big(o.gex), o.gex >= 0 ? "موجبة: الحركة غالباً تهدأ" : "سالبة: الحركة غالباً تتسارع", { stale: so, title: "تقدير لكل 1% حركة، على فرض الصناع بايعين كول ومشترين بوت" }),
+      card("جدران العقود", `كول ${n2(o.walls.call && o.walls.call.K, 0)}`, `بوت ${n2(o.walls.put && o.walls.put.K, 0)} · أكبر عقود مفتوحة خلال 60 يوم`, { stale: so }),
+    );
+  }
+  drawChart(a);
+}
+function drawChart(a) {
+  const s = a.series, w = 900, h = 220, p = 30;
+  const svg = $("chart");
+  if (!s || s.c.length < 20) { svg.innerHTML = ""; return; }
+  const all = [...s.c, ...s.s50, ...s.s200].filter(Number.isFinite), lo = Math.min(...all), hi = Math.max(...all);
+  const x = (i) => p + (i / (s.c.length - 1)) * (w - 2 * p), y = (v) => h - p - ((v - lo) / (hi - lo || 1)) * (h - 2 * p);
+  const path = (arr) => arr.map((v, i) => (Number.isFinite(v) ? `${i && Number.isFinite(arr[i - 1]) ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}` : "")).join("");
+  const ticks = [lo, (lo + hi) / 2, hi].map((v) => `<text x="${w - 2}" y="${y(v) + 4}" class="tk">${n2(v, 0)}</text>`).join("");
+  svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  svg.innerHTML = `<path d="${path(s.s200)}" class="l200"/><path d="${path(s.s50)}" class="l50"/><path d="${path(s.c)}" class="lc"/>${ticks}`;
+}
+function paintMarket() {
+  const m = $("market"); m.replaceChildren();
+  for (const [s, name] of MARKET) {
+    const r = mkt.rows[s];
+    const ch = r && r.prev ? r.p / r.prev - 1 : null;
+    m.append(el("div", { className: "mk" + (r && isStale("market", r.t) ? " stale" : "") }, el("div", { className: "lab", textContent: name }),
+      el("b", { textContent: r ? n2(r.p) + (s === "^TNX" ? "%" : "") : "—" }), " ", el("span", { className: tone(s === "^VIX" || s === "^TNX" || s === "DX-Y.NYB" ? -ch : ch), textContent: pct(ch) })));
+  }
+  $("marketAt").textContent = mkt.at ? "جبتها " + ago(mkt.at) : "";
+}
+function paintFails() {
+  const f = $("fails"); f.replaceChildren();
+  const k = Object.keys(fails);
+  if (!k.length) return;
+  f.append(el("b", { textContent: "ما قدرت أجيبه: " }), k.map((x) => `${NAMES[x]} (${fails[x]})`).join(" · "));
+}
+
+// ---------------------------------------------------------------- options --
+function paintOptions(a) {
+  const o = a && a.opt, box_ = $("optSum");
+  box_.replaceChildren();
+  if (!o) { box_.append(el("div", { className: "muted", textContent: "السلسلة لسه ما وصلت." })); return; }
+  box_.append(el("div", { className: "muted" + (isStale("options", o.at) ? " bad" : ""), textContent: `من ياهو (متأخرة حتى 15 دقيقة) · جبتها ${ago(o.at)} · IV والدلتا محسوبة هنا من منتصف العرض والطلب` }));
+  const t = el("table", { className: "tbl" });
+  t.append(el("tr", {}, ...["التاريخ", "أيام", "IV عند السعر", "الماكس بين", "بوت/كول حجم", "بوت/كول مفتوحة", "حجم كول", "حجم بوت"].map((x) => el("th", { textContent: x }))));
+  for (const e of o.per) t.append(el("tr", {}, el("td", { textContent: dateOf(e.date) }), el("td", { textContent: e.days }), el("td", { textContent: pct(e.atmIV, 1).replace("+", "") }),
+    el("td", { textContent: n2(e.maxPain, 0) }), el("td", { textContent: e.callVol ? n2(e.putVol / e.callVol) : "—" }), el("td", { textContent: e.callOI ? n2(e.putOI / e.callOI) : "—" }),
+    el("td", { textContent: big(e.callVol) }), el("td", { textContent: big(e.putVol) })));
+  box_.append(el("div", { className: "scroll" }, t));
+  paintChain(a);
+}
+function paintChain(a) {
+  const b = D[sym], o = b && b.opt, sel = $("chainDate");
+  if (!o) return;
+  const prev = sel.value;
+  if (sel.options.length !== o.dates.length) {
+    sel.replaceChildren(...o.dates.map((d) => el("option", { value: d, textContent: `${dateOf(d)} (${Math.round(yearsTo(d) * 365)} يوم)` })));
+    const firstLeap = o.dates.find((d) => yearsTo(d) >= 2) || o.dates[o.dates.length - 1];
+    sel.value = prev && o.dates.includes(+prev) ? prev : firstLeap;
+  }
+  const ch = o.chains[sel.value]; const wrap = $("chain"); wrap.replaceChildren();
+  if (!ch) return;
+  const S0 = a.price, type = $("chainType").value, onlyItm = $("chainItm").checked;
+  let rows = legRows(ch, S0, type).filter((r) => r.mid > 0);
+  if (onlyItm) rows = rows.filter((r) => (type === "C" ? r.K <= S0 * 1.05 && r.K >= S0 * 0.6 : r.K >= S0 * 0.95 && r.K <= S0 * 1.4));
+  const t = el("table", { className: "tbl" });
+  t.append(el("tr", {}, ...["السترايك", "عرض/طلب", "المنتصف", "IV", "دلتا", "ثيتا/يوم", "قيمة زمنية", "التعادل", "مفتوحة", "حجم", ""].map((x) => el("th", { textContent: x }))));
+  for (const r of rows) {
+    const intr = type === "C" ? Math.max(S0 - r.K, 0) : Math.max(r.K - S0, 0);
+    const itm = intr > 0;
+    t.append(el("tr", { className: itm ? "itm" : "" }, el("td", { textContent: n2(r.K, r.K % 1 ? 1 : 0) }), el("td", { textContent: `${n2(r.bid)} / ${n2(r.ask)}` }), el("td", { textContent: n2(r.mid) }),
+      el("td", { textContent: pct(r.ivc, 1).replace("+", "") }), el("td", { textContent: n2(r.delta) }), el("td", { textContent: n2(r.theta) }),
+      el("td", { textContent: `${n2(r.mid - intr)} (${n2(((r.mid - intr) / r.mid) * 100, 0)}%)` }), el("td", { textContent: n2(type === "C" ? r.K + r.mid : r.K - r.mid) }),
+      el("td", { textContent: big(r.oi) }), el("td", { textContent: big(r.vol) }),
+      el("td", {}, el("button", { className: "mini", textContent: "احسب", onclick: () => toCalc(type, r.K, ch.date) }))));
+  }
+  wrap.append(el("div", { className: "scroll" }, t));
+}
+$("chainDate").onchange = $("chainType").onchange = $("chainItm").onchange = () => paintChain(analyze());
+
+// ------------------------------------------------------------- calculator --
+function toCalc(type, K, date) {
+  showTab("calc");
+  $("cType").value = type === "C" ? "C" : "P";
+  paintCalcChoices(analyze());
+  $("cDate").value = date; fillStrikes(); $("cK").value = K;
+  calc();
+}
+function paintCalcChoices(a, keep) {
+  const o = D[sym] && D[sym].opt; const sel = $("cDate");
+  if (!o) return;
+  if (keep && sel.options.length) return;
+  sel.replaceChildren(...o.dates.map((d) => el("option", { value: d, textContent: `${dateOf(d)} (${Math.round(yearsTo(d) * 365)} يوم)` })));
+  sel.value = o.dates.find((d) => yearsTo(d) >= 2) || o.dates[o.dates.length - 1];
+  fillStrikes();
+  if (a && a.price && !$("cTarget").value) $("cTarget").value = Math.round(a.price * 1.2);
+}
+function fillStrikes() {
+  const o = D[sym] && D[sym].opt; if (!o) return;
+  const ch = o.chains[$("cDate").value]; if (!ch) return;
+  const ks = [...new Set([...ch.calls, ...ch.puts].map((x) => x.K))].sort((x, y) => x - y);
+  for (const id of ["cK", "cK2"]) {
+    const s = $(id), prev = +s.value;
+    s.replaceChildren(...ks.map((k) => el("option", { value: k, textContent: n2(k, k % 1 ? 1 : 0) })));
+    const S0 = analyze().price;
+    s.value = ks.includes(prev) ? prev : ks.reduce((b, k) => (Math.abs(k - (id === "cK" ? S0 * 0.9 : S0 * 0.82)) < Math.abs(b - (id === "cK" ? S0 * 0.9 : S0 * 0.82)) ? k : b), ks[0]);
+  }
+}
+$("cDate").onchange = () => { fillStrikes(); calc(); };
+for (const id of ["cType", "cK", "cK2", "cTarget", "cDays", "cIV"]) $(id).oninput = calc;
+function calc() {
+  const a = analyze(), o = D[sym] && D[sym].opt, out = $("cOut");
+  out.replaceChildren();
+  if (!a || !o) { out.textContent = "تحتاج السلسلة أول."; return; }
+  const ch = o.chains[$("cDate").value]; if (!ch) return;
+  const kind = $("cType").value, S0 = a.price, K = +$("cK").value, K2 = +$("cK2").value;
+  const spread = kind === "CS" || kind === "PS", type = kind[0];
+  $("k2wrap").classList.toggle("hide", !spread);
+  const rows = legRows(ch, S0, type), find = (k) => rows.find((r) => r.K === k);
+  const l1 = find(K), l2 = spread ? find(K2) : null;
+  if (!l1 || !l1.mid || (spread && (!l2 || !l2.mid))) { out.textContent = "ما فيه سعر لهالعقد."; return; }
+  const legs = [{ type, K, T: l1.T, side: 1, iv: null, iv0: l1.ivc }];
+  if (spread) legs.push({ type, K: K2, T: l2.T, side: -1, iv0: l2.ivc });
+  const cost = l1.mid - (spread ? l2.mid : 0);
+  const ivShift = Number($("cIV").value || 0) / 100;      // IV points change at exit
+  const val = (S1, dd) => legs.reduce((v, l) => v + l.side * C.bs(S1, l.K, Math.max(l.T - dd / 365, 0), rate(), Math.max((l.iv0 || 0.5) + ivShift, 0.05), type).price, 0);
+  const S1 = +$("cTarget").value, dd = +$("cDays").value || 0;
+  if (!(S1 > 0)) return;
+  if (dd / 365 > l1.T) { out.textContent = "المدة أطول من عمر العقد."; return; }
+  const v1 = val(S1, dd), optPct = v1 / cost - 1, stPct = S1 / S0 - 1, mult = C.multiple(optPct, stPct);
+  out.append(
+    el("div", { className: "res" },
+      card("تكلفة العقد الحين", n2(cost), `${n2(cost * 100, 0)}$ للعقد · IV ${pct(l1.ivc, 1).replace("+", "")}${spread ? " / " + pct(l2.ivc, 1).replace("+", "") : ""}`),
+      card("قيمته عند الهدف", n2(v1), `بعد ${dd} يوم وسعر ${n2(S1)}`),
+      card("ربح العقد", pct(optPct, 1), `السهم ${pct(stPct, 1)}`, { tone: tone(optPct) }),
+      card("المضاعف", mult == null ? "—" : n2(mult, 2) + "x", "ربح العقد ÷ حركة السهم", { tone: mult >= 3 ? "up" : "" })));
+  // grid: stock move × days held
+  const moves = [-0.2, -0.1, 0.1, 0.2, 0.3, 0.5], holds = [0, 90, 180, 365].filter((h) => h / 365 < l1.T);
+  const t = el("table", { className: "tbl" });
+  t.append(el("tr", {}, el("th", { textContent: "حركة السهم ↓ · المدة →" }), ...holds.map((h) => el("th", { textContent: h ? `${h} يوم` : "الحين" }))));
+  for (const mv of moves) {
+    const S2 = S0 * (1 + mv);
+    t.append(el("tr", {}, el("td", { textContent: `${pct(mv, 0)} (${n2(S2, 0)})` }), ...holds.map((h) => {
+      const p = val(S2, h) / cost - 1, m = C.multiple(p, mv);
+      return el("td", { className: tone(p), textContent: `${pct(p, 0)} · ${m == null ? "—" : n2(m, 1) + "x"}` });
+    })));
+  }
+  out.append(el("div", { className: "muted", textContent: "الجدول: ربح العقد · المضاعف. على نفس IV الحالية (أو التغيير اللي حطيته)، فائدة " + n2(rate() * 100, 1) + "%. تقدير بلاك شولز، مو سعر سوق." }), el("div", { className: "scroll" }, t));
+}
+
+// ------------------------------------------------------- stance & journal --
+function paintMine() {
+  for (const e of document.querySelectorAll(".symName")) e.textContent = sym;
+  const st = mine.stance[sym] || {};
+  $("sBias").value = st.bias || ""; $("sText").value = st.text || "";
+  $("sAt").textContent = st.t ? "آخر تعديل " + dRiyadh(st.t) : "";
+  const list = $("jList"); list.replaceChildren();
+  const a = analyze(), now = a && a.price;
+  const items = mine.journal.filter((j) => j.sym === sym).sort((x, y) => y.t - x.t);
+  if (!items.length) list.append(el("div", { className: "muted", textContent: "ما فيه توقعات مسجلة." }));
+  for (const j of items) {
+    list.append(el("div", { className: "item" },
+      el("div", {}, el("b", { textContent: (BIAS[j.dir] || "") + (j.target ? ` · هدف ${n2(+j.target)}` : "") + (j.by ? ` · قبل ${j.by}` : "") + (j.conf ? ` · ثقة ${j.conf}%` : "") })),
+      el("div", { className: "txt", textContent: j.text || "" }),
+      el("div", { className: "muted" }, `${dRiyadh(j.t)} · السعر وقتها ${n2(j.priceAt)}` + (now && j.priceAt ? ` · الحين ${n2(now)} (${pct(now / j.priceAt - 1, 1)})` : ""), " ",
+        el("button", { className: "mini", textContent: "احذف", onclick: () => { if (confirm("أحذف هالتوقع؟")) { mine.journal = mine.journal.filter((x) => x.id !== j.id); saveMine(); paintMine(); } } }))));
+  }
+}
+$("sSave").onclick = () => {
+  mine.stance[sym] = { bias: $("sBias").value, text: $("sText").value.trim(), t: Date.now() };
+  saveMine(); paintMine(); paint(); note("انحفظ توجهك.");
+};
+$("jAdd").onclick = () => {
+  const text = $("jText").value.trim();
+  if (!text && !$("jTarget").value) return note("اكتب توقعك أول.", true);
+  const a = analyze();
+  mine.journal.push({ id: Date.now().toString(36), t: Date.now(), sym, dir: $("jDir").value, target: $("jTarget").value || null, by: $("jBy").value || null, conf: $("jConf").value || null, text, priceAt: a && a.price ? r2(a.price) : null });
+  for (const id of ["jText", "jTarget", "jBy", "jConf"]) $(id).value = "";
+  saveMine(); paintMine(); note("انحفظ التوقع.");
+};
+
+// --------------------------------------------------------- articles, news --
+function paintArticles() {
+  const q = $("aSearch").value.trim().toLowerCase(), list = $("aList");
+  list.replaceChildren();
+  const items = mine.articles.filter((x) => x.sym === sym && (!q || (x.title + " " + x.text + " " + x.note).toLowerCase().includes(q))).sort((a, b) => b.t - a.t);
+  if (!items.length) list.append(el("div", { className: "muted", textContent: "ما فيه مقالات." }));
+  for (const x of items) {
+    list.append(el("details", { className: "item" },
+      el("summary", {}, el("b", { textContent: x.title || x.url || "مقال" }), el("span", { className: "muted", textContent: ` · ${dRiyadh(x.t)}${x.bias ? " · " + BIAS[x.bias] : ""}` })),
+      x.url ? el("a", { href: x.url, target: "_blank", rel: "noopener noreferrer", textContent: "افتح المقال" }) : null,
+      x.note ? el("div", { className: "txt" }, el("b", { textContent: "ملاحظتي: " }), x.note) : null,
+      x.text ? el("div", { className: "txt small", textContent: x.text }) : null,
+      el("button", { className: "mini", textContent: "احذف", onclick: () => { if (confirm("أحذف المقال؟")) { mine.articles = mine.articles.filter((y) => y.id !== x.id); saveMine(); paintArticles(); } } })));
+  }
+}
+$("aSearch").oninput = paintArticles;
+$("aFetch").onclick = async () => {
+  const u = $("aUrl").value.trim();
+  if (!/^https:\/\//.test(u)) return note("حط رابط يبدأ بـ https", true);
+  note("أجيب عنوان المقال…");
+  try { const r = await S.pageTitle(get, u); if (r.title) $("aTitle").value = r.title; if (r.desc && !$("aText").value) $("aText").value = r.desc; note("جبت العنوان."); }
+  catch (e) { note("ما قدرت أفتح الرابط (" + e.message + "). اكتب العنوان بنفسك.", true); }
+};
+$("aAdd").onclick = () => {
+  const x = { id: Date.now().toString(36), t: Date.now(), sym, url: $("aUrl").value.trim(), title: $("aTitle").value.trim(), text: $("aText").value.trim().slice(0, 30000), note: $("aNote").value.trim(), bias: $("aBias").value };
+  if (!x.url && !x.title && !x.text) return note("حط رابط أو عنوان أو نص.", true);
+  mine.articles.push(x);
+  for (const id of ["aUrl", "aTitle", "aText", "aNote"]) $(id).value = "";
+  saveMine(); paintArticles(); note("انحفظ المقال.");
+};
+function paintNews() {
+  const b = D[sym], list = $("news");
+  list.replaceChildren();
+  if (!b || !b.news) return;
+  $("newsAt").textContent = "جبتها " + ago(b.news.at);
+  for (const n of b.news.items.slice(0, 30)) {
+    list.append(el("div", { className: "news" }, el("a", { href: n.link, target: "_blank", rel: "noopener noreferrer", textContent: n.title }),
+      el("span", { className: "muted", textContent: ` · ${n.src || ""} · ${ago(n.t)} ` }),
+      el("button", { className: "mini", textContent: "احفظه", onclick: () => { mine.articles.push({ id: Date.now().toString(36), t: Date.now(), sym, url: n.link, title: n.title, text: "", note: "", bias: "" }); saveMine(); paintArticles(); note("انحفظ في المقالات. تقدر تضيف ملاحظتك عليه."); } })));
+  }
+}
+
+// ---------------------------------------------------------------- folder --
+async function paintFolder() {
+  const s = await folderStatus(), t = $("folderState");
+  for (const b of ["pickFolder", "allowFolder"]) $(b).classList.add("hide");
+  if (s === "test") t.textContent = "وضع التجربة: البيانات وهمية وتنحفظ في المتصفح بس.";
+  else if (s === "unsupported") t.textContent = "هالمتصفح ما يحفظ في مجلد. افتحها في Chrome على الكمبيوتر. (توجهك وتوقعاتك تنحفظ في المتصفح على أي حال.)";
+  else if (s === "none") { t.textContent = "اختر مجلد للوحة (مثلاً سوّ مجلد «لوحة الأسهم» في المستندات، أو داخل Google Drive عشان يوصل جوالك). فيه ملفين بس: سجلك، وملخص يومي سطر لكل يوم."; $("pickFolder").classList.remove("hide"); }
+  else if (s === "ask") { t.textContent = `المتصفح يبي إذنك مرة ثانية للمجلد «${root.name}».`; $("allowFolder").classList.remove("hide"); }
+  else { t.textContent = `المجلد: «${root.name}» ✓ · «${FILE}» و«${DAYS_FILE}»`; $("pickFolder").classList.remove("hide"); $("pickFolder").textContent = "غيّر المجلد"; }
+  return s;
+}
+$("pickFolder").onclick = async () => {
+  try { const h = await window.showDirectoryPicker({ id: "stocks", mode: "readwrite", startIn: "documents" }); await kv("root", h); }
+  catch (e) { if (e.name !== "AbortError") note("ما قدرت أفتح المجلد: " + e.message, true); return; }
+  if ((await paintFolder()) === "ok") { await loadAll(); saveMine(); daysDirty = true; await saveDays(true); paintAll(); }
+};
+$("allowFolder").onclick = async () => { await root.requestPermission({ mode: "readwrite" }); if ((await paintFolder()) === "ok") { await loadAll(); paintAll(); } };
+
+// ---------------------------------------------------------------- bridge --
+function paintBridge() {
+  const s = $("bridgeState"), inst = $("bridgeInstall");
+  if (TEST) { s.textContent = "وضع التجربة: بيانات وهمية، بدون الجسر."; inst.classList.add("hide"); return; }
+  if (!bridgeV) { s.className = "bad"; s.textContent = "الجسر مو مركّب. اضغط «ركّب الجسر»، وTampermonkey يفتح لك صفحة التركيب، اضغط Install وارجع حدّث هالصفحة."; inst.classList.remove("hide"); }
+  else if (older(bridgeV, BRIDGE_V)) { s.className = "bad"; s.textContent = `الجسر عندك نسخة ${bridgeV}، واللوحة تحتاج ${BRIDGE_V}. اضغط «ركّب الجسر» وحدّثه.`; inst.classList.remove("hide"); }
+  else { s.className = "ok"; s.textContent = `الجسر شغّال ✓ نسخة ${bridgeV}`; inst.classList.add("hide"); tick(); }
+}
+
+// ------------------------------------------------------------- tickers --
+function paintTickers() {
+  const s = $("ticker");
+  s.replaceChildren(...mine.tickers.map((t) => el("option", { value: t, textContent: t })));
+  s.value = sym;
+  $("tickList").textContent = mine.tickers.join("، ");
+}
+$("ticker").onchange = async () => { sym = $("ticker").value; await loadCache(); paintAll(); tick(); };
+$("tAdd").onclick = () => {
+  const t = $("tNew").value.trim().toUpperCase();
+  if (!/^[A-Z0-9.^=-]{1,12}$/.test(t)) return note("اكتب رمز السهم بالإنجليزي، مثل NVDA.", true);
+  if (!mine.tickers.includes(t)) mine.tickers.push(t);
+  $("tNew").value = ""; saveMine(); paintTickers();
+};
+$("tDel").onclick = () => {
+  if (mine.tickers.length < 2) return note("لازم يبقى سهم واحد على الأقل.", true);
+  if (!confirm(`أشيل ${sym} من القائمة؟ توقعاتك ومقالاته تبقى محفوظة.`)) return;
+  mine.tickers = mine.tickers.filter((t) => t !== sym); sym = mine.tickers[0]; saveMine(); paintTickers(); loadCache().then(paintAll);
+};
+$("rate").onchange = () => { mine.settings.rate = +$("rate").value || 4; saveMine(); paint(); };
+
+// ------------------------------------------------------------------ tabs --
+function showTab(name) {
+  for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("on", b.dataset.tab === name);
+  for (const s of document.querySelectorAll(".tab")) s.classList.toggle("on", s.id === "tab-" + name);
+  if (name === "calc") { paintCalcChoices(analyze(), true); calc(); }
+  if (name === "mine") paintMine();
+  if (name === "reading") paintArticles();
+}
+for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => showTab(b.dataset.tab);
+$("refresh").onclick = () => tick(true);
+
+async function loadCache() {
+  const c = await kv("cache:" + sym).catch(() => null);
+  if (c) { const b = box(sym); Object.assign(b, { daily: c.daily, intra: c.intra, fv: c.fv, news: c.news }); if (c.mkt) Object.assign(mkt, c.mkt); if (c.idx) idx = c.idx; if (c.opt && c.opt.sum) b.sum = c.opt.sum; }
+}
+function paintAll() { paintTickers(); paint(); paintMine(); paintArticles(); $("rate").value = mine.settings.rate || 4; }
+
+// ------------------------------------------------------------------ start --
+(async function start() {
+  if (TEST) $("testNote").classList.remove("hide");
+  await loadAll();
+  sym = mine.tickers.includes(sym) ? sym : mine.tickers[0];
+  await loadCache();
+  await paintFolder();
+  paintAll();
+  paintBridge();
+  window.postMessage({ sbridge: "ping" }, location.origin);
+  setTimeout(() => { if (!bridgeV) paintBridge(); }, 2500);
+  setInterval(() => tick(), 20000);
+  setInterval(() => { if (!busy) paint(); }, MIN);           // keep "ago" labels and stale colours current
+  window.addEventListener("pagehide", () => { saveDays(true); });
+})();

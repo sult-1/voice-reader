@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>لوحة الأسهم</title>
+<meta name="theme-color" content="#1c4f8c">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121316);--ink:light-dark(#1b1a1f,#ecebef);--mute:light-dark(#686570,#a19ea8);--paper:light-dark(#f3f5f8,#1b1e23);--line:light-dark(#dfe3ea,#2e3238);--acc:light-dark(#1c4f8c,#8ab8ff);--accbg:light-dark(#e3ecf8,#1d2a3d);--up:light-dark(#1d7a3d,#6fd796);--down:light-dark(#b3261e,#ff8a80);--warn:light-dark(#fff1f0,#3a1d1d)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "IBM Plex Sans Arabic",system-ui,sans-serif}
+.top{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px max(3vw,12px);border-bottom:1px solid var(--line);flex-wrap:wrap}
+h1{font-size:19px;margin:0}h2{font-size:16px;margin:0 0 8px}
+a{color:var(--acc)}
+.wrap{max-width:1150px;margin:0 auto;padding:12px max(3vw,12px) 60px;display:grid;gap:12px}
+.panel{background:var(--paper);border-radius:14px;padding:14px}
+button,select,input,textarea{font:inherit;font-size:15px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+button{min-height:40px;cursor:pointer;padding:0 14px}
+button.mini{min-height:28px;padding:0 9px;font-size:13px}
+select,input{min-height:38px;padding:0 8px}
+textarea{width:100%;min-height:70px;padding:8px}
+.primary{background:var(--acc);color:var(--bg);border-color:var(--acc);font-weight:700}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
+.muted{color:var(--mute);font-size:13px}
+.ok{color:var(--up)}.bad{color:var(--down)}
+.up{color:var(--up)}.down{color:var(--down)}
+.hide{display:none!important}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tabs button.on{background:var(--acc);color:var(--bg);border-color:var(--acc)}
+.tab{display:none}.tab.on{display:grid;gap:12px}
+.big{font-size:26px}.big b{font-size:30px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:8px}
+.card{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:9px 11px}
+.card .lab{font-size:13px;color:var(--mute)}.card .val{font-size:19px;font-weight:700;direction:ltr;text-align:right}.card .sub{font-size:12px;color:var(--mute)}
+.stale{border-color:var(--down);background:var(--warn)}
+.market{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+.mk{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px 9px;font-size:14px}.mk .lab{font-size:12px;color:var(--mute)}
+.stance{margin-top:6px;padding:6px 10px;border-radius:10px;background:var(--accbg)}
+svg#chart{width:100%;height:auto;display:block}
+svg .lc{fill:none;stroke:var(--acc);stroke-width:2}svg .l50{fill:none;stroke:#e08a00;stroke-width:1.4}svg .l200{fill:none;stroke:#8a59d6;stroke-width:1.4}
+svg .tk{fill:var(--mute);font-size:12px;text-anchor:end}
+.scroll{overflow-x:auto}
+.tbl{border-collapse:collapse;width:100%;font-size:13px;direction:ltr}
+.tbl th,.tbl td{border-bottom:1px solid var(--line);padding:5px 7px;text-align:center;white-space:nowrap}
+.tbl th{position:sticky;top:0;background:var(--paper);font-weight:600}
+.tbl tr.itm td{background:var(--accbg)}
+.res{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;margin:8px 0}
+.item{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 11px;margin-top:8px}
+.item summary{cursor:pointer}
+.txt{white-space:pre-wrap;margin:4px 0}.small{font-size:13px}
+.news{padding:5px 0;border-bottom:1px solid var(--line)}
+.test{background:#fff3cd;color:#5c4400;border-radius:10px;padding:6px 10px;font-size:14px}
+label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
+.legend span{display:inline-block;width:14px;height:3px;vertical-align:middle;margin:0 4px}
+</style>
+<script>if(!window.crossOriginIsolated&&'serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('../coi.js').then(r=>{if(sessionStorage.getItem('coi'))return;sessionStorage.setItem('coi','1');if(navigator.serviceWorker.controller)location.reload();else navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload())}).catch(()=>{})}</script>
+</head>
+<body>
+<div class="top">
+  <h1>لوحة الأسهم <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 1.0</small></h1>
+  <div class="row" style="margin:0">
+    <select id="ticker" aria-label="السهم"></select>
+    <button id="refresh" title="يجيب كل شي من جديد الحين">↻ حدّث البيانات</button>
+    <a href="../">← القارئ الصوتي</a>
+  </div>
+</div>
+<div class="wrap">
+  <div id="testNote" class="test hide">وضع التجربة: الأرقام وهمية، مو أسعار حقيقية.</div>
+  <div class="panel" id="bridgePanel">
+    <div id="bridgeState" class="muted">…</div>
+    <div class="row" id="bridgeInstall"><a class="primary" style="padding:8px 14px;border-radius:10px;text-decoration:none" href="bridge.user.js" target="_blank">ركّب الجسر</a>
+      <span class="muted">يحتاج Tampermonkey (نفس اللي عندك لجيميناي). الجسر يقرأ بس: ما يرسل أي أمر لأي موقع.</span></div>
+  </div>
+  <div class="panel"><div id="head"></div><div id="status" class="muted"></div><div id="note" class="muted"></div><div id="fails" class="muted bad"></div></div>
+  <div class="tabs">
+    <button data-tab="board" class="on">اللوحة</button>
+    <button data-tab="options">الأوبشنز</button>
+    <button data-tab="calc">حاسبة المضاعف</button>
+    <button data-tab="mine">بصمتي</button>
+    <button data-tab="reading">المقالات والأخبار</button>
+    <button data-tab="settings">الإعدادات</button>
+  </div>
+
+  <section class="tab on" id="tab-board">
+    <div class="panel"><h2>المؤشرات</h2><div class="grid" id="grid"></div>
+      <div class="muted" style="margin-top:6px">الكرت الأحمر = رقمه قديم أثناء السوق. الحسابات من بيانات ياهو اليومية والسعر اللحظي.</div></div>
+    <div class="panel"><h2>السعر سنة <span class="muted legend"><span style="background:var(--acc)"></span>السعر<span style="background:#e08a00"></span>متوسط 50<span style="background:#8a59d6"></span>متوسط 200</span></h2><svg id="chart"></svg></div>
+    <div class="panel"><h2>السوق <span id="marketAt" class="muted"></span></h2><div class="market" id="market"></div></div>
+  </section>
+
+  <section class="tab" id="tab-options">
+    <div class="panel"><h2>ملخص الأوبشنز لكل تاريخ</h2><div id="optSum"></div></div>
+    <div class="panel"><h2>السلسلة</h2>
+      <div class="row"><select id="chainDate"></select>
+        <select id="chainType"><option value="C">كول</option><option value="P">بوت</option></select>
+        <label class="muted"><input type="checkbox" id="chainItm" checked> قريبة من السعر وداخله بس</label></div>
+      <div id="chain" style="margin-top:8px"></div></div>
+  </section>
+
+  <section class="tab" id="tab-calc">
+    <div class="panel"><h2>حاسبة المضاعف</h2>
+      <div class="muted">المضاعف = نسبة ربح العقد ÷ نسبة حركة السهم. السعر من السلسلة الحية، والقيمة المستقبلية تقدير بلاك شولز.</div>
+      <div class="row">
+        <label class="f">النوع<select id="cType"><option value="C">كول</option><option value="P">بوت</option><option value="PS">سبريد بوت (شراء ثم بيع)</option><option value="CS">سبريد كول (شراء ثم بيع)</option></select></label>
+        <label class="f">التاريخ<select id="cDate"></select></label>
+        <label class="f">السترايك (شراء)<select id="cK"></select></label>
+        <label class="f" id="k2wrap">السترايك (بيع)<select id="cK2"></select></label>
+        <label class="f">سعر السهم المستهدف<input id="cTarget" type="number" step="1" style="width:110px"></label>
+        <label class="f">بعد كم يوم تبيع<input id="cDays" type="number" value="180" step="10" style="width:90px"></label>
+        <label class="f">تغير IV وقت البيع (نقاط)<input id="cIV" type="number" value="0" step="1" style="width:90px"></label>
+      </div>
+      <div id="cOut" style="margin-top:8px"></div></div>
+  </section>
+
+  <section class="tab" id="tab-mine">
+    <div class="panel"><h2>توجهي في <span class="symName"></span></h2>
+      <div class="row"><select id="sBias"><option value="">—</option><option value="bull">صعودي</option><option value="bear">هبوطي</option><option value="side">متذبذب</option></select>
+        <span id="sAt" class="muted"></span></div>
+      <textarea id="sText" placeholder="رأيك الحالي وأسبابه، مثلاً: هبوط لين 350 بعد الأرباح، وصعود قوي خلال 18 شهر مع الروبوتاكسي"></textarea>
+      <div class="row"><button id="sSave" class="primary">احفظ توجهي</button><span class="muted">يطلع فوق اللوحة.</span></div></div>
+    <div class="panel"><h2>سجّل توقع</h2>
+      <div class="row">
+        <label class="f">الاتجاه<select id="jDir"><option value="bull">صعود</option><option value="bear">هبوط</option><option value="side">تذبذب</option><option value="">ملاحظة</option></select></label>
+        <label class="f">الهدف (اختياري)<input id="jTarget" type="number" step="1" style="width:110px"></label>
+        <label class="f">قبل تاريخ (اختياري)<input id="jBy" type="date"></label>
+        <label class="f">ثقتك %<input id="jConf" type="number" min="0" max="100" step="5" style="width:80px"></label>
+      </div>
+      <textarea id="jText" placeholder="توقعك وسببه"></textarea>
+      <div class="row"><button id="jAdd" class="primary">احفظ التوقع</button><span class="muted">ينحفظ معه السعر وقتها.</span></div>
+      <div id="jList"></div></div>
+  </section>
+
+  <section class="tab" id="tab-reading">
+    <div class="panel"><h2>أضف مقال</h2>
+      <div class="row"><input id="aUrl" placeholder="الرابط (اختياري)" style="flex:1;direction:ltr"><button id="aFetch">جيب العنوان</button></div>
+      <div class="row"><input id="aTitle" placeholder="العنوان" style="flex:1">
+        <select id="aBias"><option value="">أثره —</option><option value="bull">صعودي</option><option value="bear">هبوطي</option><option value="side">محايد</option></select></div>
+      <textarea id="aText" placeholder="نص المقال أو أهم ما فيه (اختياري)"></textarea>
+      <textarea id="aNote" placeholder="ملاحظتك ورأيك فيه"></textarea>
+      <div class="row"><button id="aAdd" class="primary">احفظ المقال</button></div></div>
+    <div class="panel"><h2>مقالاتي</h2><input id="aSearch" placeholder="ابحث في مقالاتك" style="width:100%"><div id="aList"></div></div>
+    <div class="panel"><h2>آخر الأخبار <span id="newsAt" class="muted"></span></h2><div class="muted">من أخبار قوقل وياهو، آخر 3 أيام.</div><div id="news"></div></div>
+  </section>
+
+  <section class="tab" id="tab-settings">
+    <div class="panel"><h2>المجلد</h2><div id="folderState" class="muted">…</div>
+      <div class="row"><button id="pickFolder" class="primary hide">اختر المجلد</button><button id="allowFolder" class="primary hide">اسمح بالمجلد</button></div>
+      <div class="muted" style="margin-top:6px">ما ينحفظ إلا سجلك (التوجه والتوقعات والمقالات) وسطر واحد لكل يوم تداول (حوالي 25 رقم). الأسعار والسلاسل الكاملة ما تنحفظ، فالمجلد يبقى صغير.</div></div>
+    <div class="panel"><h2>الأسهم</h2><div class="muted">القائمة: <span id="tickList"></span></div>
+      <div class="row"><input id="tNew" placeholder="رمز سهم، مثل NVDA" style="direction:ltr;width:150px"><button id="tAdd">أضف</button><button id="tDel">شيل السهم المعروض</button></div></div>
+    <div class="panel"><h2>الحسابات</h2><label class="f">الفائدة بدون مخاطر % (لبلاك شولز)<input id="rate" type="number" step="0.25" style="width:100px"></label></div>
+    <div class="panel muted">اللوحة تقرأ بس. ما تشتري ولا تبيع ولا تعدّل أي أمر في أي موقع.</div>
+  </section>
+</div>
+<script type="module" src="app.js?v=1.0"></script>
+</body>
+</html>
