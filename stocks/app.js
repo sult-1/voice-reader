@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=1.0";
-import * as S from "./sources.js?v=1.0";
+import * as C from "./calc.js?v=1.1";
+import * as S from "./sources.js?v=1.1";
 
-const VERSION = "1.0", BRIDGE_V = "1.0";
+const VERSION = "1.1", BRIDGE_V = "1.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -18,7 +18,7 @@ const MARKET = [["^GSPC", "S&P 500"], ["^IXIC", "ناسداك"], ["ES=F", "عق�
 
 // ------------------------------------------------------------ formatting --
 const n2 = (x, d = 2) => (x == null || !Number.isFinite(x) ? "—" : x.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d }));
-const pct = (x, d = 2) => (x == null || !Number.isFinite(x) ? "—" : (x > 0 ? "+" : "") + n2(x * 100, d) + "%");
+const pct = (x, d = 2) => (x == null || !Number.isFinite(x) ? "—" : "\u2066" + (x > 0 ? "+" : "") + n2(x * 100, d) + "%\u2069");   // isolated so RTL text keeps the sign in front
 const big = (x) => (x == null || !Number.isFinite(x) ? "—" : Math.abs(x) >= 1e9 ? n2(x / 1e9, 2) + "B" : Math.abs(x) >= 1e6 ? n2(x / 1e6, 2) + "M" : Math.abs(x) >= 1e3 ? n2(x / 1e3, 1) + "K" : n2(x, 0));
 const tRiyadh = (ms) => (ms ? new Date(ms).toLocaleString("ar-SA-u-nu-latn", { timeZone: "Asia/Riyadh", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
 const dRiyadh = (ms) => new Date(ms).toLocaleDateString("ar-SA-u-nu-latn", { timeZone: "Asia/Riyadh", year: "numeric", month: "short", day: "numeric" });
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=1.0")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=1.1")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -341,7 +341,7 @@ function paintHead(a) {
   h.append(el("div", { className: "big" }, el("span", { textContent: sym + " " }), el("b", { textContent: n2(a.price) }), " ",
     el("span", { className: tone(a.chg), textContent: pct(a.chg) })),
     el("div", { className: "muted" + (isStale("price", a.priceT) ? " bad" : "") }, `${SES[a.session] || ""} · سعر ياهو ${tRiyadh(a.priceT)} بتوقيت الرياض`),
-    a.ext ? el("div", { className: "muted" }, `${a.extT && new Date(a.extT).getUTCHours() < 14 ? "قبل الافتتاح" : "بعد الإغلاق"}: `, el("b", { textContent: n2(a.ext) }), " ", el("span", { className: tone(a.extChg), textContent: pct(a.extChg) })) : null);
+    a.ext ? el("div", { className: "muted" }, `${a.extT && new Date(a.extT).getUTCHours() < 14 ? "قبل الافتتاح" : "بعد الإغلاق"}: `, el("b", { textContent: n2(a.ext) }), " ", el("span", { className: tone(a.extChg), textContent: pct(a.extChg) })) : "");
   const st = mine.stance[sym];
   if (st && st.text) h.append(el("div", { className: "stance " + (st.bias || "") }, el("b", { textContent: "توجهي: " + (BIAS[st.bias] || "") + " " }), st.text, el("span", { className: "muted", textContent: " · " + dRiyadh(st.t) })));
 }
@@ -518,7 +518,7 @@ function calc() {
   // grid: stock move × days held
   const moves = [-0.2, -0.1, 0.1, 0.2, 0.3, 0.5], holds = [0, 90, 180, 365].filter((h) => h / 365 < l1.T);
   const t = el("table", { className: "tbl" });
-  t.append(el("tr", {}, el("th", { textContent: "حركة السهم ↓ · المدة →" }), ...holds.map((h) => el("th", { textContent: h ? `${h} يوم` : "الحين" }))));
+  t.append(el("tr", {}, el("th", { textContent: "حركة السهم / مدة الاحتفاظ" }), ...holds.map((h) => el("th", { textContent: h ? `${h} يوم` : "الحين" }))));
   for (const mv of moves) {
     const S2 = S0 * (1 + mv);
     t.append(el("tr", {}, el("td", { textContent: `${pct(mv, 0)} (${n2(S2, 0)})` }), ...holds.map((h) => {
