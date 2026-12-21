@@ -1016,12 +1016,12 @@ $("diagBtn").onclick = async () => {
   const d = (await kv("diag").catch(() => null)) || { rows: [] };
   const rows = d.rows.filter((r) => r.t > Date.now() - DIAG_KEEP);
   if (!rows.length) { say("ما فيه سجل للحين: السجل يبدأ لما يشتغل تحويل الصوت، ويكتب سطر كل 10 ثواني.", true); return; }
-  const cols = ["time", "engines", "jobs", "chars", "charsPerSec", "gpuBusyPct", "idlePct", "waitMsPerSec", "inflight", "buffered", "encBacklog", "renews", "heapMB", "jobsPerEngine", "msPerChar", "lagMs", "engMB", "hidden", "doing", "backoff"];
+  const cols = ["time", "engines", "jobs", "chars", "charsPerSec", "gpuBusyPct", "idlePct", "waitMsPerSec", "inflight", "buffered", "encBacklog", "renews", "heapMB", "jobsPerEngine", "msPerChar", "lagMs", "engMB", "gpuBufMB", "gpuBufs", "pageTotalMB", "audioHeldMB", "hidden", "doing", "backoff"];
   const lines = [
     "factory " + document.querySelector("h1 small").textContent.trim() + " | gemini tool " + (bridge || "?") + " | audio " + audioMode() + " | engines set " + tts.superEngines(),
     "machine: " + JSON.stringify(d.info || {}),
     cols.join(","),
-    ...rows.map((r) => [new Date(r.t).toLocaleTimeString("en-GB"), r.engines, r.jobs, r.chars, r.charsPerSec, r.gpuBusyPct, r.idlePct, r.waitMsPerSec, r.inflight, r.buffered, r.encBacklog, r.renews, r.heapMB, r.jobsPerEngine, r.msPerChar, r.lagMs, r.engMB, r.hidden, r.doing, r.backoff].map((v) => (v == null ? "" : v)).join(",")),
+    ...rows.map((r) => [new Date(r.t).toLocaleTimeString("en-GB"), r.engines, r.jobs, r.chars, r.charsPerSec, r.gpuBusyPct, r.idlePct, r.waitMsPerSec, r.inflight, r.buffered, r.encBacklog, r.renews, r.heapMB, r.jobsPerEngine, r.msPerChar, r.lagMs, r.engMB, r.gpuBufMB, r.gpuBufs, r.pageTotalMB, r.audioHeldMB, r.hidden, r.doing, r.backoff].map((v) => (v == null ? "" : v)).join(",")),
   ];
   const a = el("a", { href: URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "text/plain" })), download: "سجل الصوت " + new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", "-") + ".txt" });
   document.body.append(a); a.click(); a.remove();

@@ -80,11 +80,14 @@ self.onmessage=async e=>{const m=e.data;
   else if(m.type==='gen'){try{const a=await tts.generate(m.text,{voice:m.voice});self.postMessage({type:'audio',id:m.id,pcm:a.audio,sr:a.sampling_rate},[a.audio.buffer])}catch(err){self.postMessage({type:'audio',id:m.id,err:String(err)})}}};`;
 
 // one voice engine on the graphics chip, in a worker (jobs run one after another inside it)
-const GSRC = `import {KokoroTTS} from "${KURL}";let tts=null,chain=Promise.resolve();
+// (3.4) the worker counts the graphics-chip memory its voice engine holds (buffers made minus
+// buffers let go), for the log; Windows can spill that memory into RAM when the chip is full
+const GSRC = `import {KokoroTTS} from "${KURL}";let tts=null,chain=Promise.resolve();const gb={n:0,b:0};
+try{const D=self.GPUDevice&&self.GPUDevice.prototype,B=self.GPUBuffer&&self.GPUBuffer.prototype;if(D&&B){const cb=D.createBuffer,de=B.destroy;D.createBuffer=function(d){const x=cb.call(this,d);gb.n++;gb.b+=(d&&d.size)||0;try{x.__bs=(d&&d.size)||0}catch(e){}return x};B.destroy=function(){if(this.__bs!==undefined&&!this.__bd){this.__bd=1;gb.n--;gb.b-=this.__bs}return de.call(this)}}}catch(e){}
 self.onmessage=e=>{const m=e.data;
   if(m.type==='load'){(async()=>{try{if(!self.navigator.gpu||!(await self.navigator.gpu.requestAdapter()))throw new Error('no gpu in worker');
     tts=await KokoroTTS.from_pretrained('${KMODEL}',{dtype:'fp32',device:'webgpu'});self.postMessage({type:'ready'})}catch(err){self.postMessage({type:'fail',err:String(err)})}})()}
-  else if(m.type==='gen'){chain=chain.then(async()=>{const t0=performance.now();try{const a=await tts.generate(m.text,{voice:m.voice});self.postMessage({type:'audio',id:m.id,pcm:a.audio,sr:a.sampling_rate,ms:performance.now()-t0,mem:(self.performance.memory&&self.performance.memory.usedJSHeapSize)||0},[a.audio.buffer])}catch(err){self.postMessage({type:'audio',id:m.id,err:String(err),ms:performance.now()-t0})}})}};`;
+  else if(m.type==='gen'){chain=chain.then(async()=>{const t0=performance.now();try{const a=await tts.generate(m.text,{voice:m.voice});self.postMessage({type:'audio',id:m.id,pcm:a.audio,sr:a.sampling_rate,ms:performance.now()-t0,mem:(self.performance.memory&&self.performance.memory.usedJSHeapSize)||0,gbn:gb.n,gbb:gb.b},[a.audio.buffer])}catch(err){self.postMessage({type:'audio',id:m.id,err:String(err),ms:performance.now()-t0})}})}};`;
 let gpuAll = 0;   // every engine's time on sentences, kept when an engine goes
 function gpuWorker() {
   return new Promise((res, rej) => {
@@ -98,7 +101,7 @@ function gpuWorker() {
       const m = e.data;
       if (m.type === "ready") res(me);
       else if (m.type === "fail") { w.terminate(); rej(new Error(m.err)); }
-      else if (m.type === "audio") { me.busy--; me.gpuMs += m.ms || 0; gpuAll += m.ms || 0; if (m.mem) me.mem = m.mem; const f = wait.get(m.id); wait.delete(m.id); if (f) f(m.err ? null : { pcm: m.pcm, sr: m.sr }); }
+      else if (m.type === "audio") { me.busy--; me.gpuMs += m.ms || 0; gpuAll += m.ms || 0; if (m.mem) me.mem = m.mem; if (m.gbb !== undefined) { me.gbn = m.gbn; me.gbb = m.gbb; if (me.jobs >= 20 && me.gb0 === undefined) me.gb0 = m.gbb; } const f = wait.get(m.id); wait.delete(m.id); if (f) f(m.err ? null : { pcm: m.pcm, sr: m.sr }); }
     };
     w.onerror = (e) => { w.terminate(); rej(e); };
     w.postMessage({ type: "load" });
@@ -233,6 +236,9 @@ function diagRow(eng, ew, q, inflight) {
     // whether the page was hidden, and what else the factory was doing at the time
     msPerChar: diagNow.chars && ws.length ? +((gpu - (diagNow.gpu0 || 0)) / diagNow.chars).toFixed(1) : null,
     lagMs: Math.round(diagNow.lag), engMB: ws.length ? Math.round(ws.reduce((a, w) => a + (w.mem || 0), 0) / 1048576) : null,
+    gpuBufMB: ws.some((w) => w.gbb !== undefined) ? Math.round(ws.reduce((a, w) => a + (w.gbb || 0), 0) / 1048576) : null,
+    gpuBufs: ws.some((w) => w.gbn !== undefined) ? ws.reduce((a, w) => a + (w.gbn || 0), 0) : null,
+    pageTotalMB: performance.memory ? Math.round(performance.memory.totalJSHeapSize / 1048576) : null, audioHeldMB: Math.round((stats.heldBytes || 0) / 1048576),
     hidden: typeof document !== "undefined" && document.hidden ? 1 : 0, doing: [...stats.doing].join("+") || "-", backoff: stats.backoff,
   };
   stats.diag.push(row);
@@ -269,6 +275,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
     if (j.parts && j.parts.length) { for (let n = 0; n < j.parts.length; n++) parts.push(await putPart(n, j.parts[n])); j.nparts = parts.length; j.parts = []; await save(Object.assign({}, j, { pairs: j.pairs.slice() })); }
     else for (let n = 0; n < (j.nparts || 0); n++) { const b = await getPart(n); if (!b) throw new Error("audio piece " + n + " missing"); parts.push(b); }
   } else parts = j.parts;
+  stats.heldBytes = parts.reduce((x, b) => x + ((b && b.size) || 0), 0);   // the book's audio so far, kept by the page
   onLoadMsg = (m) => onStatus(m, j.next / C.length);
   onStatus("أجهّز الصوت الطبيعي…", j.next / C.length);
   let eng = null, ew = null;
@@ -293,12 +300,12 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
     enc = new window.lamejs.Mp3Encoder(1, SR, KB);
     if (putPart) {
       const n = parts.length;
-      parts.push(bl);
+      parts.push(bl); stats.heldBytes = (stats.heldBytes || 0) + bl.size;
       j.nparts = parts.length;
       const snap = Object.assign({}, j, { parts: [], pairs: j.pairs.slice() });
       saving = saving.then(async () => { parts[n] = await putPart(n, bl); await save(snap); }).catch((e) => console.warn("save:", e));
     } else {
-      parts.push(bl);
+      parts.push(bl); stats.heldBytes = (stats.heldBytes || 0) + bl.size;
       const snap = Object.assign({}, j, { parts: parts.slice(), pairs: j.pairs.slice() });
       saving = saving.then(() => save(snap)).catch((e) => console.warn("save:", e));
     }
@@ -395,7 +402,9 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
     if (r) { statChars(u.text.length); diagNow.jobs++; diagNow.chars += u.text.length; await measure(u.text.length); stats.engines = eng.pool ? eng.ws.filter((w) => !w.retiring).length : 1; }
     backoff(diagRow(eng, ew, q, inflight));
     if (eng.pool) {
-      const old = !renewing && eng.ws.find((w) => !w.retiring && w.jobs >= RENEW_AFTER);
+      // swapped after so many sentences, or sooner when its memory on the chip has grown to twice
+      // what it held after its first 20 sentences (plus 200 MB)
+      const old = !renewing && eng.ws.find((w) => !w.retiring && (w.jobs >= RENEW_AFTER || (w.gb0 !== undefined && w.gbb > w.gb0 * 2 + 200 * 1048576)));
       if (old) { diagNow.renews++; renewing = eng.renew(old).catch((e) => console.warn("renew:", e)).finally(() => { renewing = null; }); }
     }
     if (r) { acc.push(r.pcm); asr = r.sr || asr; }
