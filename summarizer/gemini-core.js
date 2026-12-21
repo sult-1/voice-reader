@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.5.2";
+  const VERSION = "3.5.3";
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -529,16 +529,21 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       return true;
     }
     // no strong model now: wait, then look again (sooner if Gemini says when it comes back)
-    const said = parseReset(lastMenu);
-    let until = Math.min(Math.max(said || 0, Date.now() + 2 * 60000), Date.now() + MODEL_WAIT * 60000);
+    // Dec 21 (3.5.3): Gemini says when Neon and Helium come back in the line above the input box
+    // ("Limit reached · Resets at 20:53"); the menu may say it too. Wait for that time, not 2 minutes.
+    const banner = limitLinesNow().filter((l) => isLimit(l) && /\bresets?\b|يتجدد|يتصفر/i.test(l)).join("\n");
+    const said = parseReset(lastMenu) || parseReset(banner);
+    let until = said ? Math.min(Math.max(said, Date.now() + 2 * 60000), Date.now() + 26 * 3600e3)
+      : Math.min(Date.now() + 2 * 60000, Date.now() + MODEL_WAIT * 60000);
     // Dec 21 (3.5.2): when the other tab already knows when the limit resets, wait for that same
     // time rather than looking again every few minutes
     const hd = hold();
     if (hd && hd.lane !== SLOT && hd.until > until) until = hd.until;
     Object.assign(s, { state: "limit", until, phase: "send", limits: (s.limits || 0) + 1 });
-    setHold(until, "ما فيه Neon ولا Helium");
+    setHold(until, said ? (banner.split("\n")[0] || "ما فيه Neon ولا Helium") : "ما فيه Neon ولا Helium");
     const t = new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-    note("ما فيه Neon ولا Helium الحين (الموديل «" + (modelName() || name).slice(0, 40) + "»)، وما أرسل بغيرهم. أشيّك مرة ثانية الساعة " + t + ".");
+    note(said ? "خلص حد Neon وHelium" + (banner ? " («" + banner.split("\n")[0].slice(0, 60) + "»)" : "") + "، وما أرسل بغيرهم. أكمّل الجزء " + s.k + " الساعة " + t + "."
+      : "ما فيه Neon ولا Helium الحين (الموديل «" + (modelName() || name).slice(0, 40) + "»)، وما أرسل بغيرهم. أشيّك مرة ثانية الساعة " + t + ".");
     save(s);
     return false;
   }
@@ -1727,6 +1732,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       version: VERSION,
       // does Chrome report the page's long blocks to the tool? (a 1.2 s busy loop should show as one)
       fzProbe: async () => { let got = 0; const o = new PerformanceObserver((l) => { got += l.getEntries().length; }); o.observe({ type: "longtask" }); const t = performance.now(); while (performance.now() - t < 1200) { /* busy */ } await sleep(800); o.disconnect(); return { got, list: freezeSummary() }; },
+      limitNow: () => { const l = limitLinesNow().filter((x) => isLimit(x) && /\bresets?\b|يتجدد|يتصفر/i.test(x)); const r = parseReset(l.join("\n")); return { lines: l, reset: r ? new Date(r).toTimeString().slice(0, 5) : null }; },
       look: () => ({ path: location.pathname, fresh: freshChat(), editor: !!editor(), temp: tempState(), tempBtn: desc(tempButton()), newChatBtn: desc(newChatButton()), model: modelName(), modelBtn: desc(modelButton()), queries: $$("user-query").length, replies: responses().length, tempSaid }),
       newChat: (force) => newChat(force),
       tempOn: () => tempOn(),
