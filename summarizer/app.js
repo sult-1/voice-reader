@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261221b";
-import { marked } from "./vendor/marked.esm.js?v=20261221b";
-import * as core from "./core.js?v=20261221b";
-import { readBook } from "./pdftext.js?v=20261221b";
-import { findFigures } from "./figures.js?v=20261221b";
-import { buildPdf } from "./pdfbuild.js?v=20261221b";
-import { svgToPng } from "./mathsvg.js?v=20261221b";
-import * as tts from "./tts.js?v=20261221b";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261221b";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261221c";
+import { marked } from "./vendor/marked.esm.js?v=20261221c";
+import * as core from "./core.js?v=20261221c";
+import { readBook } from "./pdftext.js?v=20261221c";
+import { findFigures } from "./figures.js?v=20261221c";
+import { buildPdf } from "./pdfbuild.js?v=20261221c";
+import { svgToPng } from "./mathsvg.js?v=20261221c";
+import * as tts from "./tts.js?v=20261221c";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261221c";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261221b";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261221c";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -610,7 +610,8 @@ const pngOf = (c) => new Promise((res) => c.toBlob(async (b) => res(new Uint8Arr
 async function renderMath(tex, display, size) {
   const node = window.MathJax.tex2svg(tex, { display });
   const svg = node.querySelector("svg");
-  if (!svg) return null;
+  // MathJax draws TeX it can't read as a red error box: that counts as not drawn (pdfbuild tidies and tries again)
+  if (!svg || svg.querySelector('[data-mml-node="merror"], [data-mjx-error]')) return null;
   return svgToPng(svg.outerHTML, size, rasterSvg);
 }
 let fonts = null;

@@ -41,15 +41,41 @@ export function resolveMarker(raw, figs, lo, hi, edges, placed) {
   return (fresh.length ? fresh : c.length ? c : [null])[0];
 }
 
+// ------------------------------------------------------------------ TeX --
+/** Numbering an equation picture can't hold, and environments that need a numbered page. */
+export function tidyTex(t, display) {
+  t = String(t).replace(/\\(?:label|eqref|ref)\{[^}]*\}/g, (m) => (/^\\eqref/.test(m) ? "(" + /\{([^}]*)\}/.exec(m)[1] + ")" : /^\\ref/.test(m) ? /\{([^}]*)\}/.exec(m)[1] : ""))
+    .replace(/\\(?:nonumber|notag)\b/g, "");
+  if (!display) t = t.replace(/\\tag\*?\{[^}]*\}/g, "");
+  return t.replace(/\\begin\{(align|gather|multline|eqnarray|flalign)\*?\}/g, "\\begin{aligned}").replace(/\\end\{(align|gather|multline|eqnarray|flalign)\*?\}/g, "\\end{aligned}").trim();
+}
+/** A second try for TeX that didn't draw: unpaired \left / \right, braces left open,
+ *  a stray & or \\ outside an environment, and a trailing \\. */
+export function deepTidy(t) {
+  t = t.replace(/\\tag\*?\{[^}]*\}/g, "").replace(/\\(left|right)\s*(\\[{}|]|[()[\]|.]|\\[a-zA-Z]+)/g, (m, lr, d) => (d === "." ? "" : d === "\\{" ? "\\{" : d === "\\}" ? "\\}" : d));
+  if (!/\\begin\{/.test(t)) t = t.replace(/(?<!\\)&/g, " ").replace(/\\\\/g, " \\quad ");
+  t = t.replace(/(\\\\\s*)+$/, "");
+  let depth = 0;
+  for (let i = 0; i < t.length; i++) { if (t[i] === "\\") { i++; continue; } if (t[i] === "{") depth++; else if (t[i] === "}") depth--; }
+  if (depth > 0) t += "}".repeat(depth);
+  else if (depth < 0) for (let k = depth; k < 0; k++) t = t.replace(/\}(?=[^}]*$)/, "");
+  return t.trim();
+}
+
 // ---------------------------------------------------------- markdown → blocks --
 function protect(text, store) {
   const keep = (kind, payload) => { store.push([kind, payload]); return `ZZ${kind}${store.length - 1}QQ`; };
   text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, t) => `\n\n${keep("D", t)}\n\n`);
   text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_, t) => `\n\n${keep("D", t)}\n\n`);
+  // a number Gemini wrote just after the equation's closing $$ ("$$ ... $$ \tag{3.54}") belongs to it
+  text = text.replace(/ZZD(\d+)QQ(\n\n)?[ \t]*\\tag\*?\{([^}\n]*)\}/g, (_, i, nl, t) => { store[+i][1] += ` \\tag{${t}}`; return `ZZD${i}QQ${nl || ""}`; });
   text = text.replace(/\\begin\{(equation|align|gather|multline)\*?\}([\s\S]+?)\\end\{\1\*?\}/g, (_, e, t) => `\n\n${keep("D", e === "equation" ? t : `\\begin{aligned}${t}\\end{aligned}`)}\n\n`);
   text = text.replace(/\\\(([\s\S]+?)\\\)/g, (_, t) => keep("I", t));
   text = text.replace(/(?<![\\$\w])\$(?!\s)([^$\n]{1,300}?)(?<![\s\\])\$(?![\w$])/g, (_, t) => keep("I", t));
   text = text.replace(MARKER, (_, t) => `\n\n${keep("F", t)}\n\n`);
+  // what's left of equation numbering outside any math would print as code (and be read aloud)
+  text = text.replace(/\\eqref\{([^}\n]*)\}/g, "($1)").replace(/\\ref\{([^}\n]*)\}/g, "$1")
+    .replace(/[ \t]*\\(?:tag\*?|label)\{[^}\n]*\}/g, "").replace(/[ \t]*\\(?:nonumber|notag)\b/g, "");
   return text;
 }
 
@@ -178,9 +204,17 @@ export async function buildPdf(env, doc) {
     for (const s of segs) s.w = s.font.widthOfTextAtSize(s.text, size);
     return segs;
   }
+  /** An equation as a picture. Gemini's TeX sometimes won't draw (Dec 21: the Blau summary
+   *  printed its code, "\tag{3.54}" and all, 64 times, and the voice could read it out). So a
+   *  failed equation is tidied and drawn again, and one that still fails is left out rather
+   *  than shown as code (it goes in the report). */
   async function mathItem(tex, display, size) {
+    const tries = [tidyTex(tex, display), deepTidy(tidyTex(tex, display))].filter((t, i, a) => t.trim() && a.indexOf(t) === i);
     let r = null;
-    try { r = await env.renderMath(tex, display, size); } catch (e) { r = null; }
+    for (const t of tries) {
+      try { r = await env.renderMath(t, display, size); } catch (e) { r = null; }
+      if (r) break;
+    }
     if (!r) { report.mathFailed.push(tex); return null; }
     report.mathOk++;
     return { img: await embedPng(r.png), w: r.w, h: r.h, depth: r.depth };
@@ -195,8 +229,7 @@ export async function buildPdf(env, doc) {
       if (r.math !== undefined) {
         const it = await mathItem(r.math, false, size);
         if (!cur) cur = { parts: [], w: 0 };
-        if (it) { cur.parts.push(it); cur.w += it.w; }
-        else for (const s of segments(r.math, { ...base, code: true }, size * 0.92)) { cur.parts.push(s); cur.w += s.w; }
+        if (it) { cur.parts.push(it); cur.w += it.w; }   // one that won't draw is left out, never shown as code
         continue;
       }
       const st = { ...base, ...r };
@@ -291,15 +324,12 @@ export async function buildPdf(env, doc) {
   }
 
   async function displayMath(tex, x0, width) {
-    let tag = null;
-    const m = /\\tag\*?\{([^}]*)\}/.exec(tex);
-    if (m) { tag = m[1]; tex = tex.slice(0, m.index) + tex.slice(m.index + m[0].length); }
+    // its number(s) go beside it; lines of an aligned block may each carry one
+    const tags = [...tex.matchAll(/\\tag\*?\{([^}]*)\}/g)].map((m) => m[1].trim()).filter(Boolean);
+    const tag = tags.length ? (tags.length > 2 ? tags[0] + "–" + tags[tags.length - 1] : tags.join(", ")) : null;
+    tex = tex.replace(/\\tag\*?\{[^}]*\}/g, "");
     const it = await mathItem(tex.trim(), true, BODY + 1);
-    if (!it) {
-      const ws = await words([{ text: tex.trim(), code: true }], BODY - 1.5);
-      paragraph(ws, x0 + 20, width - 40, BODY - 1.5, { justify: false });
-      return;
-    }
+    if (!it) return;   // left out (in the report), never shown as code
     let { w, h } = it;
     const tagW = tag ? F.r.widthOfTextAtSize(`(${tag})`, BODY) + 12 : 0;
     const maxW = width - tagW * 2;
