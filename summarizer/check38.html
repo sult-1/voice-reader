@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>check 3.8</title>
+<pre id="o">starting…</pre>
+<script type="module">
+const o = document.getElementById("o"); const log = (s) => { o.textContent += "\n" + s; };
+const t = await import("./tts38check.js?x=" + Date.now());
+let src = t.workerSource().replace("if(!self.navigator.gpu||!(await self.navigator.gpu.requestAdapter()))throw new Error('no gpu in worker');", "").split("device:'webgpu'").join("device:'wasm'");
+const run = (old) => new Promise((res) => {
+  const s = old ? src.replace("let splitN=0,splitOff=0;", "let splitN=0,splitOff=1;") : src;
+  const w = new Worker(URL.createObjectURL(new Blob([s], { type: "text/javascript" })), { type: "module" });
+  const t0 = performance.now(); let ready;
+  w.onmessage = (e) => { const m = e.data;
+    if (m.type === "ready") { ready = m; w.postMessage({ type: "gen", id: 1, text: "Hello there. This is a short check of the factory voice, with numbers like 3.8 and 2.2.", voice: t.VOICE }); }
+    else if (m.type === "fail") { res({ fail: m.err }); w.terminate(); }
+    else if (m.type === "audio") { const a = m.pcm; let sum = 0, h = 0; if (a) for (let i = 0; i < a.length; i++) { sum += a[i]; h = (h * 31 + Math.round(a[i] * 1e6)) | 0; }
+      res({ split: ready.split, wasmReady: ready.wasm, wasmAfter: m.wasm, n: a ? a.length : -1, sum: sum.toFixed(6), hash: h, err: m.err, secs: ((performance.now() - t0) / 1000).toFixed(1) }); w.terminate(); } };
+  w.postMessage({ type: "load" });
+});
+try {
+  const A = await run(false); log("NEW " + JSON.stringify(A));
+  const B = await run(true); log("OLD " + JSON.stringify(B));
+  log(A.n > 0 && A.n === B.n && A.hash === B.hash ? "RESULT: SAME AUDIO" : "RESULT: DIFFERENT");
+} catch (e) { log("ERROR " + e); }
+log("done");
+</script>
