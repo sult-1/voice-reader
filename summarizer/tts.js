@@ -132,7 +132,10 @@ function splitOnnx(u8, loc, min) {
 // 3.11 (his limit, Dec 22): the engines together hold at most what he set for the graphics card (5.3 GB unless he
 // picks another), shared evenly: each engine stops keeping finished buffers once it holds its share
 const BUF_CAP = "(k>=8388608&&gb.b>capB)?0:v";
-export const gpuLimitMB = () => { try { const n = +localStorage.getItem("bsum.gpuMB"); return n >= 1500 && n <= 12000 ? n : 5300; } catch (e) { return 5300; } };
+// 3.14 (his log, Dec 22): the two engines ran at ~131 chars/s while holding ~3.0 GB, then slowed to ~110 as what they
+// kept grew to 3.6-4.1 GB (with other programs on his 6 GB card, likely spilling into shared memory). So 3.2 GB is the
+// default now; 5.3 stays in the menu
+export const gpuLimitMB = () => { try { const n = +localStorage.getItem("bsum.gpuMB"); return n >= 1500 && n <= 12000 ? n : 3200; } catch (e) { return 3200; } };
 export const setGpuLimitMB = (n) => { try { localStorage.setItem("bsum.gpuMB", String(n)); } catch (e) { /* ignore */ } };
 const GSRC = `let tts=null,chain=Promise.resolve();const gb={n:0,b:0};let capOn=0,capB=2200*1048576,easeF=0;
 const mems=[];try{const OM=WebAssembly.Memory;WebAssembly.Memory=new Proxy(OM,{construct(t,a,n){const m=Reflect.construct(t,a,n);mems.push(m);return m}});const grab=r=>{try{const x=(r&&r.instance)||r;for(const v of Object.values((x&&x.exports)||{}))if(v instanceof OM)mems.push(v)}catch(e){}return r};const oi=WebAssembly.instantiate,os=WebAssembly.instantiateStreaming;WebAssembly.instantiate=function(...a){return oi.apply(this,a).then(grab)};if(os)WebAssembly.instantiateStreaming=function(...a){return os.apply(this,a).then(grab)}}catch(e){}
@@ -287,13 +290,29 @@ function pieces(t) {
 }
 /** 3.12 (his ask, Dec 22): super charge's pieces, longer than game mode's (his 3.11 log: two engines on ~44-character
  *  pieces made ~120 characters a second, every engine always busy, the card at 70-80%: each piece is too little work
- *  for the card). Clauses are joined up to ~90 characters, a longer one is cut at a space near 80. Same voice. */
-function longPieces(t, max = 90) {
+ *  for the card). Clauses are joined up to 90 characters, a longer one is cut at a space before 85. Same voice.
+ *  3.14 (his log): a piece under 40 characters cost about twice as much per character, so a short piece goes into
+ *  its shorter neighbour, or the two are shared evenly when together they'd pass 90; and no piece passes 90 (the
+ *  rare longer one only made the engines keep bigger buffers). A short sentence on its own stays as it is. */
+function longPieces(t, max = 90, min = 40) {
   const out = [];
   for (let p of t.split(/(?<=[,;:])\s+/)) {
-    while (p.length > max + 15) { let k = p.lastIndexOf(" ", max - 10); if (k < 40) k = p.indexOf(" ", max - 10); if (k < 0) break; out.push(p.slice(0, k)); p = p.slice(k + 1); }
+    while (p.length > max) { let k = p.lastIndexOf(" ", max - 5); if (k < min) k = p.indexOf(" ", max - 5); if (k < 0 || k >= p.length - 1) break; out.push(p.slice(0, k)); p = p.slice(k + 1); }
     if (out.length && out[out.length - 1].length + p.length + 1 <= max) out[out.length - 1] += " " + p;
     else out.push(p);
+  }
+  for (let i = 0, guard = 0; i < out.length && guard < 200; i++, guard++) {
+    if (out[i].length >= min || out.length < 2) continue;
+    const j = i === 0 ? 1 : i === out.length - 1 ? i - 1 : (out[i - 1].length <= out[i + 1].length ? i - 1 : i + 1);
+    const a = Math.min(i, j), both = out[a] + " " + out[a + 1];
+    if (both.length <= max) out.splice(a, 2, both);
+    else {
+      const mid = both.length >> 1;
+      let k = both.lastIndexOf(" ", mid); if (k < min) k = both.indexOf(" ", mid);
+      if (k < 0) continue;
+      out.splice(a, 2, both.slice(0, k), both.slice(k + 1));
+    }
+    i = Math.max(-1, a - 2);
   }
   return out.filter((x) => /[A-Za-z0-9]/.test(x));
 }

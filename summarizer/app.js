@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261222h";
-import { marked } from "./vendor/marked.esm.js?v=20261222h";
-import * as core from "./core.js?v=20261222h";
-import { readBook } from "./pdftext.js?v=20261222h";
-import { findFigures } from "./figures.js?v=20261222h";
-import { buildPdf } from "./pdfbuild.js?v=20261222h";
-import { svgToPng } from "./mathsvg.js?v=20261222h";
-import * as tts from "./tts.js?v=20261222h";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261222h";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261222i";
+import { marked } from "./vendor/marked.esm.js?v=20261222i";
+import * as core from "./core.js?v=20261222i";
+import { readBook } from "./pdftext.js?v=20261222i";
+import { findFigures } from "./figures.js?v=20261222i";
+import { buildPdf } from "./pdfbuild.js?v=20261222i";
+import { svgToPng } from "./mathsvg.js?v=20261222i";
+import * as tts from "./tts.js?v=20261222i";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261222i";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261222h";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261222i";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -1031,6 +1031,7 @@ function paintMeter() {
 setInterval(paintMeter, 2000);
 // Super charge's engine count (2 unless he picks another; it applies from the next book or restart)
 // 3.11 (his ask, Dec 22): two engines on short pieces; his setting moves to 2 once, and he can still pick another
+try { if (!localStorage.getItem("bsum.gpu314")) { tts.setGpuLimitMB(3200); localStorage.setItem("bsum.gpu314", "1"); } } catch (e) { /* ignore */ }
 try { if (!localStorage.getItem("bsum.eng311")) { tts.setSuperEngines(2); localStorage.setItem("bsum.eng311", "1"); } } catch (e) { /* ignore */ }
 $("superEngines").value = String(tts.superEngines());
 $("gpuLimit").value = String(tts.gpuLimitMB());
