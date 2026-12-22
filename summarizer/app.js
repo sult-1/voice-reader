@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261222g";
-import { marked } from "./vendor/marked.esm.js?v=20261222g";
-import * as core from "./core.js?v=20261222g";
-import { readBook } from "./pdftext.js?v=20261222g";
-import { findFigures } from "./figures.js?v=20261222g";
-import { buildPdf } from "./pdfbuild.js?v=20261222g";
-import { svgToPng } from "./mathsvg.js?v=20261222g";
-import * as tts from "./tts.js?v=20261222g";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261222g";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261222h";
+import { marked } from "./vendor/marked.esm.js?v=20261222h";
+import * as core from "./core.js?v=20261222h";
+import { readBook } from "./pdftext.js?v=20261222h";
+import { findFigures } from "./figures.js?v=20261222h";
+import { buildPdf } from "./pdfbuild.js?v=20261222h";
+import { svgToPng } from "./mathsvg.js?v=20261222h";
+import * as tts from "./tts.js?v=20261222h";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261222h";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261222g";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261222h";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -1055,12 +1055,12 @@ $("diagBtn").onclick = async () => {
   const d = (await kv("diag").catch(() => null)) || { rows: [] };
   const rows = d.rows.filter((r) => r.t > Date.now() - DIAG_KEEP);
   if (!rows.length) { say("ما فيه سجل للحين: السجل يبدأ لما يشتغل تحويل الصوت، ويكتب سطر كل 10 ثواني.", true); return; }
-  const cols = ["time", "engines", "jobs", "chars", "charsPerSec", "gpuBusyPct", "idlePct", "waitMsPerSec", "inflight", "buffered", "encBacklog", "renews", "heapMB", "jobsPerEngine", "msPerChar", "lagMs", "engMB", "gpuBufMB", "gpuBufs", "pageTotalMB", "audioHeldMB", "bufCap", "wasmMB", "splitOn", "hidden", "doing", "backoff", "ease", "lenMs"];
+  const cols = ["time", "engines", "jobs", "chars", "charsPerSec", "gpuBusyPct", "idlePct", "waitMsPerSec", "inflight", "buffered", "encBacklog", "renews", "heapMB", "jobsPerEngine", "msPerChar", "lagMs", "engMB", "gpuBufMB", "gpuBufs", "pageTotalMB", "audioHeldMB", "bufCap", "wasmMB", "splitOn", "hidden", "doing", "backoff", "ease", "easeOns", "easedS", "lenMs"];
   const lines = [
     "factory " + document.querySelector("h1 small").textContent.trim() + " | gemini tool " + (bridge || "?") + " | audio " + audioMode() + " | engines set " + tts.superEngines() + " | gpu limit MB " + tts.gpuLimitMB(),
     "machine: " + JSON.stringify(d.info || {}),
     cols.join(","),
-    ...rows.map((r) => [new Date(r.t).toLocaleTimeString("en-GB"), r.engines, r.jobs, r.chars, r.charsPerSec, r.gpuBusyPct, r.idlePct, r.waitMsPerSec, r.inflight, r.buffered, r.encBacklog, r.renews, r.heapMB, r.jobsPerEngine, r.msPerChar, r.lagMs, r.engMB, r.gpuBufMB, r.gpuBufs, r.pageTotalMB, r.audioHeldMB, r.bufCap, r.wasmMB, r.splitOn, r.hidden, r.doing, r.backoff, r.ease, r.lenMs].map((v) => (v == null ? "" : v)).join(",")),
+    ...rows.map((r) => [new Date(r.t).toLocaleTimeString("en-GB"), r.engines, r.jobs, r.chars, r.charsPerSec, r.gpuBusyPct, r.idlePct, r.waitMsPerSec, r.inflight, r.buffered, r.encBacklog, r.renews, r.heapMB, r.jobsPerEngine, r.msPerChar, r.lagMs, r.engMB, r.gpuBufMB, r.gpuBufs, r.pageTotalMB, r.audioHeldMB, r.bufCap, r.wasmMB, r.splitOn, r.hidden, r.doing, r.backoff, r.ease, r.easeOns, r.easedS, r.lenMs].map((v) => (v == null ? "" : v)).join(",")),
   ];
   const a = el("a", { href: URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "text/plain" })), download: "سجل الصوت " + new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", "-") + ".txt" });
   document.body.append(a); a.click(); a.remove();

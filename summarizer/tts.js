@@ -336,9 +336,12 @@ function diagRow(eng, ew, q, inflight) {
     hidden: typeof document !== "undefined" && document.hidden ? 1 : 0, doing: [...stats.doing].join("+") || "-", backoff: stats.backoff,
     // 3.12: how much the engines were resting for other programs (%), and engine ms per character by piece length (xN = pieces)
     ease: Math.round((stats.ease || 0) * 100),
+    // 3.13: how many times it eased in these 10 seconds, and for how many seconds
+    easeOns: stats.easeOns || 0, easedS: Math.round(((stats.easedMs || 0) + (stats.ease ? now - stats.easeT : 0)) / 1000),
     lenMs: lenAcc.map((a, k) => (a.n ? LEN_B[k][2] + ":" + (a.ms / a.ch).toFixed(1) + "x" + a.n : "")).filter(Boolean).join(" "),
   };
   for (const a of lenAcc) { a.ms = 0; a.ch = 0; a.n = 0; }
+  stats.easeOns = 0; stats.easedMs = 0; if (stats.ease) stats.easeT = now;
   stats.diag.push(row);
   if (stats.diag.length > 2160) stats.diag.shift();
   Object.assign(diagNow, { t0: now, jobs: 0, chars: 0, waitMs: 0, idle: [], renews: 0, gpu0: gpu, lag: 0 });
@@ -479,22 +482,41 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
   Object.assign(diagNow, { t0: 0, jobs: 0, chars: 0, gpuMs: 0, waitMs: 0, idle: [], renews: 0, gpu0: 0, lag: 0, mpc: [] });
   // 3.4: when every sentence suddenly takes far longer (his log, Dec 21: 15 → 40-77 ms a character
   // while Windows ran out of memory and wrote it to disk), one engine goes, which frees its memory.
-  // 3.12 (his ask, Dec 22): a milder slowdown (another program using the card) only eases the engines about 10%,
-  // and they go back to full after 30 calm seconds; an engine that went comes back after 3 calm minutes, not 10
+  // 3.12 (his ask, Dec 22): a milder slowdown (another program using the card) only eases the engines about 10%;
+  // an engine that went comes back after 3 calm minutes, not 10.
+  // 3.13 (his ask): back to full after 15 calm seconds (checked every 5 s), since his agents open and close programs in short bursts
   const want = eng.pool ? eng.size : 1;
   let slowRows = 0, easeRows = 0, calmRows = 0, easedAt = 0, calmSince = performance.now(), adding = false;
-  stats.backoff = 0; stats.ease = 0;
-  const setEase = (f) => { stats.ease = f; if (eng.pool && eng.setEase) eng.setEase(f); };
+  stats.backoff = 0; stats.ease = 0; stats.easeOns = 0; stats.easedMs = 0;
+  const setEase = (f) => {
+    const now = performance.now();
+    if (f && !stats.ease) { stats.easeOns++; stats.easeT = now; }
+    if (!f && stats.ease) stats.easedMs += now - stats.easeT;
+    stats.ease = f; if (eng.pool && eng.setEase) eng.setEase(f);
+  };
+  const q5 = { t0: performance.now(), g0: gpuAll, ch: 0, calm: 0 };
+  const quickCalm = (n) => {
+    q5.ch += n;
+    const now = performance.now();
+    if (now - q5.t0 < 5000) return;
+    const mpc = q5.ch ? (gpuAll - q5.g0) / q5.ch : null;
+    Object.assign(q5, { t0: now, g0: gpuAll, ch: 0 });
+    if (!stats.ease || mpc == null) { q5.calm = 0; return; }
+    const m = diagNow.mpc.slice().sort((a, b) => a - b), base = m.length >= 6 ? m[m.length >> 2] : null;
+    if (base && mpc <= base * 1.15) { if (++q5.calm >= 3) { setEase(0); q5.calm = 0; } } else q5.calm = 0;
+  };
   const backoff = (row) => {
     if (!eng.pool || !row || row.msPerChar == null) return;
     const m = diagNow.mpc.slice(0, -1).slice().sort((a, b) => a - b), base = m.length >= 6 ? m[m.length >> 1] : null;
     const live = eng.ws.filter((w) => !w.retiring).length;
     if (base && row.msPerChar > base * 2.5 && row.jobs >= 1) slowRows++; else slowRows = 0;
-    if (base && row.msPerChar > base * 1.4 && row.jobs >= 1) easeRows++; else easeRows = 0;
+    // the normal speed for easing: the faster quarter of full-speed rows, so short busy bursts don't raise it
+    const fast = m.length >= 6 ? m[m.length >> 2] : null;
+    if (fast && row.msPerChar > fast * 1.4 && row.jobs >= 1) easeRows++; else easeRows = 0;
     if (base && row.msPerChar <= base * 1.15) calmRows++; else calmRows = 0;
     // the normal speed is learned only from rows at full speed; after 10 minutes eased it goes back to full to look again
-    if (!stats.ease && easeRows >= 2) { setEase(0.1); calmRows = 0; easedAt = performance.now(); }
-    else if (stats.ease && (calmRows >= 3 || performance.now() - easedAt > 10 * 60000)) setEase(0);
+    if (!stats.ease && easeRows >= 2) { setEase(0.1); calmRows = 0; q5.calm = 0; easedAt = performance.now(); }
+    else if (stats.ease && performance.now() - easedAt > 10 * 60000) setEase(0);
     if (slowRows >= 3 && live > 1) { eng.drop(); stats.backoff++; slowRows = 0; calmSince = performance.now(); diagNow.mpc = []; return; }
     if (slowRows) { calmSince = performance.now(); return; }
     if (live < want && !adding && performance.now() - calmSince > 3 * 60000) {
@@ -508,7 +530,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
     const fl0 = q.shift(), u = fl0.u, w0 = performance.now(), r = await fl0.pr;
     diagNow.waitMs += performance.now() - w0;
     fill();
-    if (r) { statChars(u.text.length); diagNow.jobs++; diagNow.chars += u.text.length; await measure(u.text.length); stats.engines = eng.pool ? eng.ws.filter((w) => !w.retiring).length : 1; }
+    if (r) { statChars(u.text.length); diagNow.jobs++; diagNow.chars += u.text.length; await measure(u.text.length); quickCalm(u.text.length); stats.engines = eng.pool ? eng.ws.filter((w) => !w.retiring).length : 1; }
     backoff(diagRow(eng, ew, q, inflight));
     if (eng.pool) {
       // swapped after so many sentences, or sooner when its memory on the chip has grown to twice
