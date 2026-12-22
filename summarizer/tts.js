@@ -5,6 +5,8 @@
 
 const CDN = "https://cdnjs.cloudflare.com/ajax/libs/";
 const KURL = "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm", KMODEL = "onnx-community/Kokoro-82M-v1.0-ONNX";
+/** the engine's worker code, for the factory's own check page */
+export const workerSource = () => GSRC;
 export const VOICE = "af_heart";
 const SR = 22050, KB = 32;
 
@@ -96,15 +98,59 @@ self.onmessage=async e=>{const m=e.data;
 // second, same sentence length, 3 engines) while his PC's RAM stayed the same (25.7 GB both, his PC
 // monitor). So the limit is now 2.2 GB: above where an engine settles, so it costs no speed, and it
 // still stops an engine from growing toward the 4.2 GB the voice engine would otherwise allow.
+// 3.8 (his ask, Dec 22: super charge takes too much RAM). Each engine kept about two copies of the
+// voice model in its own memory (WebAssembly memory, which never shrinks) though the model works on the
+// graphics chip: the file itself and a copy made while the engine was built. Now the engine gets the
+// model the way large models are loaded: a small file with the layout, plus the weights as a "data" file
+// that goes straight to the graphics chip. The "data" file is the original model file itself (the layout
+// points into it), so the weights and the voice are the same. Measured here on the same Kokoro voice
+// model (Dec 22, WebGPU on a software graphics chip): engine memory 656 MB -> 100 MB, sound bit-for-bit
+// the same. If that way fails to load, the engine loads the old way.
+function splitOnnx(u8, loc, min) {
+  const rv = (p) => { let x = 0, m = 1, b; do { b = u8[p.i++]; x += (b & 127) * m; m *= 128; } while (b & 128); return x; };
+  const ev = (x) => { const o = []; while (x >= 128) { o.push((x % 128) | 128); x = Math.floor(x / 128); } o.push(x); return o; };
+  const fields = (s, e) => { const out = [], p = { i: s }; while (p.i < e) { const f0 = p.i, k = rv(p), w = k % 8, n = Math.floor(k / 8); let ps = p.i, pe; if (w === 0) { rv(p); pe = p.i; } else if (w === 1) { p.i += 8; pe = p.i; } else if (w === 5) { p.i += 4; pe = p.i; } else if (w === 2) { const l = rv(p); ps = p.i; p.i += l; pe = p.i; } else throw new Error("wire " + w); out.push({ n, w, f0, ps, pe, end: p.i }); } return out; };
+  const te = new TextEncoder(), bytes = (a) => Uint8Array.from(a);
+  const lenField = (n, payload) => { const h = bytes([...ev(n * 8 + 2), ...ev(payload.length)]); const r = new Uint8Array(h.length + payload.length); r.set(h); r.set(payload, h.length); return r; };
+  const cat = (parts) => { let n = 0; for (const x of parts) n += x.length; const r = new Uint8Array(n); n = 0; for (const x of parts) { r.set(x, n); n += x.length; } return r; };
+  const entry = (k, v) => lenField(13, cat([lenField(1, te.encode(k)), lenField(2, te.encode(v))]));
+  const top = fields(0, u8.length), g = top.find((f) => f.n === 7 && f.w === 2);
+  if (!g) throw new Error("no graph");
+  let moved = 0, count = 0;
+  const gparts = fields(g.ps, g.pe).map((f) => {
+    if (f.n !== 5 || f.w !== 2) return u8.subarray(f.f0, f.end);
+    const tf = fields(f.ps, f.pe), raw = tf.find((x) => x.n === 9 && x.w === 2);
+    if (!raw || raw.pe - raw.ps < min || tf.some((x) => x.n === 13 || x.n === 14)) return u8.subarray(f.f0, f.end);
+    moved += raw.pe - raw.ps; count++;
+    const keep = tf.filter((x) => x !== raw).map((x) => u8.subarray(x.f0, x.end));
+    return lenField(5, cat([...keep, entry("location", loc), entry("offset", String(raw.ps)), entry("length", String(raw.pe - raw.ps)), bytes([14 * 8, 1])]));
+  });
+  const graph = lenField(7, cat(gparts));
+  const model = cat(top.map((f) => (f === g ? graph : u8.subarray(f.f0, f.end))));
+  return { model, moved, count };
+}
 const BUF_CAP = "(k>=8388608&&gb.b>2200*1048576)?0:v";
 const GSRC = `let tts=null,chain=Promise.resolve();const gb={n:0,b:0};let capOn=0;
+const mems=[];try{const OM=WebAssembly.Memory;WebAssembly.Memory=new Proxy(OM,{construct(t,a,n){const m=Reflect.construct(t,a,n);mems.push(m);return m}});const grab=r=>{try{const x=(r&&r.instance)||r;for(const v of Object.values((x&&x.exports)||{}))if(v instanceof OM)mems.push(v)}catch(e){}return r};const oi=WebAssembly.instantiate,os=WebAssembly.instantiateStreaming;WebAssembly.instantiate=function(...a){return oi.apply(this,a).then(grab)};if(os)WebAssembly.instantiateStreaming=function(...a){return os.apply(this,a).then(grab)}}catch(e){}
+const wasmMB=()=>{let b=0;for(const m of new Set(mems))try{b+=m.buffer.byteLength}catch(e){}return Math.round(b/1048576)};
+${splitOnnx.toString()}
+let splitN=0,splitOff=0;const KREPO='/Kokoro-82M-v1.0-ONNX/';const isK=u=>!splitOff&&typeof u==='string'&&/^https?:/.test(u)&&u.includes(KREPO);
+try{const C=self.caches;if(C&&C.open){const co=C.open.bind(C);C.open=async nm=>{const c=await co(nm);if(nm!=='transformers-cache')return c;
+const orig=async k=>{let r=await c.match(k);if(!r){r=await fetch(k);if(!r.ok)throw new Error('model fetch '+r.status);try{await c.put(k,r.clone())}catch(e){}}return r};
+let mP=null;const getM=k=>mP||(mP=orig(k).then(r=>r.arrayBuffer()).then(b=>new Uint8Array(b)));const uOf=k=>typeof k==='string'?k:k&&k.url;
+return{match:async(k,o)=>{const u=uOf(k);if(!isK(u))return c.match(k,o);
+if(u.endsWith('/config.json')){const j=await (await orig(u)).json();j['transformers.js_config']=Object.assign({},j['transformers.js_config'],{use_external_data_format:true});return new Response(JSON.stringify(j),{headers:{'content-type':'application/json'}})}
+if(u.endsWith('/onnx/model.onnx')){const b=await getM(u);try{const r=splitOnnx(b,'model.onnx_data',1024);splitN=r.count;return new Response(r.model)}catch(e){splitN=-1;return new Response(b)}}
+if(u.endsWith('/onnx/model.onnx_data')){const b=await getM(u.slice(0,-5));mP=null;return new Response(b)}
+return c.match(k,o)},put:async(k,r)=>{const u=uOf(k);if(isK(u)&&(u.endsWith('/config.json')||u.endsWith('/onnx/model.onnx')||u.endsWith('/onnx/model.onnx_data')))return;return c.put(k,r)},delete:(...a)=>c.delete(...a),keys:(...a)=>c.keys(...a)}}}}catch(e){}
+
 try{const D=self.GPUDevice&&self.GPUDevice.prototype,B=self.GPUBuffer&&self.GPUBuffer.prototype;if(D&&B){const cb=D.createBuffer,de=B.destroy;D.createBuffer=function(d){const x=cb.call(this,d);gb.n++;gb.b+=(d&&d.size)||0;try{x.__bs=(d&&d.size)||0}catch(e){}return x};B.destroy=function(){if(this.__bs!==undefined&&!this.__bd){this.__bd=1;gb.n--;gb.b-=this.__bs}return de.call(this)}}}catch(e){}
 const M0=self.Map;try{class BM extends M0{constructor(a){super(a);try{if(Array.isArray(a)&&a.length>20&&a.some(x=>Array.isArray(x)&&x[0]===167772160)){const g=M0.prototype.get.bind(this);this.get=k=>{const v=g(k);return v===undefined?v:(${BUF_CAP})};capOn=1}}catch(e){}}}self.Map=BM}catch(e){}
 self.onmessage=e=>{const m=e.data;
   if(m.type==='load'){(async()=>{try{if(!self.navigator.gpu||!(await self.navigator.gpu.requestAdapter()))throw new Error('no gpu in worker');
     const {KokoroTTS}=await import("${KURL}");
-    tts=await KokoroTTS.from_pretrained('${KMODEL}',{dtype:'fp32',device:'webgpu'});await tts.generate('Ready.',{voice:'${VOICE}'});self.Map=M0;self.postMessage({type:'ready',capOn})}catch(err){self.Map=M0;self.postMessage({type:'fail',err:String(err)})}})()}
-  else if(m.type==='gen'){chain=chain.then(async()=>{const t0=performance.now();try{const a=await tts.generate(m.text,{voice:m.voice});self.postMessage({type:'audio',id:m.id,pcm:a.audio,sr:a.sampling_rate,ms:performance.now()-t0,mem:(self.performance.memory&&self.performance.memory.usedJSHeapSize)||0,gbn:gb.n,gbb:gb.b},[a.audio.buffer])}catch(err){self.postMessage({type:'audio',id:m.id,err:String(err),ms:performance.now()-t0})}})}};`;
+    try{tts=await KokoroTTS.from_pretrained('${KMODEL}',{dtype:'fp32',device:'webgpu'})}catch(err){if(splitOff)throw err;splitOff=1;splitN=0;tts=await KokoroTTS.from_pretrained('${KMODEL}',{dtype:'fp32',device:'webgpu'})}await tts.generate('Ready.',{voice:'${VOICE}'});self.Map=M0;self.postMessage({type:'ready',capOn,split:splitN,wasm:wasmMB()})}catch(err){self.Map=M0;self.postMessage({type:'fail',err:String(err)})}})()}
+  else if(m.type==='gen'){chain=chain.then(async()=>{const t0=performance.now();try{const a=await tts.generate(m.text,{voice:m.voice});self.postMessage({type:'audio',id:m.id,pcm:a.audio,sr:a.sampling_rate,ms:performance.now()-t0,mem:(self.performance.memory&&self.performance.memory.usedJSHeapSize)||0,gbn:gb.n,gbb:gb.b,wasm:wasmMB()},[a.audio.buffer])}catch(err){self.postMessage({type:'audio',id:m.id,err:String(err),ms:performance.now()-t0})}})}};`;
 let gpuAll = 0;   // every engine's time on sentences, kept when an engine goes
 function gpuWorker() {
   return new Promise((res, rej) => {
@@ -116,9 +162,9 @@ function gpuWorker() {
       run: (t) => new Promise((r) => { const id = ++n; me.busy++; me.jobs++; wait.set(id, r); w.postMessage({ type: "gen", id, text: t, voice: VOICE }); }) };
     w.onmessage = (e) => {
       const m = e.data;
-      if (m.type === "ready") { me.capOn = !!m.capOn; res(me); }
+      if (m.type === "ready") { me.capOn = !!m.capOn; me.split = m.split || 0; me.wasm = m.wasm || 0; res(me); }
       else if (m.type === "fail") { w.terminate(); rej(new Error(m.err)); }
-      else if (m.type === "audio") { me.busy--; me.gpuMs += m.ms || 0; gpuAll += m.ms || 0; if (m.mem) me.mem = m.mem; if (m.gbb !== undefined) { me.gbn = m.gbn; me.gbb = m.gbb; if (me.jobs >= 20 && me.gb0 === undefined) me.gb0 = m.gbb; } const f = wait.get(m.id); wait.delete(m.id); if (f) f(m.err ? null : { pcm: m.pcm, sr: m.sr }); }
+      else if (m.type === "audio") { me.busy--; me.gpuMs += m.ms || 0; gpuAll += m.ms || 0; if (m.mem) me.mem = m.mem; if (m.wasm) me.wasm = m.wasm; if (m.gbb !== undefined) { me.gbn = m.gbn; me.gbb = m.gbb; if (me.jobs >= 20 && me.gb0 === undefined) me.gb0 = m.gbb; } const f = wait.get(m.id); wait.delete(m.id); if (f) f(m.err ? null : { pcm: m.pcm, sr: m.sr }); }
     };
     w.onerror = (e) => { w.terminate(); rej(e); };
     w.postMessage({ type: "load" });
@@ -257,6 +303,9 @@ function diagRow(eng, ew, q, inflight) {
     gpuBufs: ws.some((w) => w.gbn !== undefined) ? ws.reduce((a, w) => a + (w.gbn || 0), 0) : null,
     pageTotalMB: performance.memory ? Math.round(performance.memory.totalJSHeapSize / 1048576) : null, audioHeldMB: Math.round((stats.heldBytes || 0) / 1048576),
     bufCap: ws.length ? ws.filter((w) => w.capOn).length : null,
+    // 3.8: the engines' own memory (WebAssembly), and how many engines got the model as layout + data
+    wasmMB: ws.some((w) => w.wasm) ? ws.reduce((a, w) => a + (w.wasm || 0), 0) : null,
+    splitOn: ws.length ? ws.filter((w) => w.split > 0).length : null,
     hidden: typeof document !== "undefined" && document.hidden ? 1 : 0, doing: [...stats.doing].join("+") || "-", backoff: stats.backoff,
   };
   stats.diag.push(row);
