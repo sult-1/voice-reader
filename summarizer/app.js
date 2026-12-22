@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261222d";
-import { marked } from "./vendor/marked.esm.js?v=20261222d";
-import * as core from "./core.js?v=20261222d";
-import { readBook } from "./pdftext.js?v=20261222d";
-import { findFigures } from "./figures.js?v=20261222d";
-import { buildPdf } from "./pdfbuild.js?v=20261222d";
-import { svgToPng } from "./mathsvg.js?v=20261222d";
-import * as tts from "./tts.js?v=20261222d";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261222d";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261222e";
+import { marked } from "./vendor/marked.esm.js?v=20261222e";
+import * as core from "./core.js?v=20261222e";
+import { readBook } from "./pdftext.js?v=20261222e";
+import { findFigures } from "./figures.js?v=20261222e";
+import { buildPdf } from "./pdfbuild.js?v=20261222e";
+import { svgToPng } from "./mathsvg.js?v=20261222e";
+import * as tts from "./tts.js?v=20261222e";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261222e";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261222d";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261222e";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -778,27 +778,41 @@ async function driveStatus() {
   const h = await kv("drive").catch(() => null);
   if (!h) return "none";
   drive = h;
-  return (await h.queryPermission({ mode: "readwrite" })) === "granted" ? "ok" : "ask";
+  if ((await h.queryPermission({ mode: "readwrite" })) !== "granted") return "ask";
+  // 3.10: a folder that is gone (moved, deleted, or the Drive disk came back after a restart) is reported, not written into
+  try { for await (const k of h.keys()) break; } catch (e) { return "gone"; }
+  return "ok";
 }
+// 3.10 (his report, Dec 22): picking «الكتب النهائية» itself made «ملخص الكتب/الكتب النهائية» inside it, and every
+// new pick nested one level deeper with every book copied again. Now the books go straight into the folder
+// picked when it is «الكتب النهائية» or already holds finished books; into its «الكتب النهائية» when it is
+// «ملخص الكتب»; and only a plain folder (like My Drive) gets «ملخص الكتب/الكتب النهائية» made inside it.
 async function driveDest() {
-  const top = drive.name === DRIVE_TOP ? drive : await sub(drive, DRIVE_TOP);
-  return sub(top, FINAL);
+  if (drive.name === FINAL) return drive;
+  if (drive.name === DRIVE_TOP) return sub(drive, FINAL);
+  for await (const [n, h] of drive.entries()) if (h.kind === "file" && finished(n)) return drive;
+  return sub(await sub(drive, DRIVE_TOP), FINAL);
 }
+const drivePath = () => (drive.name === FINAL ? `«${FINAL}»` : drive.name === DRIVE_TOP ? `«${DRIVE_TOP}/${FINAL}»` : `«${drive.name}/${DRIVE_TOP}/${FINAL}»`);
 function driveNote(t, bad = false) { const n = $("driveNote"); n.textContent = t || ""; n.className = bad ? "bad" : "muted"; }
 async function paintDrive() {
   const s = await driveStatus(), txt = $("driveState");
   for (const b of ["pickDrive", "allowDrive", "changeDrive"]) $(b).classList.add("hide");
   if (s === "none") {
     txt.className = "muted";
-    txt.textContent = `عشان توصل الكتب لجوالك: ثبّت برنامج Google Drive للكمبيوتر وسجّل دخول، وبعدين اختر هنا «My Drive» من قرص الدرايف (غالباً G:). أسوي فيه «${DRIVE_TOP}» وداخله «${FINAL}»، وأنسخ له كل كتاب يخلص بنفس اسمه.`;
+    txt.textContent = `عشان توصل الكتب لجوالك: ثبّت برنامج Google Drive للكمبيوتر وسجّل دخول، وبعدين اختر هنا «${DRIVE_TOP}» من قرص الدرايف (غالباً G:، داخل My Drive)، أو «My Drive» نفسه لو ما عندك «${DRIVE_TOP}»: أسويه وداخله «${FINAL}»، وأنسخ له كل كتاب يخلص بنفس اسمه.`;
     $("pickDrive").classList.remove("hide");
   } else if (s === "ask") {
     txt.className = "muted";
-    txt.textContent = `المتصفح يبي إذنك مرة ثانية لمجلد الدرايف «${drive.name}». الكتب تنتظر لين تسمح.`;
+    txt.textContent = `المتصفح يبي إذنك مرة ثانية لمجلد الدرايف «${drive.name}». اضغط «اسمح» واختر «السماح في كل زيارة» عشان ما يسألك بعد كل تشغيل للكمبيوتر. الكتب تنتظر لين تسمح.`;
     $("allowDrive").classList.remove("hide"); $("changeDrive").classList.remove("hide");
+  } else if (s === "gone") {
+    txt.className = "bad";
+    txt.textContent = `مجلد الدرايف اللي اخترته («${drive.name}») ما عاد ألقاه. اضغط «غيّر» واختر «${DRIVE_TOP}» من My Drive، والكتب تروح لـ«${FINAL}» داخله.`;
+    $("changeDrive").classList.remove("hide");
   } else if (s === "ok") {
     txt.className = "ok";
-    txt.textContent = (drive.name === DRIVE_TOP ? `الدرايف: «${DRIVE_TOP}»` : `الدرايف: «${drive.name}/${DRIVE_TOP}»`) + ` ✓ الكتب تنسخ لـ«${FINAL}» داخله.`;
+    txt.textContent = `الدرايف ✓ الكتب تنسخ لـ${drivePath()}.`;
     if (!TEST) $("changeDrive").classList.remove("hide");
   } else txt.textContent = "";
   return s;
