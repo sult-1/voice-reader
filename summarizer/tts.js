@@ -129,8 +129,12 @@ function splitOnnx(u8, loc, min) {
   const model = cat(top.map((f) => (f === g ? graph : u8.subarray(f.f0, f.end))));
   return { model, moved, count };
 }
-const BUF_CAP = "(k>=8388608&&gb.b>2200*1048576)?0:v";
-const GSRC = `let tts=null,chain=Promise.resolve();const gb={n:0,b:0};let capOn=0;
+// 3.11 (his limit, Dec 22): the engines together hold at most what he set for the graphics card (5.3 GB unless he
+// picks another), shared evenly: each engine stops keeping finished buffers once it holds its share
+const BUF_CAP = "(k>=8388608&&gb.b>capB)?0:v";
+export const gpuLimitMB = () => { try { const n = +localStorage.getItem("bsum.gpuMB"); return n >= 1500 && n <= 12000 ? n : 5300; } catch (e) { return 5300; } };
+export const setGpuLimitMB = (n) => { try { localStorage.setItem("bsum.gpuMB", String(n)); } catch (e) { /* ignore */ } };
+const GSRC = `let tts=null,chain=Promise.resolve();const gb={n:0,b:0};let capOn=0,capB=2200*1048576;
 const mems=[];try{const OM=WebAssembly.Memory;WebAssembly.Memory=new Proxy(OM,{construct(t,a,n){const m=Reflect.construct(t,a,n);mems.push(m);return m}});const grab=r=>{try{const x=(r&&r.instance)||r;for(const v of Object.values((x&&x.exports)||{}))if(v instanceof OM)mems.push(v)}catch(e){}return r};const oi=WebAssembly.instantiate,os=WebAssembly.instantiateStreaming;WebAssembly.instantiate=function(...a){return oi.apply(this,a).then(grab)};if(os)WebAssembly.instantiateStreaming=function(...a){return os.apply(this,a).then(grab)}}catch(e){}
 const wasmMB=()=>{let b=0;for(const m of new Set(mems))try{b+=m.buffer.byteLength}catch(e){}return Math.round(b/1048576)};
 ${splitOnnx.toString()}
@@ -147,12 +151,12 @@ return c.match(k,o)},put:async(k,r)=>{const u=uOf(k);if(isK(u)&&(u.endsWith('/co
 try{const D=self.GPUDevice&&self.GPUDevice.prototype,B=self.GPUBuffer&&self.GPUBuffer.prototype;if(D&&B){const cb=D.createBuffer,de=B.destroy;D.createBuffer=function(d){const x=cb.call(this,d);gb.n++;gb.b+=(d&&d.size)||0;try{x.__bs=(d&&d.size)||0}catch(e){}return x};B.destroy=function(){if(this.__bs!==undefined&&!this.__bd){this.__bd=1;gb.n--;gb.b-=this.__bs}return de.call(this)}}}catch(e){}
 const M0=self.Map;try{class BM extends M0{constructor(a){super(a);try{if(Array.isArray(a)&&a.length>20&&a.some(x=>Array.isArray(x)&&x[0]===167772160)){const g=M0.prototype.get.bind(this);this.get=k=>{const v=g(k);return v===undefined?v:(${BUF_CAP})};capOn=1}}catch(e){}}}self.Map=BM}catch(e){}
 self.onmessage=e=>{const m=e.data;
-  if(m.type==='load'){(async()=>{try{if(!self.navigator.gpu||!(await self.navigator.gpu.requestAdapter()))throw new Error('no gpu in worker');
+  if(m.type==='load'){if(m.capMB)capB=m.capMB*1048576;(async()=>{try{if(!self.navigator.gpu||!(await self.navigator.gpu.requestAdapter()))throw new Error('no gpu in worker');
     const {KokoroTTS}=await import("${KURL}");
     try{tts=await KokoroTTS.from_pretrained('${KMODEL}',{dtype:'fp32',device:'webgpu'})}catch(err){if(splitOff)throw err;splitOff=1;splitN=0;tts=await KokoroTTS.from_pretrained('${KMODEL}',{dtype:'fp32',device:'webgpu'})}await tts.generate('Ready.',{voice:'${VOICE}'});self.Map=M0;self.postMessage({type:'ready',capOn,split:splitN,wasm:wasmMB()})}catch(err){self.Map=M0;self.postMessage({type:'fail',err:String(err)})}})()}
   else if(m.type==='gen'){chain=chain.then(async()=>{const t0=performance.now();try{const a=await tts.generate(m.text,{voice:m.voice});self.postMessage({type:'audio',id:m.id,pcm:a.audio,sr:a.sampling_rate,ms:performance.now()-t0,mem:(self.performance.memory&&self.performance.memory.usedJSHeapSize)||0,gbn:gb.n,gbb:gb.b,wasm:wasmMB()},[a.audio.buffer])}catch(err){self.postMessage({type:'audio',id:m.id,err:String(err),ms:performance.now()-t0})}})}};`;
 let gpuAll = 0;   // every engine's time on sentences, kept when an engine goes
-function gpuWorker() {
+function gpuWorker(capMB) {
   return new Promise((res, rej) => {
     let w;
     try { w = new Worker(URL.createObjectURL(new Blob([GSRC], { type: "text/javascript" })), { type: "module" }); } catch (e) { return rej(e); }
@@ -167,22 +171,23 @@ function gpuWorker() {
       else if (m.type === "audio") { me.busy--; me.gpuMs += m.ms || 0; gpuAll += m.ms || 0; if (m.mem) me.mem = m.mem; if (m.wasm) me.wasm = m.wasm; if (m.gbb !== undefined) { me.gbn = m.gbn; me.gbb = m.gbb; if (me.jobs >= 20 && me.gb0 === undefined) me.gb0 = m.gbb; } const f = wait.get(m.id); wait.delete(m.id); if (f) f(m.err ? null : { pcm: m.pcm, sr: m.sr }); }
     };
     w.onerror = (e) => { w.terminate(); rej(e); };
-    w.postMessage({ type: "load" });
+    w.postMessage({ type: "load", capMB });
   });
 }
 /** A set of engines; each job goes to the one with the fewest jobs waiting. */
 async function gpuPool(size) {
   const ws = [];
-  for (let i = 0; i < size; i++) ws.push(await gpuWorker());
+  const share = () => Math.floor(gpuLimitMB() / size);   // each engine's share of his limit
+  for (let i = 0; i < size; i++) ws.push(await gpuWorker(share()));
   return {
     dev: "gpu", pool: true, ws,
     get size() { return ws.length; },
     run: (t) => ws.filter((w) => !w.retiring).reduce((a, b) => (b.busy < a.busy ? b : a)).run(t),
-    add: async () => { ws.push(await gpuWorker()); },
+    add: async () => { ws.push(await gpuWorker(share())); },
     // a fresh engine in place of an old one: the new one loads while the others work on, and the
     // old one finishes what it holds and goes (with all the memory it gathered)
     renew: async (old) => {
-      const nw = await gpuWorker();
+      const nw = await gpuWorker(share());
       ws.push(nw);
       old.retiring = true;
       const end = () => { if (old.busy) return setTimeout(end, 300); old.kill(); const k = ws.indexOf(old); if (k >= 0) ws.splice(k, 1); };
@@ -410,7 +415,11 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
   function* units(from) {
     for (let k = from; k < C.length; k++) {
       const st = T.slice(C[k][0], C[k][1]);
-      let ps = eng.dev === "gpu" && gameMode() ? pieces(st) : [];
+      // 3.11 (his ask, Dec 22): super charge cuts sentences into the same short pieces as game mode. His log:
+      // game mode, one engine on pieces of ~44 characters, made 76 characters a second; super charge, 3 engines on
+      // whole sentences of ~102, made 140 together while holding 6.2 GB on his 6 GB card. Short pieces keep each
+      // engine's graphics memory small, so two engines fit on the card without spilling into RAM. Same voice.
+      let ps = eng.dev === "gpu" && (gameMode() || eng.pool) ? pieces(st) : [];
       if (ps.length < 2) ps = [st];
       for (let m = 0; m < ps.length; m++) yield { k, text: ps[m], last: m === ps.length - 1 };
     }
@@ -438,7 +447,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
   const idleT = eng.pool ? setInterval(() => { const tn = performance.now(); diagNow.lag = Math.max(diagNow.lag, tn - lastT - 500); lastT = tn; const live = eng.ws.filter((w) => !w.retiring), n = live.length, free = live.filter((w) => !w.busy).length; const v = n ? free / n : 0; stats.idle.push(v); diagNow.idle.push(v); if (stats.idle.length > 120) stats.idle.shift(); }, 500) : null;
   // engines are swapped for fresh ones every so many sentences: a long run gathers memory inside
   // the voice engine (on the graphics chip and in RAM), and a fresh engine starts clean
-  const RENEW_AFTER = globalThis.__bsumRenewAfter || 1500;
+  const RENEW_AFTER = globalThis.__bsumRenewAfter || (eng.pool ? 3000 : 1500);   // 3.11: pieces, about twice the jobs per sentence
   let renewing = null;
   if (eng.pool && !stats.info) navigator.gpu.requestAdapter().then((a) => { const i = (a && a.info) || {}; stats.info = { gpu: [i.vendor, i.architecture, i.device, i.description].filter(Boolean).join(" "), ramGB: navigator.deviceMemory || null, cores: navigator.hardwareConcurrency || null, engines: eng.size }; }).catch(() => {});
   Object.assign(diagNow, { t0: 0, jobs: 0, chars: 0, gpuMs: 0, waitMs: 0, idle: [], renews: 0, gpu0: 0, lag: 0, mpc: [] });

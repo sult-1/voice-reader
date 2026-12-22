@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261222e";
-import { marked } from "./vendor/marked.esm.js?v=20261222e";
-import * as core from "./core.js?v=20261222e";
-import { readBook } from "./pdftext.js?v=20261222e";
-import { findFigures } from "./figures.js?v=20261222e";
-import { buildPdf } from "./pdfbuild.js?v=20261222e";
-import { svgToPng } from "./mathsvg.js?v=20261222e";
-import * as tts from "./tts.js?v=20261222e";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261222e";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261222f";
+import { marked } from "./vendor/marked.esm.js?v=20261222f";
+import * as core from "./core.js?v=20261222f";
+import { readBook } from "./pdftext.js?v=20261222f";
+import { findFigures } from "./figures.js?v=20261222f";
+import { buildPdf } from "./pdfbuild.js?v=20261222f";
+import { svgToPng } from "./mathsvg.js?v=20261222f";
+import * as tts from "./tts.js?v=20261222f";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261222f";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261222e";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261222f";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -1030,7 +1030,11 @@ function paintMeter() {
 }
 setInterval(paintMeter, 2000);
 // Super charge's engine count (2 unless he picks another; it applies from the next book or restart)
+// 3.11 (his ask, Dec 22): two engines on short pieces; his setting moves to 2 once, and he can still pick another
+try { if (!localStorage.getItem("bsum.eng311")) { tts.setSuperEngines(2); localStorage.setItem("bsum.eng311", "1"); } } catch (e) { /* ignore */ }
 $("superEngines").value = String(tts.superEngines());
+$("gpuLimit").value = String(tts.gpuLimitMB());
+$("gpuLimit").onchange = () => { tts.setGpuLimitMB(+$("gpuLimit").value); say(`حد كرت الشاشة للمحركات: ${(+$("gpuLimit").value / 1000).toFixed(1)} جيجا، من الكتاب الجاي (أو لما توقف المصنع وتشغله).`); };
 $("superEngines").onchange = () => { tts.setSuperEngines(+$("superEngines").value); say(`سوبر تشارج: ${$("superEngines").value} محركات، من الكتاب الجاي (أو لما توقف المصنع وتشغله).`); };
 // The audio log: rows every 10 s while audio runs, kept 12 hours (older rows deleted), downloadable as a small text file
 const DIAG_KEEP = 12 * 3600e3;
@@ -1053,7 +1057,7 @@ $("diagBtn").onclick = async () => {
   if (!rows.length) { say("ما فيه سجل للحين: السجل يبدأ لما يشتغل تحويل الصوت، ويكتب سطر كل 10 ثواني.", true); return; }
   const cols = ["time", "engines", "jobs", "chars", "charsPerSec", "gpuBusyPct", "idlePct", "waitMsPerSec", "inflight", "buffered", "encBacklog", "renews", "heapMB", "jobsPerEngine", "msPerChar", "lagMs", "engMB", "gpuBufMB", "gpuBufs", "pageTotalMB", "audioHeldMB", "bufCap", "wasmMB", "splitOn", "hidden", "doing", "backoff"];
   const lines = [
-    "factory " + document.querySelector("h1 small").textContent.trim() + " | gemini tool " + (bridge || "?") + " | audio " + audioMode() + " | engines set " + tts.superEngines(),
+    "factory " + document.querySelector("h1 small").textContent.trim() + " | gemini tool " + (bridge || "?") + " | audio " + audioMode() + " | engines set " + tts.superEngines() + " | gpu limit MB " + tts.gpuLimitMB(),
     "machine: " + JSON.stringify(d.info || {}),
     cols.join(","),
     ...rows.map((r) => [new Date(r.t).toLocaleTimeString("en-GB"), r.engines, r.jobs, r.chars, r.charsPerSec, r.gpuBusyPct, r.idlePct, r.waitMsPerSec, r.inflight, r.buffered, r.encBacklog, r.renews, r.heapMB, r.jobsPerEngine, r.msPerChar, r.lagMs, r.engMB, r.gpuBufMB, r.gpuBufs, r.pageTotalMB, r.audioHeldMB, r.bufCap, r.wasmMB, r.splitOn, r.hidden, r.doing, r.backoff].map((v) => (v == null ? "" : v)).join(",")),
