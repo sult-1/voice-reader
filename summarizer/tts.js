@@ -134,7 +134,7 @@ function splitOnnx(u8, loc, min) {
 const BUF_CAP = "(k>=8388608&&gb.b>capB)?0:v";
 export const gpuLimitMB = () => { try { const n = +localStorage.getItem("bsum.gpuMB"); return n >= 1500 && n <= 12000 ? n : 5300; } catch (e) { return 5300; } };
 export const setGpuLimitMB = (n) => { try { localStorage.setItem("bsum.gpuMB", String(n)); } catch (e) { /* ignore */ } };
-const GSRC = `let tts=null,chain=Promise.resolve();const gb={n:0,b:0};let capOn=0,capB=2200*1048576;
+const GSRC = `let tts=null,chain=Promise.resolve();const gb={n:0,b:0};let capOn=0,capB=2200*1048576,easeF=0;
 const mems=[];try{const OM=WebAssembly.Memory;WebAssembly.Memory=new Proxy(OM,{construct(t,a,n){const m=Reflect.construct(t,a,n);mems.push(m);return m}});const grab=r=>{try{const x=(r&&r.instance)||r;for(const v of Object.values((x&&x.exports)||{}))if(v instanceof OM)mems.push(v)}catch(e){}return r};const oi=WebAssembly.instantiate,os=WebAssembly.instantiateStreaming;WebAssembly.instantiate=function(...a){return oi.apply(this,a).then(grab)};if(os)WebAssembly.instantiateStreaming=function(...a){return os.apply(this,a).then(grab)}}catch(e){}
 const wasmMB=()=>{let b=0;for(const m of new Set(mems))try{b+=m.buffer.byteLength}catch(e){}return Math.round(b/1048576)};
 ${splitOnnx.toString()}
@@ -154,21 +154,27 @@ self.onmessage=e=>{const m=e.data;
   if(m.type==='load'){if(m.capMB)capB=m.capMB*1048576;(async()=>{try{if(!self.navigator.gpu||!(await self.navigator.gpu.requestAdapter()))throw new Error('no gpu in worker');
     const {KokoroTTS}=await import("${KURL}");
     try{tts=await KokoroTTS.from_pretrained('${KMODEL}',{dtype:'fp32',device:'webgpu'})}catch(err){if(splitOff)throw err;splitOff=1;splitN=0;tts=await KokoroTTS.from_pretrained('${KMODEL}',{dtype:'fp32',device:'webgpu'})}await tts.generate('Ready.',{voice:'${VOICE}'});self.Map=M0;self.postMessage({type:'ready',capOn,split:splitN,wasm:wasmMB()})}catch(err){self.Map=M0;self.postMessage({type:'fail',err:String(err)})}})()}
-  else if(m.type==='gen'){chain=chain.then(async()=>{const t0=performance.now();try{const a=await tts.generate(m.text,{voice:m.voice});self.postMessage({type:'audio',id:m.id,pcm:a.audio,sr:a.sampling_rate,ms:performance.now()-t0,mem:(self.performance.memory&&self.performance.memory.usedJSHeapSize)||0,gbn:gb.n,gbb:gb.b,wasm:wasmMB()},[a.audio.buffer])}catch(err){self.postMessage({type:'audio',id:m.id,err:String(err),ms:performance.now()-t0})}})}};`;
+  else if(m.type==='ease'){easeF=+m.f||0}
+  else if(m.type==='gen'){chain=chain.then(async()=>{const t0=performance.now();try{const a=await tts.generate(m.text,{voice:m.voice});const ms=performance.now()-t0;self.postMessage({type:'audio',id:m.id,pcm:a.audio,sr:a.sampling_rate,ms,mem:(self.performance.memory&&self.performance.memory.usedJSHeapSize)||0,gbn:gb.n,gbb:gb.b,wasm:wasmMB()},[a.audio.buffer]);if(easeF>0)await new Promise(r=>setTimeout(r,ms*easeF))}catch(err){self.postMessage({type:'audio',id:m.id,err:String(err),ms:performance.now()-t0})}})}};`;
 let gpuAll = 0;   // every engine's time on sentences, kept when an engine goes
+// 3.12: engine time per character by piece length, so his own log shows which length is cheapest
+const LEN_B = [[0, 40, "<40"], [40, 70, "40-69"], [70, 100, "70-99"], [100, 1e9, "100+"]];
+const lenAcc = LEN_B.map(() => ({ ms: 0, ch: 0, n: 0 }));
+const lenAdd = (len, ms) => { const k = LEN_B.findIndex((b) => len >= b[0] && len < b[1]); if (k >= 0) { lenAcc[k].ms += ms; lenAcc[k].ch += len; lenAcc[k].n++; } };
 function gpuWorker(capMB) {
   return new Promise((res, rej) => {
     let w;
     try { w = new Worker(URL.createObjectURL(new Blob([GSRC], { type: "text/javascript" })), { type: "module" }); } catch (e) { return rej(e); }
     const wait = new Map();
     let n = 0;
-    const me = { busy: 0, jobs: 0, gpuMs: 0, kill: () => w.terminate(),
-      run: (t) => new Promise((r) => { const id = ++n; me.busy++; me.jobs++; wait.set(id, r); w.postMessage({ type: "gen", id, text: t, voice: VOICE }); }) };
+    const lens = new Map();
+    const me = { busy: 0, jobs: 0, gpuMs: 0, kill: () => w.terminate(), ease: (f) => w.postMessage({ type: "ease", f }),
+      run: (t) => new Promise((r) => { const id = ++n; me.busy++; me.jobs++; wait.set(id, r); lens.set(id, t.length); w.postMessage({ type: "gen", id, text: t, voice: VOICE }); }) };
     w.onmessage = (e) => {
       const m = e.data;
       if (m.type === "ready") { me.capOn = !!m.capOn; me.split = m.split || 0; me.wasm = m.wasm || 0; res(me); }
       else if (m.type === "fail") { w.terminate(); rej(new Error(m.err)); }
-      else if (m.type === "audio") { me.busy--; me.gpuMs += m.ms || 0; gpuAll += m.ms || 0; if (m.mem) me.mem = m.mem; if (m.wasm) me.wasm = m.wasm; if (m.gbb !== undefined) { me.gbn = m.gbn; me.gbb = m.gbb; if (me.jobs >= 20 && me.gb0 === undefined) me.gb0 = m.gbb; } const f = wait.get(m.id); wait.delete(m.id); if (f) f(m.err ? null : { pcm: m.pcm, sr: m.sr }); }
+      else if (m.type === "audio") { me.busy--; me.gpuMs += m.ms || 0; gpuAll += m.ms || 0; if (m.mem) me.mem = m.mem; if (m.wasm) me.wasm = m.wasm; if (m.gbb !== undefined) { me.gbn = m.gbn; me.gbb = m.gbb; if (me.jobs >= 20 && me.gb0 === undefined) me.gb0 = m.gbb; } if (!m.err && lens.has(m.id)) lenAdd(lens.get(m.id), m.ms || 0); lens.delete(m.id); const f = wait.get(m.id); wait.delete(m.id); if (f) f(m.err ? null : { pcm: m.pcm, sr: m.sr }); }
     };
     w.onerror = (e) => { w.terminate(); rej(e); };
     w.postMessage({ type: "load", capMB });
@@ -178,16 +184,20 @@ function gpuWorker(capMB) {
 async function gpuPool(size) {
   const ws = [];
   const share = () => Math.floor(gpuLimitMB() / size);   // each engine's share of his limit
-  for (let i = 0; i < size; i++) ws.push(await gpuWorker(share()));
+  let easeF = 0;
+  const mk = async () => { const w = await gpuWorker(share()); if (easeF) w.ease(easeF); return w; };
+  for (let i = 0; i < size; i++) ws.push(await mk());
   return {
     dev: "gpu", pool: true, ws,
+    // 3.12: each engine rests this share of its last piece's time before the next one (0 = full speed)
+    setEase: (f) => { easeF = f; for (const w of ws) w.ease(f); },
     get size() { return ws.length; },
     run: (t) => ws.filter((w) => !w.retiring).reduce((a, b) => (b.busy < a.busy ? b : a)).run(t),
-    add: async () => { ws.push(await gpuWorker(share())); },
+    add: async () => { ws.push(await mk()); },
     // a fresh engine in place of an old one: the new one loads while the others work on, and the
     // old one finishes what it holds and goes (with all the memory it gathered)
     renew: async (old) => {
-      const nw = await gpuWorker(share());
+      const nw = await mk();
       ws.push(nw);
       old.retiring = true;
       const end = () => { if (old.busy) return setTimeout(end, 300); old.kill(); const k = ws.indexOf(old); if (k >= 0) ws.splice(k, 1); };
@@ -275,6 +285,18 @@ function pieces(t) {
   }
   return out.filter((x) => /[A-Za-z0-9]/.test(x));
 }
+/** 3.12 (his ask, Dec 22): super charge's pieces, longer than game mode's (his 3.11 log: two engines on ~44-character
+ *  pieces made ~120 characters a second, every engine always busy, the card at 70-80%: each piece is too little work
+ *  for the card). Clauses are joined up to ~90 characters, a longer one is cut at a space near 80. Same voice. */
+function longPieces(t, max = 90) {
+  const out = [];
+  for (let p of t.split(/(?<=[,;:])\s+/)) {
+    while (p.length > max + 15) { let k = p.lastIndexOf(" ", max - 10); if (k < 40) k = p.indexOf(" ", max - 10); if (k < 0) break; out.push(p.slice(0, k)); p = p.slice(k + 1); }
+    if (out.length && out[out.length - 1].length + p.length + 1 <= max) out[out.length - 1] += " " + p;
+    else out.push(p);
+  }
+  return out.filter((x) => /[A-Za-z0-9]/.test(x));
+}
 /** Hand the main thread back for a moment (not a timer, so a tab behind a game isn't slowed). */
 const tick = () => new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = () => r(); c.port2.postMessage(0); });
 
@@ -312,11 +334,15 @@ function diagRow(eng, ew, q, inflight) {
     wasmMB: ws.some((w) => w.wasm) ? ws.reduce((a, w) => a + (w.wasm || 0), 0) : null,
     splitOn: ws.length ? ws.filter((w) => w.split > 0).length : null,
     hidden: typeof document !== "undefined" && document.hidden ? 1 : 0, doing: [...stats.doing].join("+") || "-", backoff: stats.backoff,
+    // 3.12: how much the engines were resting for other programs (%), and engine ms per character by piece length (xN = pieces)
+    ease: Math.round((stats.ease || 0) * 100),
+    lenMs: lenAcc.map((a, k) => (a.n ? LEN_B[k][2] + ":" + (a.ms / a.ch).toFixed(1) + "x" + a.n : "")).filter(Boolean).join(" "),
   };
+  for (const a of lenAcc) { a.ms = 0; a.ch = 0; a.n = 0; }
   stats.diag.push(row);
   if (stats.diag.length > 2160) stats.diag.shift();
   Object.assign(diagNow, { t0: now, jobs: 0, chars: 0, waitMs: 0, idle: [], renews: 0, gpu0: gpu, lag: 0 });
-  if (row.msPerChar != null && row.jobs >= 3) { diagNow.mpc.push(row.msPerChar); if (diagNow.mpc.length > 30) diagNow.mpc.shift(); }
+  if (row.msPerChar != null && row.jobs >= 3 && !stats.ease) { diagNow.mpc.push(row.msPerChar); if (diagNow.mpc.length > 30) diagNow.mpc.shift(); }
   return row;
 }
 function statChars(n) {
@@ -419,7 +445,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
       // game mode, one engine on pieces of ~44 characters, made 76 characters a second; super charge, 3 engines on
       // whole sentences of ~102, made 140 together while holding 6.2 GB on his 6 GB card. Short pieces keep each
       // engine's graphics memory small, so two engines fit on the card without spilling into RAM. Same voice.
-      let ps = eng.dev === "gpu" && (gameMode() || eng.pool) ? pieces(st) : [];
+      let ps = eng.dev === "gpu" ? (eng.pool ? longPieces(st) : gameMode() ? pieces(st) : []) : [];
       if (ps.length < 2) ps = [st];
       for (let m = 0; m < ps.length; m++) yield { k, text: ps[m], last: m === ps.length - 1 };
     }
@@ -452,19 +478,26 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
   if (eng.pool && !stats.info) navigator.gpu.requestAdapter().then((a) => { const i = (a && a.info) || {}; stats.info = { gpu: [i.vendor, i.architecture, i.device, i.description].filter(Boolean).join(" "), ramGB: navigator.deviceMemory || null, cores: navigator.hardwareConcurrency || null, engines: eng.size }; }).catch(() => {});
   Object.assign(diagNow, { t0: 0, jobs: 0, chars: 0, gpuMs: 0, waitMs: 0, idle: [], renews: 0, gpu0: 0, lag: 0, mpc: [] });
   // 3.4: when every sentence suddenly takes far longer (his log, Dec 21: 15 → 40-77 ms a character
-  // while Windows ran out of memory and wrote it to disk), one engine goes, which frees its memory;
-  // after 10 calm minutes it comes back, up to the number he picked
+  // while Windows ran out of memory and wrote it to disk), one engine goes, which frees its memory.
+  // 3.12 (his ask, Dec 22): a milder slowdown (another program using the card) only eases the engines about 10%,
+  // and they go back to full after 30 calm seconds; an engine that went comes back after 3 calm minutes, not 10
   const want = eng.pool ? eng.size : 1;
-  let slowRows = 0, calmSince = performance.now(), adding = false;
-  stats.backoff = 0;
+  let slowRows = 0, easeRows = 0, calmRows = 0, easedAt = 0, calmSince = performance.now(), adding = false;
+  stats.backoff = 0; stats.ease = 0;
+  const setEase = (f) => { stats.ease = f; if (eng.pool && eng.setEase) eng.setEase(f); };
   const backoff = (row) => {
     if (!eng.pool || !row || row.msPerChar == null) return;
     const m = diagNow.mpc.slice(0, -1).slice().sort((a, b) => a - b), base = m.length >= 6 ? m[m.length >> 1] : null;
     const live = eng.ws.filter((w) => !w.retiring).length;
     if (base && row.msPerChar > base * 2.5 && row.jobs >= 1) slowRows++; else slowRows = 0;
+    if (base && row.msPerChar > base * 1.4 && row.jobs >= 1) easeRows++; else easeRows = 0;
+    if (base && row.msPerChar <= base * 1.15) calmRows++; else calmRows = 0;
+    // the normal speed is learned only from rows at full speed; after 10 minutes eased it goes back to full to look again
+    if (!stats.ease && easeRows >= 2) { setEase(0.1); calmRows = 0; easedAt = performance.now(); }
+    else if (stats.ease && (calmRows >= 3 || performance.now() - easedAt > 10 * 60000)) setEase(0);
     if (slowRows >= 3 && live > 1) { eng.drop(); stats.backoff++; slowRows = 0; calmSince = performance.now(); diagNow.mpc = []; return; }
     if (slowRows) { calmSince = performance.now(); return; }
-    if (live < want && !adding && performance.now() - calmSince > 10 * 60000) {
+    if (live < want && !adding && performance.now() - calmSince > 3 * 60000) {
       adding = true; calmSince = performance.now();
       eng.add().then(() => { stats.backoff = Math.max(0, stats.backoff - 1); }, () => {}).finally(() => { adding = false; });
     }
