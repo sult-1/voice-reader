@@ -43,13 +43,13 @@ ol{margin:6px 0;padding-inline-start:22px}
 .meter .spark{letter-spacing:1px;font-family:monospace}
 </style>
 <script>if(!window.crossOriginIsolated&&'serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('../coi.js').then(r=>{if(sessionStorage.getItem('coi'))return;sessionStorage.setItem('coi','1');if(navigator.serviceWorker.controller)location.reload();else navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload())}).catch(()=>{})}</script>
-<script src="vendor/pdf-lib.min.js?v=20261222c"></script>
-<script src="vendor/fontkit.umd.min.js?v=20261222c"></script>
+<script src="vendor/pdf-lib.min.js?v=20261222d"></script>
+<script src="vendor/fontkit.umd.min.js?v=20261222d"></script>
 </head>
 <body>
 <div id="loadFail" class="panel hide" style="background:#fde8e8;color:#7a1010;margin:12px auto;max-width:780px"></div>
 <div class="top">
-  <h1>مصنع الكتب <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 3.8</small></h1>
+  <h1>مصنع الكتب <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 3.9</small></h1>
   <a href="../">← القارئ الصوتي</a>
 </div>
 <div class="wrap">
@@ -89,6 +89,7 @@ ol{margin:6px 0;padding-inline-start:22px}
   <section class="panel hide" id="factoryPanel">
     <h2>المصنع</h2>
     <div id="factoryState" class="muted"></div>
+    <div id="updNote" class="ok hide"></div>
     <div class="row">
       <button id="startFactory" class="primary">شغّل المصنع</button>
       <button id="stopFactory" class="hide">وقّف المصنع</button>
@@ -131,6 +132,6 @@ addEventListener('error',function(e){window.__bsumFail(e.error||e.message)});
 addEventListener('unhandledrejection',function(e){window.__bsumFail(e.reason)});
 setTimeout(function(){if(!window.__bsumOK)window.__bsumFail('ما اشتغل الكود بعد 20 ثانية')},20000);
 </script>
-<script type="module">import("./app.js?v=20261222c").catch(function(e){window.__bsumFail(e)})</script>
+<script type="module">import("./app.js?v=20261222d").catch(function(e){window.__bsumFail(e)})</script>
 </body>
 </html>

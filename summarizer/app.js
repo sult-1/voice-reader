@@ -11,21 +11,22 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261222c";
-import { marked } from "./vendor/marked.esm.js?v=20261222c";
-import * as core from "./core.js?v=20261222c";
-import { readBook } from "./pdftext.js?v=20261222c";
-import { findFigures } from "./figures.js?v=20261222c";
-import { buildPdf } from "./pdfbuild.js?v=20261222c";
-import { svgToPng } from "./mathsvg.js?v=20261222c";
-import * as tts from "./tts.js?v=20261222c";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261222c";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261222d";
+import { marked } from "./vendor/marked.esm.js?v=20261222d";
+import * as core from "./core.js?v=20261222d";
+import { readBook } from "./pdftext.js?v=20261222d";
+import { findFigures } from "./figures.js?v=20261222d";
+import { buildPdf } from "./pdfbuild.js?v=20261222d";
+import { svgToPng } from "./mathsvg.js?v=20261222d";
+import * as tts from "./tts.js?v=20261222d";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261222d";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261222c";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261222d";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
+let selfUpd = null;   // 3.9: the newer version the page waits to update itself to (see self-update)
 const IN = "الكتب", FINAL = "الكتب النهائية", WORK = "الأجزاء";
 const STATE = "الحالة.json", REPLIES = "ردود جيميناي.txt", REPORT = "تقرير.txt";
 const GEMINI = "https://gemini.google.com/app";
@@ -100,13 +101,15 @@ async function saveState(s) { await write(await workDir(s.stem), STATE, JSON.str
 // every change to a book's state goes through here, one at a time
 let chain = Promise.resolve();
 function locked(fn) { const p = chain.then(fn); chain = p.catch(() => {}); return p; }
+let pendingUpd = 0;   // 3.9: changes to a book's state not written yet (a self-update waits for them)
 function update(stem, fn) {
+  pendingUpd++;
   return locked(async () => {
     const s = await loadState(stem);
     if (!s) return null;
     if ((await fn(s)) !== false) await saveState(s);
     return s;
-  });
+  }).finally(() => { pendingUpd--; });
 }
 
 async function folderStatus() {
@@ -723,6 +726,10 @@ async function build(stem) {
 const audioMode = () => (tts.superMode() ? "super" : tts.gameMode() ? "game" : "normal");
 let audioBusy = false;
 async function makeAudio(stem) {
+  audioBusy = true;
+  try { return await makeAudio0(stem); } finally { audioBusy = false; }
+}
+async function makeAudio0(stem) {
   const short = stem + core.SHORT_SUFFIX;
   let j = await kv("audio").catch(() => null);
   if (!j || j.stem !== stem) {
@@ -740,14 +747,14 @@ async function makeAudio(stem) {
     await kv("audio", j);
   }
   const mode = audioMode();
-  audioBusy = true;
+  if (selfUpd) return setLive(stem, null);                       // the page is about to update itself
   const blob = await tts.convert(j, {
     save: (x) => kv("audio", x),
     putPart: async (n, b) => { await kv(partKey(stem, n), b); return (await kv(partKey(stem, n))) || b; },   // the copy read back lives on disk, not in memory
     getPart: (n) => kv(partKey(stem, n)),
     onStatus: (t, f) => setLive(stem, t, f),
-    shouldStop: () => !factoryOn || audioMode() !== mode,
-  }).finally(() => { audioBusy = false; });
+    shouldStop: () => !factoryOn || audioMode() !== mode || !!selfUpd,
+  });
   if (!blob) return setLive(stem, null);                        // factory stopped; carries on later
   await write(await sub(root, FINAL), short + ".vrbook", blob);
   await driveForce(short + ".vrbook");
@@ -915,6 +922,7 @@ async function fail(stem, at, e) {
 
 async function geminiLane() {
   while (factoryOn) {
+    if (selfUpd) { await nap(5000); continue; }   // 3.9: nothing new starts while the page waits to update itself
     const books = await queue().catch(() => []);
     // a book already in Gemini goes on first, so a book put back in the queue (or added with a lower number) waits its turn
     // replies waiting to be built go first: building needs no Gemini, so it doesn't wait for a book in Gemini («أعد بناء الـPDF»)
@@ -945,6 +953,7 @@ async function geminiLane() {
 
 async function audioLane() {
   while (factoryOn) {
+    if (selfUpd) { await nap(5000); continue; }
     const books = await queue().catch(() => []);
     const saved = await kv("audio").catch(() => null);             // a book whose audio was half done goes first
     const b = books.find((x) => saved && x.stem === saved.stem && x.s && x.s.status === "built") || books.find((x) => x.s && x.s.status === "built");
@@ -1114,11 +1123,64 @@ async function fakeRun(stem) {
   await onProgress({ id, stem, got, state: "done", k: s.plan.length, n: s.plan.length, note: "" });
 }
 
+// ---------------------------------------------------------- self-update --
+// 3.9 (his ask, Dec 22): the factory page updates itself when a new version is on the site, like the
+// Gemini tabs. Every 5 minutes it reads the version on the site; when it's newer, nothing new starts,
+// the audio stops after the sentence it's on and saves (as when he presses stop), and once no PDF is
+// being built, no Drive copy is being written, no book's state is half written and he hasn't touched
+// the page for a minute, the page reloads. It then carries on by itself the way it was (factory on or
+// off, super charge or game mode, the same engines: all of that is saved). A version that doesn't
+// load is tried again after 30 minutes, 3 times at most. If Chrome ever asks for the folder again
+// after such a reload, the page says so and stops updating itself (it says a new version is out).
+const MY_VER = (TEST && Q.get("myver") && !sessionStorage.getItem("bsum_t_rl") && Q.get("myver"))   // test: act as an older page until the first reload
+  || ((document.querySelector("h1 small") || {}).textContent || "").replace(/[^\d.]/g, "") || "0";
+const vnum = (v) => { const x = String(v || "0").split(".").map(Number); return (x[0] || 0) * 1e6 + (x[1] || 0) * 1e3 + (x[2] || 0); };
+const UPD_KEY = "bsum_selfupd", NOAUTO_KEY = "bsum_noauto", UPD_TEST = TEST && Q.get("updto");
+let lastInput = 0;
+for (const ev of ["pointerdown", "keydown", "wheel"]) addEventListener(ev, () => { lastInput = Date.now(); }, true);
+const updRec = () => { try { return JSON.parse(localStorage.getItem(UPD_KEY) || "null"); } catch (e) { return null; } };
+function updNote(t) { const n = $("updNote"); if (!n) return; n.textContent = t || ""; n.classList.toggle("hide", !t); }
+async function lookMyVersion() {
+  if (selfUpd) return;
+  let v = UPD_TEST;
+  if (!v) { try { const m = /نسخة ([\d.]+)/.exec(await (await fetch("index.html?t=" + Date.now(), { cache: "no-store" })).text()); v = m && m[1]; } catch (e) { return; } }
+  if (!v || vnum(v) <= vnum(MY_VER)) return;
+  if (localStorage.getItem(NOAUTO_KEY) === "1") return updNote(`فيه نسخة جديدة للمصنع (${v}): حدّث هالصفحة بنفسك لما يناسبك.`);
+  const t = updRec();
+  if (t && t.to === v && (t.n >= 3 || Date.now() - t.t < 30 * 60000)) {
+    if (t.n >= 3) updNote(`النسخة ${v} ما تحمّلت بعد 3 محاولات: حدّث هالصفحة بنفسك لما يناسبك.`);
+    return;
+  }
+  selfUpd = v; poke();
+  updNote(`فيه نسخة جديدة للمصنع (${v}): أحدّث الصفحة أول ما يخلص اللي شغال عليه الحين، والصوت يكمل من نفس الجملة.`);
+  for (;;) {
+    await sleep(2000);
+    if (!(audioBusy || tts.stats.doing.size || pendingUpd || Date.now() - lastInput < 60000)) break;
+  }
+  if (root && !TEST) {
+    try { if ((await root.queryPermission({ mode: "readwrite" })) !== "granted") { localStorage.setItem(NOAUTO_KEY, "1"); selfUpd = null; poke(); return updNote(`فيه نسخة جديدة للمصنع (${v}): حدّث هالصفحة بنفسك لما يناسبك.`); } } catch (e) { /* ask nothing now */ }
+  }
+  localStorage.setItem(UPD_KEY, JSON.stringify({ from: MY_VER, to: v, n: t && t.to === v ? t.n + 1 : 1, t: Date.now() }));
+  if (TEST) sessionStorage.setItem("bsum_t_rl", "1");
+  location.reload();
+}
+setInterval(lookMyVersion, (UPD_TEST ? 0.25 : 5) * 60000);
+setTimeout(lookMyVersion, UPD_TEST ? 5000 : 30000);
+
 // ---------------------------------------------------------------- start --
 if (TEST) $("testNote").classList.remove("hide");
 factoryOn = !!(await kv("factory").catch(() => false));
 paintFactory();
-if ((await paintFolder()) === "ok" && factoryOn) { wake(true); startLanes(); }
+const folderNow = await paintFolder();
+if (folderNow === "ok" && factoryOn) { wake(true); startLanes(); }
+{ // 3.9: what came of the last self-update
+  const t = updRec();
+  if (t && Date.now() - t.t < 3 * 60000) {
+    if (vnum(MY_VER) >= vnum(t.to)) { localStorage.removeItem(UPD_KEY); updNote(`حدّثت نفسي من النسخة ${t.from} إلى ${MY_VER}` + (factoryOn ? " وكملت الشغل." : ".")); setTimeout(() => updNote(""), 10 * 60000); }
+    else updNote(`حاولت أحدّث الصفحة للنسخة ${t.to} بس ما تحمّلت (المحاولة ${t.n} من 3): ` + (t.n >= 3 ? "حدّثها بنفسك لما يناسبك." : "بجرب مرة ثانية بعد نص ساعة."));
+    if (folderNow === "ask") { localStorage.setItem(NOAUTO_KEY, "1"); updNote("حدّثت الصفحة بنفسي، بس Chrome يبي إذنك للمجلد مرة ثانية: اضغط «اسمح» فوق عشان يكمل المصنع. بعدها ما راح أحدّث الصفحة بنفسي، بقول لك بس."); }
+  }
+}
 setTimeout(paintBridge, 1500);
 if (bridge) fire("bsum:pull", "");
 keepAwake("bsum-factory");   // Chrome doesn't freeze the factory while it sits behind other tabs
