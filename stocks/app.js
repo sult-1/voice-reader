@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=1.8";
-import * as S from "./sources.js?v=1.8";
+import * as C from "./calc.js?v=1.9";
+import * as S from "./sources.js?v=1.9";
 
-const VERSION = "1.8", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "1.9", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=1.8")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=1.9")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -334,7 +334,7 @@ function card(label, value, sub, opts = {}) {
 }
 function paint() {
   const a = analyze();
-  paintHead(a); paintBoard(a); paintMarket(); paintOptions(a); paintFails(); paintNews();
+  paintHead(a); paintPlan(a); paintBoard(a); paintMarket(); paintOptions(a); paintFails(); paintNews();
   if ($("tab-priced").classList.contains("on")) paintPriced(a);
   if ($("tab-calc").classList.contains("on")) paintCalcChoices(a, true);
 }
@@ -485,7 +485,7 @@ function fmtU(v, u) {
   if (u === "k") return n2(v, v % 1 ? 1 : 0) + " ألف";
   if (u === "B$") return n2(v, 1) + " مليار";
   if (u === "$") return n2(v, 2) + "$";
-  if (u === "%") return n2(v, 0) + "%";
+  if (u === "%") return n2(v, v % 1 ? 1 : 0) + "%";
   return n2(v, 1) + (u ? " " + u : "");
 }
 /** Options straddle on the first expiry on or after the event: the move the options price in, both ways. */
@@ -555,6 +555,53 @@ function paintPriced(a) {
         ...((c.alt || []).map((x) => el("li", { textContent: `${x.who}: ${fmtU(x.value, d.unit)} · ${x.date}${x.note ? " · " + x.note : ""}` }))))) : null,
       d.context && d.context.length ? el("details", {}, el("summary", { textContent: "خلفية" }), el("ul", {}, ...d.context.map((x) => el("li", { textContent: x })))) : null));
   }
+}
+
+
+// ------------------------------------------------------------- entry plan --
+// His plan in his own numbers (entry level, how deep in the money, target, how long), and what his
+// kind of contract (2 years or longer, in the money) would cost there. Prices away from today's are
+// Black-Scholes estimates on today's IV for that strike. It advises only: nothing is bought here.
+const PLAN_DEFAULT = { TSLA: { entry: 370, itm: 10, target: 450, hold: 180, note: "نص المبلغ، وأشوف وقتها" } };
+function planOf() { mine.plan = mine.plan || {}; return mine.plan[sym] || PLAN_DEFAULT[sym] || { entry: null, itm: 10, target: null, hold: 180, note: "" }; }
+function leapsChain() {
+  const o = D[sym] && D[sym].opt; if (!o) return null;
+  const d = o.dates.find((x) => yearsTo(x) >= 2) || o.dates[o.dates.length - 1];
+  return o.chains[d] ? { d, ch: o.chains[d] } : null;
+}
+function paintPlan(a) {
+  const box_ = $("plan"); if (!box_) return;
+  const p = planOf();
+  box_.replaceChildren();
+  const inp = (key, label, w = 90) => el("label", { className: "f" }, label, el("input", { type: key === "note" ? "text" : "number", step: "any", value: p[key] ?? "", style: `width:${w}px`,
+    onchange: (e) => { const v = key === "note" ? e.target.value : (e.target.value === "" ? null : +e.target.value); mine.plan = mine.plan || {}; mine.plan[sym] = Object.assign({}, planOf(), { [key]: v, t: Date.now() }); saveMine(); paintPlan(analyze()); } }));
+  box_.append(el("div", { className: "row" }, inp("entry", "أدخل تحت"), inp("itm", "داخل السعر %", 70), inp("target", "الهدف"), inp("hold", "مدة الاحتفاظ (يوم)"), inp("note", "ملاحظة", 200)));
+  if (!a || !a.price || !p.entry) return;
+  const dist = a.price / p.entry - 1, atrPct = a.atr ? a.atr / a.price : null;
+  const lc = leapsChain(), o = a.opt;
+  const cards = [card("المسافة عن " + n2(p.entry, 0), a.price <= p.entry ? "وصل ✓" : `${pct(dist, 1).replace("+", "")} فوق`,
+      a.price <= p.entry ? `السعر ${n2(a.price)} تحت مستوى دخولك` : `يحتاج نزول ${n2(a.price - p.entry)}$${atrPct ? ` · حوالي ${n2(dist / atrPct, 1)} أيام من الحركة المعتادة (ATR)` : ""}`, { tone: a.price <= p.entry ? "up" : "" })];
+  if (o && o.leapsIV) cards.push(card("IV عقود LEAPS الحين", pct(o.leapsIV, 1).replace("+", ""), "كنت تبي تدخل لما ينزل لحدود 40-43% · IV أعلى = العقد أغلى", { tone: o.leapsIV <= 0.43 ? "up" : "" }));
+  box_.append(el("div", { className: "row3 grid", style: "margin-top:8px" }, ...cards));
+  if (!lc) { box_.append(el("div", { className: "muted", textContent: "سلسلة الأوبشنز لسه ما وصلت." })); return; }
+  const rows = legRows(lc.ch, a.price, "C").filter((r) => r.ivc);
+  const strikeFor = (L) => rows.reduce((b, r) => (Math.abs(r.K - L * (1 - p.itm / 100)) < Math.abs(b.K - L * (1 - p.itm / 100)) ? r : b), rows[0]);
+  const T = yearsTo(lc.d), levels = [p.entry, p.entry - 10, p.entry - 20, p.entry - 30].filter((x) => x > 0);
+  const t = el("table", { className: "tbl" });
+  t.append(el("tr", {}, ...["لو دخلت عند", "السترايك", "سعر العقد (تقدير)", "للعقد", "دلتا", "التعادل", `عند ${n2(p.target, 0)} بعد ${p.hold} يوم`, "المضاعف"].map((x) => el("th", { textContent: x }))));
+  for (const L of levels) {
+    const r = strikeFor(L); if (!r) continue;
+    const now = C.bs(L, r.K, T, rate(), r.ivc, "C");
+    const later = p.target ? C.bs(p.target, r.K, Math.max(T - (p.hold || 0) / 365, 0), rate(), r.ivc, "C").price : null;
+    const gain = later != null ? later / now.price - 1 : null, sg = p.target ? p.target / L - 1 : null, m = C.multiple(gain, sg);
+    t.append(el("tr", {}, el("td", { textContent: n2(L, 0) }), el("td", { textContent: n2(r.K, 0) }), el("td", { textContent: n2(now.price) }), el("td", { textContent: n2(now.price * 100, 0) + "$" }),
+      el("td", { textContent: n2(now.delta) }), el("td", { textContent: n2(r.K + now.price) }),
+      el("td", { className: tone(gain), textContent: gain == null ? "—" : `${pct(gain, 0)} (السهم ${pct(sg, 0)})` }), el("td", { className: m >= 3 ? "up" : "", textContent: m == null ? "—" : n2(m, 2) + "x" })));
+  }
+  const now = strikeFor(a.price);
+  box_.append(el("div", { className: "muted", style: "margin-top:8px", textContent: `عقود ${dateOf(lc.d)} (${Math.round(T * 365)} يوم). الأسعار عند مستويات غير السعر الحالي تقدير بلاك شولز على IV كل سترايك اليوم، والسعر الفعلي يتغير مع IV ومع مرور الوقت لين تدخل. للمقارنة: سترايك ${n2(now.K, 0)} الحين بالسوق ${n2(now.mid)} (عرض/طلب ${n2(now.bid)} / ${n2(now.ask)}).` }),
+    el("div", { className: "scroll" }, t),
+    el("div", { className: "muted", textContent: "المضاعف = ربح العقد ÷ حركة السهم من مستوى الدخول للهدف. اللوحة تنصح بس، ما تشتري شي." }));
 }
 
 // ------------------------------------------------------------- calculator --

@@ -64,7 +64,7 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 </head>
 <body>
 <div class="top">
-  <h1>لوحة الأسهم <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 1.8</small></h1>
+  <h1>لوحة الأسهم <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 1.9</small></h1>
   <div class="row" style="margin:0">
     <select id="ticker" aria-label="السهم"></select>
     <button id="refresh" title="يجيب كل شي من جديد الحين">↻ حدّث البيانات</button>
@@ -91,6 +91,7 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
   </div>
 
   <section class="tab on" id="tab-board">
+    <div class="panel" id="planPanel"><h2>خطتي للدخول</h2><div id="plan"></div></div>
     <div class="panel"><h2>المؤشرات</h2><div class="grid" id="grid"></div>
       <div class="muted" style="margin-top:6px">الكرت الأحمر = رقمه قديم أثناء السوق. الحسابات من بيانات ياهو اليومية والسعر اللحظي.</div></div>
     <div class="panel"><h2>السعر سنة <span class="muted legend"><span style="background:var(--acc)"></span>السعر<span style="background:#e08a00"></span>متوسط 50<span style="background:#8a59d6"></span>متوسط 200</span></h2><svg id="chart"></svg></div>
@@ -168,6 +169,6 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="panel muted">اللوحة تقرأ بس. ما تشتري ولا تبيع ولا تعدّل أي أمر في أي موقع.</div>
   </section>
 </div>
-<script type="module" src="app.js?v=1.8"></script>
+<script type="module" src="app.js?v=1.9"></script>
 </body>
 </html>
