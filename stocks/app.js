@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=2.0";
-import * as S from "./sources.js?v=2.0";
+import * as C from "./calc.js?v=2.1";
+import * as S from "./sources.js?v=2.1";
 
-const VERSION = "2.0", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "2.1", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=2.0")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=2.1")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -499,6 +499,24 @@ function impliedMove(eventIso, S0) {
   if (!c || !p) return null;
   return { date: d, K, straddle: c + p, pct: (c + p) / S0, days: Math.round(yearsTo(d) * 365) };
 }
+/** The move priced for the event alone: straddle after the event minus the ordinary days in it,
+    scaled from the straddle of the last expiry before the event (variance adds up over time). */
+function eventMove(eventIso, S0) {
+  const after = impliedMove(eventIso, S0); if (!after) return null;
+  const o = D[sym].opt, t = Date.parse(eventIso + "T00:00:00Z") / 1000;
+  const prev = o.dates.filter((x) => x < t && yearsTo(x) > 1 / 365).pop();
+  if (prev && o.chains[prev]) {
+    const ch = o.chains[prev], K = after.K;
+    const mid = (x) => (x && x.bid > 0 && x.ask > 0 ? (x.bid + x.ask) / 2 : x && x.lastP);
+    const c = mid(ch.calls.find((x) => x.K === K)), p = mid(ch.puts.find((x) => x.K === K));
+    if (c && p) {
+      const mb = (c + p) / S0, tb = yearsTo(prev), ta = yearsTo(after.date);
+      const ev = after.pct ** 2 - mb ** 2 * (ta / tb);
+      if (ev > 0) return { pct: Math.sqrt(ev), all: after.pct, before: dateOf(prev), date: after.date, method: "event" };
+    }
+  }
+  return { pct: after.pct, all: after.pct, date: after.date, method: "straddle" };
+}
 function verdict(d, actual, my) {
   if (actual == null || d.better == null) return null;
   const up = d.better === "high";
@@ -619,7 +637,7 @@ function paintScenarios(a, p, lc, rows, strikeFor) {
     el("label", { className: "f" }, "موعد النتائج (تسلا ما أكدته)", dateSel),
     el("label", { className: "f" }, "IV الليبس بعد التسليمات (نقاط)", ivIn("ivDeliv", -1)),
     el("label", { className: "f" }, "IV الليبس بعد النتائج (نقاط)", ivIn("ivEarn", -2))));
-  wrap.append(el("div", { className: "muted", textContent: "افتراضات ظاهرة: حجم الحركة من سترادل العقود على أول تاريخ بعد الحدث (يشمل أيام عادية، فهو أكبر شوي من حركة الحدث لحاله). الاتجاه لكل نتيجة افتراضنا، مو توقع. السهم يبقى على سعره الحين لين الحدث. IV الليبس ينزل شوي بعد الحدث (العقود القصيرة تنزل أكثر بكثير)، وتقدر تغيّر الرقم." }));
+  wrap.append(el("div", { className: "muted", textContent: "افتراضات ظاهرة: حجم الحركة هو اللي مسعّرته العقود للحدث لحاله (سترادل أول تاريخ بعده، ناقص حركة الأيام العادية محسوبة من سترادل آخر تاريخ قبله). الاتجاه لكل نتيجة افتراضنا، مو توقع. السهم يبقى على سعره الحين لين الحدث. IV الليبس ينزل شوي بعد الحدث (العقود القصيرة تنزل أكثر بكثير)، وتقدر تغيّر الرقم." }));
   const heldK = strikeFor(p.entry);                                   // the contract his plan would buy at his entry level
   const T0 = yearsTo(lc.d), r = rate();
   const events = [
@@ -627,13 +645,13 @@ function paintScenarios(a, p, lc, rows, strikeFor) {
     { key: "earnings", label: `${ev.earnings.label} (${earnDate})`, date: earnDate, scen: ev.earnings.scen, shift: (p.ivEarn ?? -2) / 100, hist: research.reactions && research.reactions.earnings },
   ];
   for (const e of events) {
-    const im = impliedMove(e.date, a.price);
+    const im = eventMove(e.date, a.price);
     const days = Math.max((Date.parse(e.date + "T21:00:00Z") - Date.now()) / DAY, 0);
     const hm = e.hist ? e.hist.moves.map((m) => Math.abs(m[1])) : [];
     const histAvg = hm.length ? hm.reduce((x, y) => x + y, 0) / hm.length / 100 : null;
     const M = im ? im.pct : histAvg;
     const head = el("div", { className: "row" }, el("b", { textContent: e.label }),
-      el("span", { className: "muted", textContent: ` · بعد ${Math.ceil(days)} يوم · حجم الحركة ±${n2((M || 0) * 100, 1)}% ${im ? `(سترادل عقود ${dateOf(im.date)})` : "(متوسط تاريخي)"}${histAvg ? ` · المتوسط التاريخي ±${n2(histAvg * 100, 1)}%` : ""}` }));
+      el("span", { className: "muted", textContent: ` · بعد ${Math.ceil(days)} يوم · حجم الحركة ±${n2((M || 0) * 100, 1)}% ${im ? (im.method === "event" ? `(حركة الحدث لحاله: سترادل ${dateOf(im.date)} ±${n2(im.all * 100, 1)}% ناقص الأيام العادية من سترادل ${im.before})` : `(سترادل عقود ${dateOf(im.date)})`) : "(متوسط تاريخي)"}${histAvg ? ` · المتوسط التاريخي ±${n2(histAvg * 100, 1)}%` : ""}` }));
     const t = el("table", { className: "tbl" });
     t.append(el("tr", {}, ...["النتيجة (افتراضنا)", "السهم بعدها", `تحت ${n2(p.entry, 0)}؟`, "لو تشتري وقتها: السترايك وسعر العقد", `لو ماسك ${n2(heldK.K, 0)}: تغيّر العقد`, "المضاعف"].map((x) => el("th", { textContent: x }))));
     for (const sc of e.scen) {
