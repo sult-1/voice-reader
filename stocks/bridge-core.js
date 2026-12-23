@@ -6,9 +6,9 @@
 // cookies because its option chains need them; nothing else does. It never sends anything else.
 var sbridgeCore = function (GM_xmlhttpRequest, LOADER) {
   "use strict";
-  const V = "1.2";
+  const V = "1.3";
   const DATA = ["query1.finance.yahoo.com", "query2.finance.yahoo.com", "fc.yahoo.com", "feeds.finance.yahoo.com",
-    "finviz.com", "news.google.com", "www.barchart.com", "api.nasdaq.com"];
+    "finviz.com", "news.google.com", "www.barchart.com", "api.nasdaq.com", "gamma-api.polymarket.com"];
   const YAHOO = /(^|\.)yahoo\.com$/;
   const say = (m) => window.postMessage(Object.assign({ sbridge: "x" }, m), location.origin);
   const hello = () => say({ sbridge: "hello", v: V, loader: LOADER });

@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=1.5";
-import * as S from "./sources.js?v=1.5";
+import * as C from "./calc.js?v=1.6";
+import * as S from "./sources.js?v=1.6";
 
-const VERSION = "1.5", BRIDGE_V = "1.2", LOADER_V = "2.0";
+const VERSION = "1.6", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=1.5")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=1.6")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -156,6 +156,14 @@ const jobs = {
     for (const d of head.dates) { chains[d] = await S.optionChain(get, s, d); await sleep(250); }
     box(s).opt = { dates: head.dates, quote: head.quote, chains, at: Date.now() };
   } },
+  priced: { every: () => 30 * MIN, run: async (s) => {
+    await loadPriced(true);
+    const errs = [];
+    for (const d of drivers().filter((x) => x.sym === s && x.live && x.live.polymarket && x.actual == null)) {
+      try { poly[d.id] = Object.assign(await S.polymarket(get, d.live.polymarket), { at: Date.now() }); } catch (e) { errs.push("بولي ماركت: " + e.message); }
+    }
+    if (errs.length) throw new Error(errs.join("، "));
+  } },
   finviz: { every: () => HOUR, run: async (s) => { box(s).fv = { v: await S.finviz(get, s), at: Date.now() }; } },
   news: { every: () => 15 * MIN, run: async (s) => {
     const words = { TSLA: "Tesla OR TSLA OR Musk" }[s] || s;
@@ -164,7 +172,7 @@ const jobs = {
     if (r.errs.length) throw new Error(r.errs.join("، ") + " ما ردّت");
   } },
 };
-const NAMES = { intra: "السعر اللحظي (ياهو)", daily: "التاريخ اليومي (ياهو)", market: "السوق (ياهو)", options: "سلسلة الأوبشنز (ياهو)", finviz: "فينفيز", news: "الأخبار" };
+const NAMES = { priced: "وش مسعّر السوق", intra: "السعر اللحظي (ياهو)", daily: "التاريخ اليومي (ياهو)", market: "السوق (ياهو)", options: "سلسلة الأوبشنز (ياهو)", finviz: "فينفيز", news: "الأخبار" };
 const lastTry = {};
 let busy = false;
 async function tick(force) {
@@ -334,6 +342,7 @@ function card(label, value, sub, opts = {}) {
 function paint() {
   const a = analyze();
   paintHead(a); paintBoard(a); paintMarket(); paintOptions(a); paintFails(); paintNews();
+  if ($("tab-priced").classList.contains("on")) paintPriced(a);
   if ($("tab-calc").classList.contains("on")) paintCalcChoices(a, true);
 }
 const SES = { regular: "السوق مفتوح", pre: "قبل الافتتاح", post: "بعد الإغلاق", closed: "السوق مقفل" };
@@ -344,6 +353,9 @@ function paintHead(a) {
     el("span", { className: tone(a.chg), textContent: pct(a.chg) })),
     el("div", { className: "muted" + (isStale("price", a.priceT) ? " bad" : "") }, `${SES[a.session] || ""} · سعر ياهو ${tRiyadh(a.priceT)} بتوقيت الرياض`),
     a.ext ? el("div", { className: "muted" }, `${a.extT && new Date(a.extT).getUTCHours() < 14 ? "قبل الافتتاح" : "بعد الإغلاق"}: `, el("b", { textContent: n2(a.ext) }), " ", el("span", { className: tone(a.extChg), textContent: pct(a.extChg) })) : "");
+  const nx = nextDriver();
+  if (nx) h.append(el("div", { className: "next" }, `الحدث الجاي: ${nx.name} بعد ${daysTo(nx.date)} يوم · الإجماع ${fmtU(nx.consensus && nx.consensus.value, nx.unit)}` +
+    (nx.priced && nx.priced.center != null ? ` · المسعّر تقديراً ${fmtU(nx.priced.center, nx.unit)} (${fmtU(nx.priced.low, nx.unit)} إلى ${fmtU(nx.priced.high, nx.unit)})` : "") + " · التفاصيل في «وش مسعّر السوق»"));
   const st = mine.stance[sym];
   if (st && st.text) h.append(el("div", { className: "stance " + (st.bias || "") }, el("b", { textContent: "توجهي: " + (BIAS[st.bias] || "") + " " }), st.text, el("span", { className: "muted", textContent: " · " + dRiyadh(st.t) })));
 }
@@ -460,6 +472,98 @@ function paintChain(a) {
   wrap.append(el("div", { className: "scroll" }, t));
 }
 $("chainDate").onchange = $("chainType").onchange = $("chainItm").onchange = () => paintChain(analyze());
+
+
+// ------------------------------------------------------- what's priced in --
+// Research lives in priced.json on the site (updated by talking in the channel), so a refresh
+// brings the newest consensus and estimates. His own numbers live in his file (mine.priced).
+let research = null, researchAt = 0;
+const poly = {};
+async function loadPriced(force) {
+  if (research && !force && Date.now() - researchAt < 30 * MIN) return research;
+  try { const r = await fetch("priced.json?t=" + Date.now(), { cache: "no-store" }); if (r.ok) { research = await r.json(); researchAt = Date.now(); } } catch (e) { /* keep the last copy */ }
+  return research;
+}
+const drivers = () => (research && research.drivers) || [];
+const daysTo = (iso) => Math.max(Math.ceil((Date.parse(iso + "T21:00:00Z") - Date.now()) / DAY), 0);
+function nextDriver() { return drivers().filter((d) => d.sym === sym && d.actual == null && d.consensus && Date.parse(d.date) > Date.now() - DAY).sort((a, b) => a.date < b.date ? -1 : 1)[0]; }
+function fmtU(v, u) {
+  if (v == null || !Number.isFinite(+v)) return "—";
+  v = +v;
+  if (u === "k") return n2(v, v % 1 ? 1 : 0) + " ألف";
+  if (u === "B$") return n2(v, 1) + " مليار";
+  if (u === "$") return n2(v, 2) + "$";
+  if (u === "%") return n2(v, 0) + "%";
+  return n2(v, 1) + (u ? " " + u : "");
+}
+/** Options straddle on the first expiry on or after the event: the move the options price in, both ways. */
+function impliedMove(eventIso, S0) {
+  const o = D[sym] && D[sym].opt; if (!o || !S0) return null;
+  const t = Date.parse(eventIso + "T00:00:00Z") / 1000;
+  const d = o.dates.find((x) => x >= t); if (!d || !o.chains[d]) return null;
+  const ch = o.chains[d], K = ch.calls.map((c) => c.K).reduce((b, k) => (Math.abs(k - S0) < Math.abs(b - S0) ? k : b), Infinity);
+  const mid = (x) => (x && x.bid > 0 && x.ask > 0 ? (x.bid + x.ask) / 2 : x && x.lastP);
+  const c = mid(ch.calls.find((x) => x.K === K)), p = mid(ch.puts.find((x) => x.K === K));
+  if (!c || !p) return null;
+  return { date: d, K, straddle: c + p, pct: (c + p) / S0, days: Math.round(yearsTo(d) * 365) };
+}
+function verdict(d, actual, my) {
+  if (actual == null || d.better == null) return null;
+  const up = d.better === "high";
+  const cmp = (ref) => (ref == null ? null : actual === ref ? 0 : (actual > ref) === up ? 1 : -1);
+  const word = (x) => (x === 1 ? "أفضل من" : x === -1 ? "أسوأ من" : "مطابق لـ");
+  const vc = cmp(d.consensus && d.consensus.value), vp = cmp(d.priced && d.priced.center), vm = cmp(my);
+  const parts = [];
+  if (vc != null) parts.push(`${word(vc)} الإجماع`);
+  if (vp != null) parts.push(`${word(vp)} المسعّر تقديراً`);
+  if (vm != null) parts.push(`${word(vm)} اللي تشوفه مسعّر`);
+  const ref = vm ?? vp;
+  const read = ref == null ? "" : ref === 1 ? " · الأقرب: ردة فعل إيجابية" : ref === -1 ? (vc === 1 ? " · هزم الإجماع بس تحت المسعّر: الأقرب نزول" : " · الأقرب: نزول") : " · الأقرب: حركة محدودة";
+  return parts.join("، ") + read;
+}
+function paintPriced(a) {
+  const box_ = $("drivers"); if (!box_) return;
+  if (!research) { loadPriced().then(() => research && paintPriced(analyze())); $("pricedAt").textContent = "أجيب البحث…"; return; }
+  $("pricedAt").textContent = `آخر تحديث للبحث: ${research.updated}. الأرقام المنشورة معها مصدرها وتاريخها.`;
+  box_.replaceChildren();
+  const price = a && a.price;
+  for (const d of drivers().filter((x) => x.sym === sym)) {
+    const my = (mine.priced && mine.priced[d.id]) || {};
+    const cards = [];
+    const c = d.consensus || {};
+    cards.push(card("الإجماع المنشور", fmtU(c.value, d.unit), `${c.src || ""} · ${c.date || ""}`));
+    if (d.priced) cards.push(card("المسعّر تقديراً (تقديرنا)", d.priced.center != null ? fmtU(d.priced.center, d.unit) : "نوعي",
+      (d.priced.low != null ? `المدى ${fmtU(d.priced.low, d.unit)} إلى ${fmtU(d.priced.high, d.unit)} · ` : "") + `الثقة ${d.priced.conf} · ${d.priced.date}`, { cls: "est" }));
+    if (d.estimates && d.estimates.length) {
+      const vals = d.estimates.map((e) => e.value).filter(Number.isFinite);
+      cards.push(card("آخر تقديرات البنوك", `${fmtU(Math.min(...vals), d.unit)} إلى ${fmtU(Math.max(...vals), d.unit)}`, `متوسطها ${fmtU(vals.reduce((x, y) => x + y, 0) / vals.length, d.unit)} · ${vals.length} بنوك`));
+    }
+    const pm = poly[d.id];
+    if (pm) cards.push(card("بولي ماركت (حي)", fmtU(pm.mean, d.unit), `الأرجح ${pm.top.title} بـ${n2(pm.top.p * 100, 0)}% · تداول ${big(pm.vol)}$ · ${ago(pm.at)}${pm.vol < 100000 ? " · سوق صغير، يتأرجح" : ""}`));
+    if (d.actual == null && price) {
+      const im = impliedMove(d.reaction || d.date, price);
+      if (im) cards.push(card("الحركة اللي مسعّرتها العقود", `±${n2(im.pct * 100, 1)}%`, `سترادل ${n2(im.K, 0)} لعقود ${dateOf(im.date)} = ${n2(im.straddle)}$ (لين ${im.days} يوم، يشمل الأيام العادية)`));
+      if (d.live && d.live.runFrom) cards.push(card("حركة السهم قبل الحدث", pct(price / d.live.runFrom.price - 1, 1), `من إغلاق ${d.live.runFrom.date} (${n2(d.live.runFrom.price)}) للحين`, { tone: tone(price - d.live.runFrom.price) }));
+    }
+    if (d.actual != null) cards.push(card("الفعلي", fmtU(d.actual.value ?? d.actual, d.unit), d.actual.date || ""));
+    const actual = d.actual != null ? +(d.actual.value ?? d.actual) : (my.actual != null && my.actual !== "" ? +my.actual : null);
+    const inp = (key, ph) => el("input", { type: "number", step: "any", value: my[key] ?? "", placeholder: ph, style: "width:120px", onchange: (e) => {
+      mine.priced = mine.priced || {}; mine.priced[d.id] = Object.assign(mine.priced[d.id] || {}, { [key]: e.target.value === "" ? null : +e.target.value, t: Date.now() });
+      saveMine(); paintPriced(analyze()); } });
+    const v = verdict(d, actual, my.priced != null && my.priced !== "" ? +my.priced : null);
+    box_.append(el("div", { className: "panel drv" },
+      el("h2", {}, d.name, el("span", { className: "muted", textContent: ` · ${d.event} · ${d.date}${d.actual == null ? ` (بعد ${daysTo(d.date)} يوم)` : ""}` })),
+      el("div", { className: "row3" }, ...cards),
+      v ? el("div", { className: "verdict", textContent: "الحكم: " + v }) : null,
+      el("div", { className: "row" }, el("label", { className: "f" }, "توقعك", inp("mine", "")), el("label", { className: "f" }, "اللي تشوفه مسعّر", inp("priced", "")),
+        d.actual == null ? el("label", { className: "f" }, "الفعلي (لو طلع قبل ما أحدّثه)", inp("actual", "")) : null,
+        el("span", { className: "muted", textContent: d.unit === "k" ? "بالألف" : d.unit === "B$" ? "بالمليار" : "" })),
+      d.priced && d.priced.method ? el("details", {}, el("summary", { textContent: "ليش هالتقدير؟" }), el("ul", {}, ...d.priced.method.map((m) => el("li", { textContent: m })))) : null,
+      d.estimates && d.estimates.length ? el("details", {}, el("summary", { textContent: "تقديرات البنوك" }), el("ul", {}, ...d.estimates.map((e) => el("li", { textContent: `${e.who}: ${fmtU(e.value, d.unit)} · ${e.date}${e.note ? " · " + e.note : ""}` })),
+        ...((c.alt || []).map((x) => el("li", { textContent: `${x.who}: ${fmtU(x.value, d.unit)} · ${x.date}${x.note ? " · " + x.note : ""}` }))))) : null,
+      d.context && d.context.length ? el("details", {}, el("summary", { textContent: "خلفية" }), el("ul", {}, ...d.context.map((x) => el("li", { textContent: x })))) : null));
+  }
+}
 
 // ------------------------------------------------------------- calculator --
 function toCalc(type, K, date) {
@@ -674,6 +778,7 @@ function showTab(name) {
   if (name === "calc") { paintCalcChoices(analyze(), true); calc(); }
   if (name === "mine") paintMine();
   if (name === "reading") paintArticles();
+  if (name === "priced") paintPriced(analyze());
 }
 for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => showTab(b.dataset.tab);
 $("refresh").onclick = () => tick(true);
@@ -690,6 +795,7 @@ function paintAll() { paintTickers(); paint(); paintMine(); paintArticles(); $("
   await loadAll();
   sym = mine.tickers.includes(sym) ? sym : mine.tickers[0];
   await loadCache();
+  await loadPriced();
   await paintFolder();
   paintAll();
   paintBridge();

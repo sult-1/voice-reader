@@ -104,3 +104,28 @@ export async function pageTitle(get, url) {
   const m = (p) => (doc.querySelector(`meta[property="${p}"],meta[name="${p}"]`) || {}).content;
   return { title: (m("og:title") || doc.title || "").trim(), desc: (m("og:description") || m("description") || "").trim() };
 }
+
+/** A Polymarket event's buckets (e.g. deliveries 475k to 500k) with their odds, normalised to add up to 1. */
+export async function polymarket(get, slug) {
+  const r = await get(`https://gamma-api.polymarket.com/events?slug=${encodeURIComponent(slug)}`);
+  if (r.status !== 200) throw new Error(`${r.status} polymarket`);
+  const ev = JSON.parse(r.text)[0];
+  if (!ev || !ev.markets) throw new Error("بولي ماركت ما رجّع السوق");
+  const mid = (t) => {
+    const n = (t.match(/\d+(\.\d+)?/g) || []).map(Number);
+    if (/^</.test(t.trim())) return n[0] - 10;
+    if (/\+\s*$/.test(t.trim())) return n[0] + 12.5;
+    return n.length >= 2 ? (n[0] + n[1]) / 2 : n[0];
+  };
+  const buckets = ev.markets.map((m) => {
+    let p = null;
+    try { p = Number(JSON.parse(m.outcomePrices)[0]); } catch (e) { p = Number(m.lastTradePrice); }
+    return { title: m.groupItemTitle || m.question, p, mid: mid(m.groupItemTitle || ""), vol: Number(m.volume) || 0, closed: !!m.closed };
+  }).filter((b) => Number.isFinite(b.p) && Number.isFinite(b.mid)).sort((a, b) => a.mid - b.mid);
+  const sum = buckets.reduce((s, b) => s + b.p, 0);
+  if (!sum) throw new Error("بولي ماركت بدون أسعار");
+  for (const b of buckets) b.p /= sum;
+  const mean = buckets.reduce((s, b) => s + b.p * b.mid, 0);
+  const top = buckets.reduce((a, b) => (b.p > a.p ? b : a));
+  return { mean, top, buckets, vol: buckets.reduce((s, b) => s + b.vol, 0), title: ev.title, closed: !!ev.closed };
+}

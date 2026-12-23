@@ -54,12 +54,17 @@ svg .tk{fill:var(--mute);font-size:12px;text-anchor:end}
 .test{background:#fff3cd;color:#5c4400;border-radius:10px;padding:6px 10px;font-size:14px}
 label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 .legend span{display:inline-block;width:14px;height:3px;vertical-align:middle;margin:0 4px}
+.drv{display:grid;gap:8px}
+.drv .row3{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
+.drv ul{margin:4px 0;padding-inline-start:20px;font-size:13px}
+.verdict{padding:8px 11px;border-radius:10px;background:var(--accbg);font-weight:600}
+.next{margin-top:6px;padding:6px 10px;border-radius:10px;border:1px dashed var(--line);font-size:14px}
 </style>
 <script>if(!window.crossOriginIsolated&&'serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('../coi.js').then(r=>{if(sessionStorage.getItem('coi'))return;sessionStorage.setItem('coi','1');if(navigator.serviceWorker.controller)location.reload();else navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload())}).catch(()=>{})}</script>
 </head>
 <body>
 <div class="top">
-  <h1>لوحة الأسهم <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 1.5</small></h1>
+  <h1>لوحة الأسهم <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 1.6</small></h1>
   <div class="row" style="margin:0">
     <select id="ticker" aria-label="السهم"></select>
     <button id="refresh" title="يجيب كل شي من جديد الحين">↻ حدّث البيانات</button>
@@ -77,6 +82,7 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
   <div class="panel"><div id="head"></div><div id="status" class="muted"></div><div id="note" class="muted"></div><div id="fails" class="muted bad"></div></div>
   <div class="tabs">
     <button data-tab="board" class="on">اللوحة</button>
+    <button data-tab="priced">وش مسعّر السوق</button>
     <button data-tab="options">الأوبشنز</button>
     <button data-tab="calc">حاسبة المضاعف</button>
     <button data-tab="mine">بصمتي</button>
@@ -89,6 +95,13 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <div class="muted" style="margin-top:6px">الكرت الأحمر = رقمه قديم أثناء السوق. الحسابات من بيانات ياهو اليومية والسعر اللحظي.</div></div>
     <div class="panel"><h2>السعر سنة <span class="muted legend"><span style="background:var(--acc)"></span>السعر<span style="background:#e08a00"></span>متوسط 50<span style="background:#8a59d6"></span>متوسط 200</span></h2><svg id="chart"></svg></div>
     <div class="panel"><h2>السوق <span id="marketAt" class="muted"></span></h2><div class="market" id="market"></div></div>
+  </section>
+
+  <section class="tab" id="tab-priced">
+    <div class="panel"><h2>وش مسعّر السوق</h2>
+      <div class="muted">لكل محرّك: الإجماع المنشور، وتقديرنا لللي مسعّره السهم فعلاً (تقدير مو رقم منشور، ومعه طريقته)، وتوقعك، والفعلي لما يطلع. الحكم يقارن الفعلي بالاثنين: ممكن يهزم الإجماع ويبقى تحت المسعّر.</div>
+      <div id="pricedAt" class="muted"></div></div>
+    <div id="drivers"></div>
   </section>
 
   <section class="tab" id="tab-options">
@@ -155,6 +168,6 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="panel muted">اللوحة تقرأ بس. ما تشتري ولا تبيع ولا تعدّل أي أمر في أي موقع.</div>
   </section>
 </div>
-<script type="module" src="app.js?v=1.5"></script>
+<script type="module" src="app.js?v=1.6"></script>
 </body>
 </html>

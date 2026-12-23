@@ -1,5 +1,5 @@
 // Made-up market data for ?test=1, so the page can be tried without the bridge. Not real prices.
-import { bs } from "./calc.js?v=1.5";
+import { bs } from "./calc.js?v=1.6";
 let seed = 7;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const ok = (o) => ({ status: 200, text: typeof o === "string" ? o : JSON.stringify(o) });
@@ -40,6 +40,7 @@ export async function get(url) {
     return ok({ optionChain: { result: [{ expirationDates: dates, quote: { beta: 1.74, regularMarketPrice: base.TSLA }, options: [chain(d)] }] } });
   }
   if (u.hostname === "finviz.com") return ok(fv);
+  if (u.hostname === "gamma-api.polymarket.com") return ok([{ title: "تجربة", markets: [["<400k", 0.01], ["400k to 425k", 0.01], ["425k to 450k", 0.04], ["450k to 475k", 0.08], ["475k to 500k", 0.73], ["500k to 525k", 0.14], ["525k to 550k", 0.03], ["550k to 575k", 0.01], ["575k+", 0.004]].map(([t, p]) => ({ groupItemTitle: t, outcomePrices: JSON.stringify([String(p), String(1 - p)]), volume: "4000" })) }]);
   if (u.hostname.includes("google")) return ok(rss("Google"));
   if (u.hostname.includes("yahoo")) return ok(rss("Yahoo"));
   return ok("<html><head><title>مقال تجربة</title></head></html>");
