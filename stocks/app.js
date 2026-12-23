@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=2.1";
-import * as S from "./sources.js?v=2.1";
+import * as C from "./calc.js?v=2.2";
+import * as S from "./sources.js?v=2.2";
 
-const VERSION = "2.1", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "2.2", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=2.1")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=2.2")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -665,12 +665,14 @@ function paintScenarios(a, p, lc, rows, strikeFor) {
       t.append(el("tr", {}, el("td", { style: "text-align:right;direction:rtl", textContent: sc.t }), el("td", { className: tone(move), textContent: `${n2(S1, 0)} (${pct(move, 1)})` }),
         el("td", { className: S1 <= p.entry ? "up" : "", textContent: S1 <= p.entry ? "إيه" : "لا" }),
         el("td", { textContent: `${n2(buyK.K, 0)} بحوالي ${n2(buy, 0)} (${n2(buy * 100, 0)}$)` }),
-        el("td", { className: tone(ch), textContent: pct(ch, 1) }), el("td", { textContent: m == null ? "—" : n2(m, 2) + "x" })));
+        el("td", { className: tone(ch), textContent: pct(ch, 1) }),
+        // on a small move the contract's change is mostly time and the IV drop, so a multiple would mislead
+        el("td", { title: Math.abs(move) < 0.03 ? "الحركة صغيرة: تغيّر العقد أغلبه وقت ونزول IV" : "", textContent: m == null || Math.abs(move) < 0.03 ? "—" : n2(m, 2) + "x" })));
     }
     const hist = e.hist ? el("div", { className: "muted", textContent: `${e.hist.title}: ${e.hist.moves.map((m) => `${m[0]} ${m[1] > 0 ? "+" : ""}${m[1]}%`).join("، ")} (${e.hist.src}). ${e.hist.note || ""}` }) : null;
     wrap.append(el("div", { className: "panel", style: "background:var(--bg);margin-top:8px" }, head, el("div", { className: "scroll" }, t), hist));
   }
-  wrap.append(el("div", { className: "muted", textContent: "كل أسعار العقود هنا تقدير بلاك شولز، مو أسعار سوق." }));
+  wrap.append(el("div", { className: "muted", textContent: "كل أسعار العقود هنا تقدير بلاك شولز، مو أسعار سوق. المضاعف ما يظهر لحركة أقل من 3%، لأن تغيّر العقد وقتها أغلبه مرور الوقت ونزول IV." }));
   $("plan").append(wrap);
 }
 
