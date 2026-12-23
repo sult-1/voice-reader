@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=1.7";
-import * as S from "./sources.js?v=1.7";
+import * as C from "./calc.js?v=1.8";
+import * as S from "./sources.js?v=1.8";
 
-const VERSION = "1.7", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "1.8", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=1.7")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=1.8")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -528,7 +528,8 @@ function paintPriced(a) {
       (d.priced.low != null ? `المدى ${fmtU(d.priced.low, d.unit)} إلى ${fmtU(d.priced.high, d.unit)} · ` : "") + `الثقة ${d.priced.conf} · ${d.priced.date}`, { cls: "est" }));
     if (d.estimates && d.estimates.length) {
       const vals = d.estimates.map((e) => e.value).filter(Number.isFinite);
-      cards.push(card("آخر تقديرات البنوك", `${fmtU(Math.min(...vals), d.unit)} إلى ${fmtU(Math.max(...vals), d.unit)}`, `متوسطها ${fmtU(vals.reduce((x, y) => x + y, 0) / vals.length, d.unit)} · ${vals.length} بنوك`));
+      if (vals.length === 1) cards.push(card("تقدير البنوك", fmtU(vals[0], d.unit), `${d.estimates[0].who} · ${d.estimates[0].date}`));
+      else cards.push(card("آخر تقديرات البنوك", `${fmtU(Math.min(...vals), d.unit)} إلى ${fmtU(Math.max(...vals), d.unit)}`, `متوسطها ${fmtU(vals.reduce((x, y) => x + y, 0) / vals.length, d.unit)} · ${vals.length} بنوك`));
     }
     for (const sn of d.snap || []) cards.push(card(sn.title + " (لقطة " + sn.date + ")", fmtU(sn.value, d.unit), sn.sub || ""));
     if (d.actual == null && price) {
