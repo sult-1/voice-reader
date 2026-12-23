@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=1.6";
-import * as S from "./sources.js?v=1.6";
+import * as C from "./calc.js?v=1.7";
+import * as S from "./sources.js?v=1.7";
 
-const VERSION = "1.6", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "1.7", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=1.6")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=1.7")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -156,14 +156,7 @@ const jobs = {
     for (const d of head.dates) { chains[d] = await S.optionChain(get, s, d); await sleep(250); }
     box(s).opt = { dates: head.dates, quote: head.quote, chains, at: Date.now() };
   } },
-  priced: { every: () => 30 * MIN, run: async (s) => {
-    await loadPriced(true);
-    const errs = [];
-    for (const d of drivers().filter((x) => x.sym === s && x.live && x.live.polymarket && x.actual == null)) {
-      try { poly[d.id] = Object.assign(await S.polymarket(get, d.live.polymarket), { at: Date.now() }); } catch (e) { errs.push("بولي ماركت: " + e.message); }
-    }
-    if (errs.length) throw new Error(errs.join("، "));
-  } },
+  priced: { every: () => 30 * MIN, run: async () => { await loadPriced(true); } },   // research file from the site
   finviz: { every: () => HOUR, run: async (s) => { box(s).fv = { v: await S.finviz(get, s), at: Date.now() }; } },
   news: { every: () => 15 * MIN, run: async (s) => {
     const words = { TSLA: "Tesla OR TSLA OR Musk" }[s] || s;
@@ -478,7 +471,6 @@ $("chainDate").onchange = $("chainType").onchange = $("chainItm").onchange = () 
 // Research lives in priced.json on the site (updated by talking in the channel), so a refresh
 // brings the newest consensus and estimates. His own numbers live in his file (mine.priced).
 let research = null, researchAt = 0;
-const poly = {};
 async function loadPriced(force) {
   if (research && !force && Date.now() - researchAt < 30 * MIN) return research;
   try { const r = await fetch("priced.json?t=" + Date.now(), { cache: "no-store" }); if (r.ok) { research = await r.json(); researchAt = Date.now(); } } catch (e) { /* keep the last copy */ }
@@ -538,8 +530,7 @@ function paintPriced(a) {
       const vals = d.estimates.map((e) => e.value).filter(Number.isFinite);
       cards.push(card("آخر تقديرات البنوك", `${fmtU(Math.min(...vals), d.unit)} إلى ${fmtU(Math.max(...vals), d.unit)}`, `متوسطها ${fmtU(vals.reduce((x, y) => x + y, 0) / vals.length, d.unit)} · ${vals.length} بنوك`));
     }
-    const pm = poly[d.id];
-    if (pm) cards.push(card("بولي ماركت (حي)", fmtU(pm.mean, d.unit), `الأرجح ${pm.top.title} بـ${n2(pm.top.p * 100, 0)}% · تداول ${big(pm.vol)}$ · ${ago(pm.at)}${pm.vol < 100000 ? " · سوق صغير، يتأرجح" : ""}`));
+    for (const sn of d.snap || []) cards.push(card(sn.title + " (لقطة " + sn.date + ")", fmtU(sn.value, d.unit), sn.sub || ""));
     if (d.actual == null && price) {
       const im = impliedMove(d.reaction || d.date, price);
       if (im) cards.push(card("الحركة اللي مسعّرتها العقود", `±${n2(im.pct * 100, 1)}%`, `سترادل ${n2(im.K, 0)} لعقود ${dateOf(im.date)} = ${n2(im.straddle)}$ (لين ${im.days} يوم، يشمل الأيام العادية)`));
