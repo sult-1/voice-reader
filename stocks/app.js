@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=1.9";
-import * as S from "./sources.js?v=1.9";
+import * as C from "./calc.js?v=2.0";
+import * as S from "./sources.js?v=2.0";
 
-const VERSION = "1.9", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "2.0", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=1.9")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=2.0")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -602,6 +602,58 @@ function paintPlan(a) {
   box_.append(el("div", { className: "muted", style: "margin-top:8px", textContent: `عقود ${dateOf(lc.d)} (${Math.round(T * 365)} يوم). الأسعار عند مستويات غير السعر الحالي تقدير بلاك شولز على IV كل سترايك اليوم، والسعر الفعلي يتغير مع IV ومع مرور الوقت لين تدخل. للمقارنة: سترايك ${n2(now.K, 0)} الحين بالسوق ${n2(now.mid)} (عرض/طلب ${n2(now.bid)} / ${n2(now.ask)}).` }),
     el("div", { className: "scroll" }, t),
     el("div", { className: "muted", textContent: "المضاعف = ربح العقد ÷ حركة السهم من مستوى الدخول للهدف. اللوحة تنصح بس، ما تشتري شي." }));
+  paintScenarios(a, p, lc, rows, strikeFor);
+}
+
+// After each event: where the stock lands in each outcome (size from the options' own straddle,
+// direction is our assumption), whether that brings it under his entry level and what his
+// contract would cost then, and what it does to the same contract if already held.
+function paintScenarios(a, p, lc, rows, strikeFor) {
+  const ev = research && research.events; if (!ev || !lc || !rows.length) return;
+  const wrap = el("div", { style: "margin-top:12px" }, el("h2", { textContent: "سيناريوهات بعد الحدثين" }));
+  const setP = (key, v) => { mine.plan = mine.plan || {}; mine.plan[sym] = Object.assign({}, planOf(), { [key]: v, t: Date.now() }); saveMine(); paintPlan(analyze()); };
+  const earnDate = p.earnDate && ev.earnings.dates.includes(p.earnDate) ? p.earnDate : ev.earnings.dates[0];
+  const dateSel = el("select", { onchange: (e) => setP("earnDate", e.target.value) }, ...ev.earnings.dates.map((d) => el("option", { value: d, textContent: d, selected: d === earnDate })));
+  const ivIn = (key, def) => el("input", { type: "number", step: "0.5", value: p[key] ?? def, style: "width:70px", onchange: (e) => setP(key, e.target.value === "" ? null : +e.target.value) });
+  wrap.append(el("div", { className: "row" },
+    el("label", { className: "f" }, "موعد النتائج (تسلا ما أكدته)", dateSel),
+    el("label", { className: "f" }, "IV الليبس بعد التسليمات (نقاط)", ivIn("ivDeliv", -1)),
+    el("label", { className: "f" }, "IV الليبس بعد النتائج (نقاط)", ivIn("ivEarn", -2))));
+  wrap.append(el("div", { className: "muted", textContent: "افتراضات ظاهرة: حجم الحركة من سترادل العقود على أول تاريخ بعد الحدث (يشمل أيام عادية، فهو أكبر شوي من حركة الحدث لحاله). الاتجاه لكل نتيجة افتراضنا، مو توقع. السهم يبقى على سعره الحين لين الحدث. IV الليبس ينزل شوي بعد الحدث (العقود القصيرة تنزل أكثر بكثير)، وتقدر تغيّر الرقم." }));
+  const heldK = strikeFor(p.entry);                                   // the contract his plan would buy at his entry level
+  const T0 = yearsTo(lc.d), r = rate();
+  const events = [
+    { key: "deliveries", label: ev.deliveries.label, date: ev.deliveries.date, scen: ev.deliveries.scen, shift: (p.ivDeliv ?? -1) / 100, hist: research.reactions && research.reactions.deliveries },
+    { key: "earnings", label: `${ev.earnings.label} (${earnDate})`, date: earnDate, scen: ev.earnings.scen, shift: (p.ivEarn ?? -2) / 100, hist: research.reactions && research.reactions.earnings },
+  ];
+  for (const e of events) {
+    const im = impliedMove(e.date, a.price);
+    const days = Math.max((Date.parse(e.date + "T21:00:00Z") - Date.now()) / DAY, 0);
+    const hm = e.hist ? e.hist.moves.map((m) => Math.abs(m[1])) : [];
+    const histAvg = hm.length ? hm.reduce((x, y) => x + y, 0) / hm.length / 100 : null;
+    const M = im ? im.pct : histAvg;
+    const head = el("div", { className: "row" }, el("b", { textContent: e.label }),
+      el("span", { className: "muted", textContent: ` · بعد ${Math.ceil(days)} يوم · حجم الحركة ±${n2((M || 0) * 100, 1)}% ${im ? `(سترادل عقود ${dateOf(im.date)})` : "(متوسط تاريخي)"}${histAvg ? ` · المتوسط التاريخي ±${n2(histAvg * 100, 1)}%` : ""}` }));
+    const t = el("table", { className: "tbl" });
+    t.append(el("tr", {}, ...["النتيجة (افتراضنا)", "السهم بعدها", `تحت ${n2(p.entry, 0)}؟`, "لو تشتري وقتها: السترايك وسعر العقد", `لو ماسك ${n2(heldK.K, 0)}: تغيّر العقد`, "المضاعف"].map((x) => el("th", { textContent: x }))));
+    for (const sc of e.scen) {
+      const move = sc.k * (M || 0), S1 = a.price * (1 + move);
+      const T1 = Math.max(T0 - days / 365, 0);
+      const buyK = strikeFor(S1);
+      const buy = C.bs(S1, buyK.K, T1, r, Math.max(buyK.ivc + e.shift, 0.05), "C").price;
+      const heldNow = C.bs(a.price, heldK.K, T0, r, heldK.ivc, "C").price;
+      const heldAfter = C.bs(S1, heldK.K, T1, r, Math.max(heldK.ivc + e.shift, 0.05), "C").price;
+      const ch = heldAfter / heldNow - 1, m = C.multiple(ch, move);
+      t.append(el("tr", {}, el("td", { style: "text-align:right;direction:rtl", textContent: sc.t }), el("td", { className: tone(move), textContent: `${n2(S1, 0)} (${pct(move, 1)})` }),
+        el("td", { className: S1 <= p.entry ? "up" : "", textContent: S1 <= p.entry ? "إيه" : "لا" }),
+        el("td", { textContent: `${n2(buyK.K, 0)} بحوالي ${n2(buy, 0)} (${n2(buy * 100, 0)}$)` }),
+        el("td", { className: tone(ch), textContent: pct(ch, 1) }), el("td", { textContent: m == null ? "—" : n2(m, 2) + "x" })));
+    }
+    const hist = e.hist ? el("div", { className: "muted", textContent: `${e.hist.title}: ${e.hist.moves.map((m) => `${m[0]} ${m[1] > 0 ? "+" : ""}${m[1]}%`).join("، ")} (${e.hist.src}). ${e.hist.note || ""}` }) : null;
+    wrap.append(el("div", { className: "panel", style: "background:var(--bg);margin-top:8px" }, head, el("div", { className: "scroll" }, t), hist));
+  }
+  wrap.append(el("div", { className: "muted", textContent: "كل أسعار العقود هنا تقدير بلاك شولز، مو أسعار سوق." }));
+  $("plan").append(wrap);
 }
 
 // ------------------------------------------------------------- calculator --
