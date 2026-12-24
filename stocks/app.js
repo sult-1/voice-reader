@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=2.9";
-import * as S from "./sources.js?v=2.9";
+import * as C from "./calc.js?v=3.0";
+import * as S from "./sources.js?v=3.0";
 
-const VERSION = "2.9", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "3.0", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=2.9")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=3.0")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -347,6 +347,7 @@ function paint() {
   if ($("tab-smart").classList.contains("on")) paintSmart(a);
   if ($("tab-falls").classList.contains("on")) paintFalls(a);
   if ($("tab-funds").classList.contains("on")) paintFunds(a);
+  if ($("tab-signals").classList.contains("on")) paintSignals(a);
   if ($("tab-calc").classList.contains("on")) paintCalcChoices(a, true);
 }
 const SES = { regular: "السوق مفتوح", pre: "قبل الافتتاح", post: "بعد الإغلاق", closed: "السوق مقفل" };
@@ -895,6 +896,130 @@ $("tDel").onclick = () => {
 };
 $("rate").onchange = () => { mine.settings.rate = +$("rate").value || 4; saveMine(); paint(); };
 
+// ---------------------------------------------------------------- signals --
+// «الإشارات المختبرة»: dip and top signals tested on every daily close. Each signal counts once
+// (first day it turns on, then 21 sessions apart). Found on 2010-2018, checked on 2019 to now; a
+// signal that does not beat an ordinary day by 5 points in the later years is listed as failed.
+const SIGS = [
+  { id: "dd20", side: 1, name: "إغلاق 20% تحت أعلى 3 شهور", f: (x, i) => x.c[i] <= x.hi63[i] * 0.8 },
+  { id: "u50", side: 1, name: "15% أو أكثر تحت متوسط 50", f: (x, i) => x.s50[i] && x.c[i] <= x.s50[i] * 0.85 },
+  { id: "u200", side: 1, name: "20% أو أكثر تحت متوسط 200", f: (x, i) => x.s200[i] && x.c[i] <= x.s200[i] * 0.8 },
+  { id: "d3", side: 1, name: "نزل 12% أو أكثر في 3 أيام", f: (x, i) => i > 3 && x.c[i] / x.c[i - 3] - 1 <= -0.12 },
+  { id: "rsi25", side: 1, name: "RSI تحت 25", f: (x, i) => x.rsi[i] != null && x.rsi[i] < 25 },
+  { id: "rsi30", side: 1, name: "RSI تحت 30", f: (x, i) => x.rsi[i] != null && x.rsi[i] < 30 },
+  { id: "a200", side: -1, name: "50% أو أكثر فوق متوسط 200", f: (x, i) => x.s200[i] && x.c[i] >= x.s200[i] * 1.5 },
+  { id: "a50", side: -1, name: "25% أو أكثر فوق متوسط 50", f: (x, i) => x.s50[i] && x.c[i] >= x.s50[i] * 1.25 },
+  { id: "rsi75", side: -1, name: "RSI فوق 75", f: (x, i) => x.rsi[i] != null && x.rsi[i] > 75 },
+  { id: "rsi80", side: -1, name: "RSI فوق 80", f: (x, i) => x.rsi[i] != null && x.rsi[i] > 80 },
+  { id: "r20", side: -1, name: "صعد 30% أو أكثر في 20 جلسة", f: (x, i) => i > 20 && x.c[i] / x.c[i - 20] - 1 >= 0.3 },
+  { id: "up40", side: -1, name: "عند أعلى 3 شهور وفوق قاعها بـ40%", f: (x, i) => x.c[i] >= x.lo63[i] * 1.4 && x.c[i] >= x.hi63[i] * 0.999 },
+];
+let sigCache = null;
+function sigSeries(h) {
+  if (sigCache && sigCache.n === h.c.length && sigCache.last === h.c[h.c.length - 1]) return sigCache.x;
+  const c = h.c, n = c.length, sma = (k) => { const o = new Array(n).fill(null); let s = 0; for (let i = 0; i < n; i++) { s += c[i]; if (i >= k) s -= c[i - k]; if (i >= k - 1) o[i] = s / k; } return o; };
+  const rsi = new Array(n).fill(null);
+  if (n > 15) { let g = 0, l = 0; for (let i = 1; i <= 14; i++) { const ch = c[i] - c[i - 1]; if (ch > 0) g += ch; else l -= ch; } g /= 14; l /= 14; rsi[14] = 100 - 100 / (1 + g / (l || 1e-9));
+    for (let i = 15; i < n; i++) { const ch = c[i] - c[i - 1]; g = (g * 13 + Math.max(ch, 0)) / 14; l = (l * 13 + Math.max(-ch, 0)) / 14; rsi[i] = 100 - 100 / (1 + g / (l || 1e-9)); } }
+  const hi63 = new Array(n), lo63 = new Array(n);
+  for (let i = 0; i < n; i++) { let a = 0, b = Infinity; for (let j = Math.max(0, i - 62); j <= i; j++) { a = Math.max(a, c[j]); b = Math.min(b, c[j]); } hi63[i] = a; lo63[i] = b; }
+  const x = { c, d: histDays(h), s50: sma(50), s200: sma(200), rsi, hi63, lo63 };
+  sigCache = { n, last: c[n - 1], x }; return x;
+}
+function sigEvents(x, s, from, to) {
+  const ev = []; let last = -99;
+  for (let i = 200; i < x.c.length; i++) { if (x.d[i] < from || x.d[i] >= to) continue; if (s.f(x, i) && !s.f(x, i - 1) && i - last >= 21) { ev.push(i); last = i; } }
+  return ev;
+}
+function sigStat(x, ev, side) {
+  const c = x.c, n = c.length, r21 = [], r63 = [], big = [];
+  for (const i of ev) {
+    if (i + 21 < n) r21.push(c[i + 21] / c[i] - 1);
+    if (i + 63 < n) { r63.push(c[i + 63] / c[i] - 1); let m = side > 0 ? 0 : Infinity; for (let k = i + 1; k <= i + 63; k++) m = side > 0 ? Math.max(m, c[k]) : Math.min(m, c[k]); big.push(side > 0 ? m / c[i] - 1 >= 0.15 : m / c[i] - 1 <= -0.1); }
+  }
+  const share = (a, f) => (a.length ? a.filter(f).length / a.length : null);
+  return { n: ev.length, hit: side > 0 ? share(r21, (v) => v > 0) : share(r21, (v) => v < 0), m21: quant(r21, 0.5), m63: quant(r63, 0.5), big: share(big, (v) => v) };
+}
+function sigBase(x, from, to, side) { const ev = []; for (let i = 200; i < x.c.length; i++) if (x.d[i] >= from && x.d[i] < to) ev.push(i); return sigStat(x, ev, side); }
+// lows inside each two-month window against the last close before it, and the rise after that low
+function calendar(h) {
+  const x = sigSeries(h), c = x.c, d = x.d, n = c.length, out = [];
+  const lastY = +d[n - 1].slice(0, 4);
+  for (let m = 1; m <= 12; m++) {
+    const rows = [];
+    for (let y = 2011; y <= lastY; y++) {
+      const m2 = m === 12 ? 1 : m + 1, y2 = m === 12 ? y + 1 : y, s = `${y}-${String(m).padStart(2, "0")}-01`, e = `${y2}-${String(m2).padStart(2, "0")}-31`;
+      const i0 = d.findIndex((v) => v >= s); if (i0 < 1) continue;
+      let i1 = i0; while (i1 < n && d[i1] <= e) i1++; if (i1 >= n) continue;
+      let lo = i0; for (let k = i0; k < i1; k++) if (c[k] < c[lo]) lo = k;
+      let mx = 0; for (let k = lo + 1; k <= Math.min(n - 1, lo + 63); k++) mx = Math.max(mx, c[k]);
+      rows.push({ y, dd: c[lo] / c[i0 - 1] - 1, rise: lo + 63 < n ? mx / c[lo] - 1 : null });
+    }
+    const part = (r) => ({ n: r.length, med: quant(r.map((v) => v.dd), 0.5), d12: r.filter((v) => v.dd <= -0.1195).length, d17: r.filter((v) => v.dd <= -0.1695).length, r30: r.filter((v) => v.rise != null && v.rise >= 0.2995).length, rn: r.filter((v) => v.rise != null).length });
+    out.push({ m, late: part(rows.filter((r) => r.y >= 2019)), early: part(rows.filter((r) => r.y < 2019)) });
+  }
+  return out;
+}
+const MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+
+function paintSignals(a) {
+  const root = $("signals"); if (!root) return;
+  const h = box(sym).hist;
+  if (!h || !h.c || h.c.length < 500) { $("signalsAt").textContent = "أجيب التاريخ الكامل من ياهو…"; root.replaceChildren(); return; }
+  const x = sigSeries(h), n = x.c.length, i = n - 1;
+  $("signalsAt").textContent = `${n.toLocaleString("en-US")} إغلاق يومي من ياهو حتى ${x.d[i]}. الإشارة تنحسب مرة وحدة لين تطفى، وبينها 21 جلسة على الأقل. «ثبتت» = بعد 2019 تفوقت على أي يوم عادي بـ5 نقاط أو أكثر.`;
+  root.replaceChildren();
+  const rows = SIGS.map((s) => {
+    const early = sigStat(x, sigEvents(x, s, "2010", "2019"), s.side), late = sigStat(x, sigEvents(x, s, "2019", "2100"), s.side);
+    const base = sigBase(x, "2019", "2100", s.side), held = late.n >= 6 && late.hit != null && late.hit - base.hit >= 0.05;
+    return { s, early, late, base, held, on: s.f(x, i) };
+  });
+  const buyOn = rows.filter((r) => r.s.side > 0 && r.held && r.on), sellOn = rows.filter((r) => r.s.side < 0 && r.held && r.on);
+  const p = el("div", { className: "panel drv" }, el("h2", { textContent: "وين السهم الحين" }),
+    el("div", { className: "verdict", textContent: buyOn.length ? `إشارة شراء شغّالة: ${buyOn.map((r) => r.s.name).join(" · ")}` : sellOn.length ? `إشارة بيع شغّالة: ${sellOn.map((r) => r.s.name).join(" · ")}` : "ولا إشارة من اللي ثبتت شغّالة اليوم. السهم بالنص، لا قرب فرصة شراء ولا قرب قمة بيع." }));
+  const near = [];
+  if (x.s50[i]) near.push(card("عن متوسط 50", pct(x.c[i] / x.s50[i] - 1, 1), `إشارة الشراء تحت ${n2(x.s50[i] * 0.85, 0)}`));
+  if (x.s200[i]) near.push(card("عن متوسط 200", pct(x.c[i] / x.s200[i] - 1, 1), `الشراء تحت ${n2(x.s200[i] * 0.8, 0)} · البيع فوق ${n2(x.s200[i] * 1.5, 0)}`));
+  near.push(card("عن أعلى 3 شهور", pct(x.c[i] / x.hi63[i] - 1, 1), `الشراء تحت ${n2(x.hi63[i] * 0.8, 0)}`), card("RSI 14", n2(x.rsi[i], 1), "الشراء تحت 25"));
+  p.append(el("div", { className: "row3" }, ...near));
+  const t = el("table", { className: "tbl" }, el("tr", {}, ...["الإشارة", "اليوم", "2019 للحين: كم مرة", "صدقت بعد شهر", "يوم عادي", "وسيط بعد شهر", "وسيط بعد 3 شهور", "2010-2018: صدقت", "الحكم"].map((v) => el("th", { textContent: v }))));
+  for (const side of [1, -1]) {
+    t.append(el("tr", {}, el("td", { textContent: side > 0 ? "النزول (فرص شراء): صدقت = السهم أعلى بعد شهر" : "الصعود (قمم بيع): صدقت = السهم أقل بعد شهر", colSpan: 9, style: "text-align:right;font-weight:600" })));
+    for (const r of rows.filter((v) => v.s.side === side)) t.append(el("tr", { className: r.on && r.held ? "itm" : "" },
+      el("td", { textContent: r.s.name }), el("td", { textContent: r.on ? "شغّالة" : "—", className: r.on ? (side > 0 ? "up" : "down") : "" }),
+      el("td", { textContent: String(r.late.n) }), el("td", { textContent: pct(r.late.hit, 0).replace("+", "") }), el("td", { textContent: pct(r.base.hit, 0).replace("+", "") }),
+      el("td", { textContent: pct(r.late.m21, 1), className: tone(r.late.m21) }), el("td", { textContent: pct(r.late.m63, 1), className: tone(r.late.m63) }),
+      el("td", { textContent: `${pct(r.early.hit, 0).replace("+", "")} من ${r.early.n}` }), el("td", { textContent: r.held ? "ثبتت" : "فشلت", className: r.held ? "up" : "muted" })));
+  }
+  p.append(el("div", { style: "overflow:auto" }, t));
+  const failedSell = rows.filter((r) => r.s.side < 0 && !r.held);
+  if (failedSell.length) p.append(el("div", { className: "muted", textContent: `إشارات القمة اللي فشلت (${failedSell.length}) معناها إن تسلا بعد الصعود القوي كانت تكمل غالباً شهر زيادة: بعد «RSI فوق 75» من 2019 كان السهم أعلى بعد شهر في ${pct(1 - (rows.find((r) => r.s.id === "rsi75").late.hit || 0), 0).replace("+", "")} من المرات.` }));
+
+  // after a dip entry: how far the rebound usually goes, and how much it shakes first
+  const dd = SIGS.find((s) => s.id === "dd20"), ev = sigEvents(x, dd, "2019", "2100").filter((k) => k + 126 < n);
+  if (ev.length) {
+    let up = 0, down = 0; const mx = [], dm = [];
+    for (const k of ev) { let f = 0; for (let j = k + 1; j <= k + 126; j++) { if (!f && x.c[j] >= x.c[k] * 1.25) f = 1; if (!f && x.c[j] <= x.c[k] * 0.85) f = -1; } if (f > 0) up++; else if (f < 0) down++;
+      let m = 0, mk = k; for (let j = k + 1; j <= k + 126; j++) if (x.c[j] > m) { m = x.c[j]; mk = j; } mx.push(m / x.c[k] - 1); dm.push(mk - k); }
+    root.append(p, el("div", { className: "panel drv" }, el("h2", { textContent: "بعد الشراء على الكسر: وين البيع؟" }),
+      el("div", { className: "row3" },
+        card("أعلى صعود خلال 6 شهور (وسيط)", pct(quant(mx, 0.5), 0), `من سعر الكسر، بعد ${Math.round(quant(dm, 0.5))} جلسة تقريباً · ${ev.length} كسر من 2019`, { tone: "up" }),
+        card("وصل +25% قبل ما ينزل 15%", `${up} من ${ev.length}`, `ونزل 15% أول ${down} مرة. يعني الهزة قبل الصعود عادية`),
+        card("بيعك عند +25%", `${n2(planOf().entry * 1.25, 0)}`, `من دخول ${n2(planOf().entry, 0)} · وسيط أعلى صعود ${pct(quant(mx, 0.5), 0)}`))));
+  } else root.append(p);
+
+  // calendar
+  const cal = calendar(h), cp = el("div", { className: "panel drv" }, el("h2", { textContent: "كل شهرين بالسنة: كم نزل تحت إغلاق الشهر اللي قبله" }));
+  const ct = el("table", { className: "tbl" }, el("tr", {}, ...["الفترة", "2019 للحين: وسيط النزول", "نزل 12%+", "نزل 17%+", "صعد 30%+ خلال 3 شهور من القاع", "2011-2018: وسيط", "نزل 12%+"].map((v) => el("th", { textContent: v }))));
+  for (const r of cal) ct.append(el("tr", { className: r.m === 3 ? "itm" : "" }, el("td", { textContent: `${MONTHS[r.m - 1]}-${MONTHS[r.m % 12]}` }), el("td", { textContent: pct(r.late.med, 0), className: "down" }),
+    el("td", { textContent: `${r.late.d12} من ${r.late.n}` }), el("td", { textContent: `${r.late.d17} من ${r.late.n}` }), el("td", { textContent: `${r.late.r30} من ${r.late.rn}` }),
+    el("td", { textContent: pct(r.early.med, 0) }), el("td", { textContent: `${r.early.d12} من ${r.early.n}` })));
+  const ma = cal[2];
+  cp.append(el("div", { className: "verdict", textContent: `مارس-أبريل من 2019: وسيط النزول ${pct(ma.late.med, 0)} تحت إغلاق فبراير، ونزل 12% أو أكثر ${ma.late.d12} من ${ma.late.n}، وصعد 30% أو أكثر بعد القاع ${ma.late.r30} من ${ma.late.rn}. قبل 2019 ما كان النمط موجود (${ma.early.d12} من ${ma.early.n}).` }),
+    el("div", { style: "overflow:auto" }, ct), el("div", { className: "muted", textContent: "القاع = أقل إغلاق داخل الشهرين، مقارنة بآخر إغلاق قبلها." }));
+  root.append(cp);
+}
+
 // ------------------------------------------------------- funds and macro --
 // «الصناديق والفرص»: funds that made money in 2022-2026 with how each figure is verified, the
 // watched names around data centres with live prices and what would prove each wrong, and the
@@ -1029,7 +1154,7 @@ function paintFalls(a) {
   const d = histDays(h), price = (a && a.price) || h.c[h.c.length - 1], p = planOf();
   $("fallsAt").textContent = `${h.c.length.toLocaleString("en-US")} إغلاق يومي من ياهو (معدّل للتجزئة) من ${d[0]} إلى ${d[d.length - 1]}. الحساب على إغلاقات اليوم، مو أدنى سعر خلال اليوم.`;
   root.replaceChildren();
-  const L1 = p.entry || 370, L2 = L1 - 20;
+  const L1 = p.entry || 370, L2 = L1 - 20, L3 = Math.round(price * 0.83);   // L3: his March-April level, 17% under the price (under the end-of-February close once it's known)
 
   // ---- 1. his entry line
   const lb = levelBreaks(h, L1), closed = lb.filter((x) => !x.open);
@@ -1086,7 +1211,7 @@ function paintFalls(a) {
     el("div", { className: "row3" },
       card("عن القمة التاريخية", pct(price / ath - 1, 1), `${n2(ath)} في ${d[athI]}`, { tone: tone(price / ath - 1) }),
       card("عن أعلى إغلاق بآخر 3 شهور", pct(price / hi3 - 1, 1), `${n2(hi3)} · الكسر بالتعريف فوق عند ${n2(hi3 * 0.8, 0)}`),
-      card(`المسافة لـ${n2(L1, 0)} و${n2(L2, 0)}`, `${pct(L1 / price - 1, 1)} · ${pct(L2 / price - 1, 1)}`, `خط الرجعة السريعة: ${n2(L1 * 0.9, 0)} و${n2(L2 * 0.9, 0)}`)));
+      card(`المسافة لـ${n2(L1, 0)} و${n2(L2, 0)} و${n2(L3, 0)}`, `${pct(L1 / price - 1, 1)} · ${pct(L2 / price - 1, 1)} · ${pct(L3 / price - 1, 1)}`, `خط الرجعة السريعة: ${n2(L1 * 0.9, 0)} و${n2(L2 * 0.9, 0)} و${n2(L3 * 0.9, 0)} · ${n2(L3, 0)} = مستوى مارس-أبريل (17% تحت السعر الحين)`)));
   const lc = leapsChain(), o = a && a.opt;
   if (lc && o) {
     const rows = legRows(lc.ch, price, "C").filter((r) => r.ivc), T = yearsTo(lc.d);
@@ -1095,14 +1220,14 @@ function paintFalls(a) {
       const groups = [["كل الكسرات", sb], ["لو رجعة سريعة (ما قفل 10% تحت)", shallow], ["لو قفل 10% تحت", deep]];
       const t = el("table", { className: "tbl" }, el("tr", {}, el("th", { textContent: "دخول عند" }), el("th", { textContent: "بعد" }),
         ...groups.flatMap(([g, list]) => [el("th", { textContent: `السهم: ${g} (${list.length})` }), el("th", { textContent: "العقد" })]), el("th", { textContent: "المضاعف (كل الكسرات)" })));
-      for (const L of [L1, L2]) {
+      for (const L of [L1, L2, L3]) {
         const r = strikeFor(L), buy = C.bs(L, r.K, T, rate(), r.ivc, "C").price;
         const val = (sMove, n) => C.bs(L * (1 + sMove), r.K, Math.max(T - n / 252, 0), rate(), r.ivc, "C").price / buy - 1;
         FWD.slice(0, 4).forEach((n, k) => {
           const cells = [], meds = groups.map(([, list]) => quant(list.map((x) => x.f[k]), 0.5));
           meds.forEach((m) => { const g = m == null ? null : val(m, n); cells.push(el("td", { textContent: pct(m, 1), className: tone(m) }), el("td", { textContent: g == null ? "—" : pct(g, 0), className: tone(g) })); });
           const g0 = meds[0] == null ? null : val(meds[0], n), mult = C.multiple(g0, meds[0]);
-          t.append(el("tr", {}, el("td", { textContent: k ? "" : `${n2(L, 0)} (سترايك ${n2(r.K, 0)})` }), el("td", { textContent: FWDW[k] }), ...cells, el("td", { textContent: mult == null ? "—" : n2(mult, 2) + "x" })));
+          t.append(el("tr", {}, el("td", { textContent: k ? "" : `${n2(L, 0)}${L === L3 ? " مارس-أبريل" : ""} (سترايك ${n2(r.K, 0)})` }), el("td", { textContent: FWDW[k] }), ...cells, el("td", { textContent: mult == null ? "—" : n2(mult, 2) + "x" })));
         });
         for (const sMove of [0.25, 0.5]) { const g = val(sMove, 126);
           t.append(el("tr", {}, el("td"), el("td", { textContent: "6 شهور" }), el("td", { textContent: pct(sMove, 0), className: "up" }), el("td", { textContent: pct(g, 0), className: "up" }), el("td"), el("td"), el("td"), el("td"), el("td", { textContent: n2(C.multiple(g, sMove), 2) + "x" }))); }
@@ -1350,6 +1475,7 @@ function showTab(name) {
   if (name === "smart") paintSmart(analyze());
   if (name === "falls") paintFalls(analyze());
   if (name === "funds") paintFunds(analyze());
+  if (name === "signals") paintSignals(analyze());
 }
 for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => showTab(b.dataset.tab);
 $("refresh").onclick = () => tick(true);
