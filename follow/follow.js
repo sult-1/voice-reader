@@ -1,8 +1,9 @@
 // Plays a book of the voice reader's shelf over its real PDF pages: colours the spoken sentence and
 // scrolls with it. Shares the shelf, the place and the speed with the reader through the same storage
 // (IndexedDB "vr2", localStorage "vr2.books"); the PDFs are kept in a database of its own ("vrf").
-import { pageString, place, boxes, letterAt } from "./map.js?v=1.2";
-const VERSION = "1.2";
+import { pageString, place, boxes, letterAt } from "./map.js?v=1.3";
+import * as drive from "./drive.js?v=1.3";
+const VERSION = "1.3";
 const PDFJS = "./vendor/pdf.min.mjs", WORKER = new URL("./vendor/pdf.worker.min.mjs", import.meta.url).href;
 const SPEEDS = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3];
 const BASE = 1.55;      // the reader's own: its 1x plays the raw audio 1.55 times faster (index.html 2.2)
@@ -45,11 +46,13 @@ function placeOf(b) { const o = own()[b.id]; return o && (b.pos === o.pos || b.p
 // --------------------------------------------------------------- PDF --
 let pdfjs = null;
 async function lib() { if (!pdfjs) { pdfjs = await import(PDFJS); pdfjs.GlobalWorkerOptions.workerSrc = WORKER; } return pdfjs; }
-/** Opens a PDF from the phone's storage piece by piece, so a 140 MB book never sits in memory whole. */
-async function openPdf(blob) {
-  const L = await lib();
-  class R extends L.PDFDataRangeTransport { requestDataRange(a, z) { blob.slice(a, z).arrayBuffer().then((x) => this.onDataRange(a, new Uint8Array(x)), () => this.abort()); } }
-  const task = L.getDocument({ range: new R(blob.size, null), rangeChunkSize: 262144, disableAutoFetch: true, disableStream: true, isEvalSupported: false, verbosity: 0 });
+/** Opens a PDF piece by piece, from the phone's storage (a Blob) or straight from Drive ({id, size}), so a
+ *  140 MB book is never read whole. */
+async function openPdf(src) {
+  const L = await lib(); let on = true;
+  const read = src.id ? (a, z) => drive.bytes(src.id, a, z, () => on) : async (a, z) => new Uint8Array(await src.slice(a, z).arrayBuffer());
+  class R extends L.PDFDataRangeTransport { requestDataRange(a, z) { read(a, z).then((x) => { if (on) this.onDataRange(a, x); }, (e) => { if (on) { console.error(e); toast(e.message, 6000); } }); } abort() { on = false; } }
+  const task = L.getDocument({ range: new R(src.size, null), rangeChunkSize: 262144, disableAutoFetch: true, disableStream: true, isEvalSupported: false, verbosity: 0 });
   return task.promise;
 }
 const pagesOf = (r) => (r.pages && r.pages.length > 1 ? r.pages : null);
@@ -73,19 +76,24 @@ const stem = (n) => String(n || "").replace(/\.(pdf|vrbook)$/i, "").replace(/\s*
 const numOf = (t) => { const m = /^\s*(\d+)/.exec(t || ""); return m ? +m[1] : Infinity; };
 const pct = (b) => (b.len ? Math.min(100, Math.round(placeOf(b) / b.len * 100)) : 0);
 async function drawShelf() {
-  const B = shelf().sort((a, b) => numOf(a.title) - numOf(b.title) || a.title.localeCompare(b.title));
-  const have = new Map();
+  const B = shelf(), D = drive.known(), have = new Map();
   for (const k of await tx("vrf", "pdf", "readonly", (s) => s.getAllKeys())) {
     if (B.length && !B.some((b) => b.id === k)) { await pdfDel(k); continue; }   // removed from the reader's shelf: its PDF goes too
     have.set(k, (await pdfGet(k))?.blob.size || 0);
   }
-  $("list").innerHTML = B.map((b) => `<div class="bkrow"><button class="bk" data-id="${esc(b.id)}"><b>${esc(b.title)}</b><small>${ar(pct(b))}٪${b.dur ? " · " + hms(b.dur / BASE) : ""}</small>${have.has(b.id) ? '<small class="ok">الـPDF جاهز ✓</small>' : '<small class="no">+ اختر الـPDF</small>'}<span class="bar"><i style="width:${pct(b)}%"></i></span></button>${have.has(b.id) ? `<button class="x" data-del="${esc(b.id)}">احذف الـPDF<br>${mb(have.get(b.id))}</button>` : ""}</div>`).join("");
-  $("hint").textContent = B.length
+  // one list: the reader's shelf, and the Drive books that aren't on it
+  const mine = new Set(B.map((b) => stem(b.title))), dkey = new Set(D.map((d) => d.key)), drv = readJson("vrf.drv", {});
+  const all = [...B, ...D.filter((d) => !mine.has(d.key)).map((d) => ({ id: "d:" + d.key, title: d.title, dur: d.aud.size / 4000, len: 0, pos: 0, ...drv["d:" + d.key] }))]
+    .sort((a, b) => numOf(a.title) - numOf(b.title) || a.title.localeCompare(b.title));
+  const ready = (b) => have.has(b.id) || dkey.has(stem(b.title));
+  $("bDrive").classList.toggle("hide", !drive.on()); $("bDrive").textContent = D.length ? "↻ حدّث كتب Drive" : "افتح كتبي من Drive"; $("bDrive").classList.toggle("primary", !D.length); $("bAdd").classList.toggle("primary", !drive.on());
+  $("list").innerHTML = all.map((b) => `<div class="bkrow"><button class="bk" data-id="${esc(b.id)}"><b>${esc(b.title)}</b><small>${ar(pct(b))}٪${b.dur ? " · " + hms(b.dur / BASE) : ""}</small>${have.has(b.id) ? '<small class="ok">الـPDF على الجهاز</small>' : ready(b) ? '<small class="ok">من Drive</small>' : '<small class="no">+ اختر الـPDF</small>'}<span class="bar"><i style="width:${pct(b)}%"></i></span></button>${have.has(b.id) ? `<button class="x" data-del="${esc(b.id)}">احذف الـPDF<br>${mb(have.get(b.id))}</button>` : ""}</div>`).join("");
+  $("hint").textContent = D.length ? "اضغط أي كتاب ويفتح من Drive على طول. ما ينحفظ شي على الجهاز." : B.length
     ? "اضغط الكتاب، واختر ملفه من Drive (ملخص الكتب ثم الكتب النهائية). مرة وحدة لكل كتاب."
     : "ما فيه كتب على هذا الجهاز. اضغط الزر واختر ملف الصوت (.vrbook) وملف الـPDF لنفس الكتاب.";
   $("list").querySelectorAll("[data-id]").forEach((el) => el.onclick = () => {
     const id = el.dataset.id;
-    if (have.has(id)) return openBook(id);
+    if (ready(all.find((b) => b.id === id))) return openBook(id);
     want = id; $("fOne").click();
   });
   $("list").querySelectorAll("[data-del]").forEach((el) => el.onclick = async () => {
@@ -94,6 +102,12 @@ async function drawShelf() {
   });
 }
 let want = null;
+async function fetchList() {
+  if (drive.minutesLeft() < 1) return drive.signIn("list");
+  toast("أجيب قائمة كتبك من Drive…", 60000);
+  try { const n = (await drive.list(stem)).length; await drawShelf(); toast(n ? `${ar(n)} كتاب من Drive ✓` : "المجلد ما فيه كتب كاملة (صوت وPDF)", 3000); } catch (e) { console.error(e); toast(e.message, 9000); }
+}
+$("bDrive").onclick = fetchList;
 $("bAdd").onclick = () => $("fMany").click();
 $("fOne").onchange = async (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) await take([f], want); };
 $("fMany").onchange = async (e) => { const f = [...e.target.files]; e.target.value = ""; if (f.length) await take(f, null); };
@@ -151,17 +165,24 @@ const idxAt = (off) => bs(chunks, off, (c) => c[0]);
 const pageAt = (off) => bs(rec.pages, off, (x) => x);
 const say = (m) => { $("msg").textContent = m || ""; $("msg").classList.toggle("hide", !m); };
 
+let stream = null, pdfDrive = false;
 async function openBook(id) {
-  const me = ++opening, b = shelf().find((x) => x.id === id); if (!b) return drawShelf();
+  const me = ++opening, D = drive.known(), dk = id.startsWith("d:") ? D.find((x) => "d:" + x.key === id) : null;
+  const b = dk ? { id, title: dk.title, pos: 0, rate: 1, ...readJson("vrf.drv", {})[id], drive: true } : shelf().find((x) => x.id === id); if (!b) return drawShelf();
+  const p = dk ? null : await pdfGet(id), dp = dk || (!p && D.find((x) => x.key === stem(b.title))) || null;
+  if (dp && drive.minutesLeft() < 5) { toast("أفتح الكتاب…", 9000); return drive.signIn(id); }      // a short trip to Google and back here
   $("shelfView").classList.add("hide"); $("bookView").classList.remove("hide");
   if (history.state?.b !== id) history.pushState({ b: id }, "");
   $("title").textContent = b.title; $("pages").textContent = ""; say("أفتح الكتاب…");
   try {
-    const [r, p] = [await recGet(id), await pdfGet(id)];
-    if (!r) throw new Error("ملف الصوت انحذف من هذا الجهاز. أضفه مرة ثانية من ملف .vrbook");
-    if (!p) throw new Error("الـPDF مو موجود. ارجع واختره مرة ثانية");
-    const d = await openPdf(p.blob);
+    if (!p && !dp) throw new Error("الـPDF مو موجود. ارجع واختره مرة ثانية");
+    const [h, d] = await Promise.all([dk ? drive.head(dk.aud) : recGet(id).then((rec) => ({ rec })), openPdf(p ? p.blob : dp.pdf)]);
+    const r = h.rec;
     if (me !== opening) { d.loadingTask.destroy(); return; }
+    if (!r) throw new Error("ملف الصوت انحذف من هذا الجهاز. أضفه مرة ثانية من ملف .vrbook");
+    if (!pagesOf(r) || d.numPages !== r.pages.length) throw new Error("الـPDF اللي في Drive مو نفس نسخة الصوت");
+    stream?.close(); stream = dk ? await drive.audio(dk.aud, h.from) : null; pdfDrive = !p; readTo = -1;
+    if (dk) { b.len = r.text.length; b.dur = (dk.aud.size - h.from) / 4000; }
     book = b; rec = r; doc = d; info.clear(); drawn.clear(); following = true; $("back").classList.add("hide");
     const P = r.pairs; chunks = P.map((x, i) => [x[0], i + 1 < P.length ? P[i + 1][0] : r.text.length]);
     seen = b.pos || 0; const o = own()[id]; if (o && b.pos === o.pos) seen = o.seen;
@@ -169,17 +190,37 @@ async function openBook(id) {
     zoom = readJson("vrf.zoom", 1);
     await layout();
     if (me !== opening) return;
-    if (url) URL.revokeObjectURL(url);
-    seekingAudio = true; url = URL.createObjectURL(r.audio); AU.src = url;
-    const at = P[cur] ? P[cur][1] : 0;
-    AU.addEventListener("loadedmetadata", () => { try { AU.currentTime = at; } catch (e) { /* ignore */ } setTimeout(() => { seekingAudio = false; }, 1500); meta(); }, { once: true });
+    if (url) URL.revokeObjectURL(url); url = null;
+    if (!stream) url = URL.createObjectURL(r.audio);
+    setAudio(P[cur] ? P[cur][1] : 0); feed(true);
     setRate(b.rate || 1); say("");
     if ("mediaSession" in navigator) try { navigator.mediaSession.metadata = new MediaMetadata({ title: b.title, artist: "القارئ مع الـPDF" }); } catch (e) { /* ignore */ }
     await show(true); draw();
   } catch (x) { console.error(x); if (me === opening) say(x.message || "ما قدرت أفتح الكتاب"); }
 }
+function setAudio(at) {
+  seekingAudio = true; AU.src = stream ? stream.url : url;
+  AU.addEventListener("loadedmetadata", () => { try { AU.currentTime = at; } catch (e) { /* ignore */ } setTimeout(() => { seekingAudio = false; }, 1500); meta(); }, { once: true });
+}
+/** Drive books: keeps the next stretch ready, sound and pages. Ten minutes of listening usually; about an hour when
+ *  the hour's permission is nearly over, so the listening goes on until it's renewed. */
+let fedAt = 0, readTo = -1, reading = 0;
+async function feed(now) {
+  if (!book || (!stream && !pdfDrive) || (!now && Date.now() - fedAt < 5000)) return; fedAt = Date.now();
+  const left = drive.minutesLeft(), long = left < 15; if (left < 10) drive.silent();
+  if (left > 0) stream?.ahead(AU.currentTime, Math.min(80e6, (long ? 3600 : 600) * AU.playbackRate * 4000));
+  if (!pdfDrive || left <= 0) return;
+  const d = doc, me = ++reading, p0 = pageAt(chunks[cur][0]), z = Math.min(d.numPages - 1, p0 + (long ? 80 : 6));
+  if (readTo < p0 || readTo > p0 + 90) readTo = p0;
+  while (readTo < z && me === reading && doc === d) { const k = readTo + 1; try { const pg = await d.getPage(k + 1); await pg.getOperatorList(); if (!drawn.has(k)) pg.cleanup(); } catch (e) { return; } readTo = Math.max(readTo, k); }
+}
+drive.onNeeded((yes) => {
+  $("renew").classList.toggle("hide", !(yes && book)); if (yes) { drive.silent(); return; }
+  if (book && AU.error) { const at = rec.pairs[cur][1], go = playing; setAudio(at); setRate(book.rate || 1); if (go) AU.play().catch(() => {}); }
+});
+$("renew").onclick = () => { if (!drive.renew()) drive.signIn(book.id); };
 function closeBook() {
-  save(true); opening++; AU.pause(); AU.removeAttribute("src"); if (url) URL.revokeObjectURL(url); url = null;
+  save(true); opening++; AU.pause(); playing = false; AU.removeAttribute("src"); if (url) URL.revokeObjectURL(url); url = null; stream?.close(); stream = null; $("renew").classList.add("hide");
   for (const p of [...drawn.keys()]) drop(p);
   doc?.loadingTask.destroy(); doc = book = rec = null; info.clear(); $("pages").textContent = "";
   $("bookView").classList.add("hide"); $("shelfView").classList.remove("hide"); drawShelf();
@@ -192,7 +233,7 @@ async function layout() {
   // the factory's pages are all one size; another PDF's odd pages are corrected as they're read
   const vp = (await doc.getPage(1)).getViewport({ scale: 1 });
   let l = 44, r = 44, t = 44;
-  for (const p of [2, 3, Math.ceil(doc.numPages / 2)]) {
+  for (const p of pdfDrive ? [2, 3] : [2, 3, Math.ceil(doc.numPages / 2)]) {
     if (p > doc.numPages) continue;
     const pg = await doc.getPage(p), v = pg.getViewport({ scale: 1 });
     for (const x of (await pg.getTextContent()).items) if ((x.str || "").trim()) { l = Math.min(l, x.transform[4] - 10); r = Math.min(r, v.width - x.transform[4] - x.width - 10); t = Math.min(t, v.height - x.transform[5] - x.height - 8); }
@@ -363,6 +404,7 @@ function meta() {
 /** Changes only this book's place and speed, on the shelf as it is now. */
 function save(now) {
   if (!book || !chunks[cur]) return; const t = Date.now(); if (!now && t - lastSave < 2000) return; lastSave = t;
+  if (book.drive) { const D = readJson("vrf.drv", {}); D[book.id] = { pos: chunks[cur][0], rate: book.rate || 1, len: book.len, dur: book.dur }; writeJson("vrf.drv", D); return; }
   const pos = chunks[cur][0], B = shelf(), b = B.find((x) => x.id === book.id), o = own(); if (!b) return;
   o[book.id] = { pos, seen }; for (const k in o) if (!B.some((x) => x.id === k)) delete o[k];
   writeJson("vrf.pos", o);
@@ -376,16 +418,27 @@ function tick() {
   if (i !== cur) { cur = i; if (document.hidden) meta(); else show(); save(); } else if (!document.hidden) follow();
 }
 let tickT = 0;
-AU.ontimeupdate = () => { if (document.hidden) tick(); else meta(); };
-AU.onseeked = () => { seekingAudio = false; };
-AU.onplay = () => { playedAt = Date.now(); clearInterval(tickT); tickT = setInterval(tick, 100); icon(); awake(); };
-AU.onpause = () => { clearInterval(tickT); icon(); save(true); lock?.release?.().catch(() => {}); lock = null; };
+let playing = false;
+AU.ontimeupdate = () => { feed(); if (document.hidden) tick(); else meta(); };
+AU.onseeked = () => { seekingAudio = false; feed(true); };
+AU.onplay = () => { playing = true; playedAt = Date.now(); clearInterval(tickT); tickT = setInterval(tick, 100); icon(); awake(); };
+AU.onpause = () => { if (!AU.error) playing = false; clearInterval(tickT); icon(); save(true); lock?.release?.().catch(() => {}); lock = null; };
 AU.onended = () => toast("خلص الكتاب 🎉");
-AU.onerror = () => { if (book && AU.src) toast("ما قدر يشغّل الصوت. أضف ملف الصوت مرة ثانية", 6000); };
+let tries = 0;
+AU.onerror = () => {
+  if (!book || !AU.getAttribute("src")) return;
+  if (stream) {        // a read that failed on the way: pick it up from the same sentence
+    if (drive.minutesLeft() <= 0) return $("renew").classList.remove("hide");
+    if (++tries > 5) return toast("ما قدر يكمّل الصوت من Drive. تأكد من النت واضغط تشغيل", 8000);
+    const go = playing, id = book.id; return void setTimeout(() => { if (book?.id !== id) return; setAudio(rec.pairs[cur][1]); setRate(book.rate || 1); if (go) AU.play().catch(() => {}); }, 1500 * tries);
+  }
+  toast("ما قدر يشغّل الصوت. أضف ملف الصوت مرة ثانية", 6000);
+};
+AU.onplaying = () => { tries = 0; };
 function icon() { const on = !AU.paused; $("playIco").innerHTML = on ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>' : '<path d="M7 5v14l12-7z"/>'; $("bPlay").setAttribute("aria-label", on ? "إيقاف مؤقت" : "تشغيل"); }
 function seekTo(i) { if (!rec) return; cur = Math.max(0, Math.min(chunks.length - 1, i)); seekingAudio = true; try { AU.currentTime = rec.pairs[cur][1]; } catch (e) { seekingAudio = false; } show(); save(true); }
 function setRate(r) { book.rate = r; AU.playbackRate = AU.defaultPlaybackRate = r * BASE; $("bSpd").textContent = Math.round(r * 100) / 100 + "x"; }
-const toggle = () => { if (!book) return; if (AU.paused) { if (!following) comeBack(); AU.play().catch(() => toast("اضغط تشغيل مرة ثانية")); } else AU.pause(); };
+const toggle = () => { if (!book) return; if (AU.error) { tries = 0; setAudio(rec.pairs[cur][1]); setRate(book.rate || 1); } if (AU.paused) { if (!following) comeBack(); AU.play().catch(() => toast("اضغط تشغيل مرة ثانية")); } else AU.pause(); };
 $("bPlay").onclick = toggle;
 $("bPrev").onclick = () => { if (rec) seekTo(AU.currentTime - rec.pairs[cur][1] > 1.2 ? cur : cur - 1); };
 $("bNext").onclick = () => seekTo(cur + 1);
@@ -411,5 +464,10 @@ addEventListener("storage", (e) => {
   cur = i; seekingAudio = true; try { AU.currentTime = rec.pairs[cur][1]; } catch (x) { seekingAudio = false; } show();
 });
 
-history.replaceState(null, "");
-drawShelf().catch((e) => { console.error(e); $("list").textContent = "المتصفح ما سمح بالتخزين. جرّب بدون الوضع الخفي."; });
+const from = drive.back();
+if (from?.tab) document.body.innerHTML = '<p style="padding:40px;text-align:center">تجدد الإذن ✓ ارجع لتبويب الكتاب.</p>';
+else {
+  history.replaceState(null, "", location.pathname);
+  drawShelf().then(() => { if (from?.error) toast(from.error, 9000); else if (from?.go === "list") fetchList(); else if (from?.go) openBook(from.go); },
+    (e) => { console.error(e); $("list").textContent = "المتصفح ما سمح بالتخزين. جرّب بدون الوضع الخفي."; });
+}
