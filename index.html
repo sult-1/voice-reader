@@ -73,7 +73,7 @@ textarea{min-height:140px;resize:vertical;direction:ltr;text-align:left}
 </head>
 <body>
 <header class="top">
-  <h1>قارئي الصوتي <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.1</small></h1>
+  <h1>قارئي الصوتي <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.2</small></h1>
   <nav class="tabs" role="tablist">
     <button role="tab" id="tListen" aria-selected="true">🎧 استمع</button>
     <button role="tab" id="tConv" aria-selected="false">💻 حوّل كتاب</button>
@@ -199,6 +199,9 @@ $('tListen').onclick=()=>tab('listen');$('tConv').onclick=()=>tab('conv');
 /* ================= LISTEN ================= */
 const AU=new Audio();AU.preload='auto';AU.preservesPitch=true;AU.mozPreservesPitch=true;AU.webkitPreservesPitch=true;
 const SPEEDS=[1,1.25,1.5,1.75,2,2.25,2.5,2.75,3];
+// 2.2 (his ask, Dec 24): 1x = a person reading aloud, ~180 words a minute. The voice itself reads ~116 a minute
+// (36 of his finished books, words over audio length), so every label plays 1.55 times faster than the raw audio
+const BASE=1.55;
 let seekingAudio=false,book=null,rec=null,chunks=[],pages=[0],cur=0,shown=-1,url=null,lastSave=0,pendingT=null;
 const pct=b=>b.len?Math.min(100,Math.round(b.pos/b.len*100)):0;
 function bs(arr,v,get){let lo=0,hi=arr.length-1,a=0;while(lo<=hi){const m=(lo+hi)>>1;if(get(arr[m])<=v){a=m;lo=m+1}else hi=m-1}return a}
@@ -208,7 +211,7 @@ const pageOf=off=>bs(pages,off,x=>x);
 function autoPages(t){const p=[0];let x=CPP;while(x<t.length){const s=t.indexOf(' ',x);if(s<0)break;p.push(s+1);x=s+CPP}return p}
 
 function drawShelf(){const s=$('shelf');
-  s.innerHTML=books.slice().sort((a,b)=>numOfTitle(a.title)-numOfTitle(b.title)||(numOfTitle(a.title)<Infinity?a.title.localeCompare(b.title):b.updated-a.updated)).map(b=>`<button class="slot${book&&b.id===book.id?' on':''}" data-id="${b.id}"><b>${esc(b.title)}</b><small>${pct(b)}٪${b.dur?' · '+hms(b.dur):''}</small><span class="bar"><i style="width:${pct(b)}%"></i></span></button>`).join('')
+  s.innerHTML=books.slice().sort((a,b)=>numOfTitle(a.title)-numOfTitle(b.title)||(numOfTitle(a.title)<Infinity?a.title.localeCompare(b.title):b.updated-a.updated)).map(b=>`<button class="slot${book&&b.id===book.id?' on':''}" data-id="${b.id}"><b>${esc(b.title)}</b><small>${pct(b)}٪${b.dur?' · '+hms(b.dur/BASE):''}</small><span class="bar"><i style="width:${pct(b)}%"></i></span></button>`).join('')
    +(books.length&&books.length<MAX?`<button class="slot add" id="sAdd">+ افتح كتاب صوتي<br><small>${ar(books.length)} من ${ar(MAX)}</small></button>`:'');
   s.querySelectorAll('[data-id]').forEach(el=>el.onclick=()=>openBook(el.dataset.id));
   if($('sAdd'))$('sAdd').onclick=()=>$('fOpen').click();
@@ -240,7 +243,7 @@ async function openBook(id){if(book&&book.id===id){tab('listen');return}if(book)
   cur=idxAt(b.pos||0);
   seekingAudio=true;if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(r.audio);AU.src=url;
   const start=P[cur]?P[cur][1]:0;AU.addEventListener('loadedmetadata',()=>{try{AU.currentTime=start}catch(e){}setTimeout(()=>{seekingAudio=false},1500);if(AU.duration&&isFinite(AU.duration)){b.dur=AU.duration;persist();drawShelf();showMeta()}},{once:true});
-  AU.playbackRate=b.rate||1;AU.defaultPlaybackRate=b.rate||1;
+  AU.playbackRate=(b.rate||1)*BASE;AU.defaultPlaybackRate=(b.rate||1)*BASE;
   $('rTitle').textContent=b.title;$('reader').classList.remove('hide');
   drawShelf();render();showRate();setPlayIco();tab('listen');
   if('mediaSession' in navigator){try{navigator.mediaSession.metadata=new MediaMetadata({title:b.title,artist:'قارئي الصوتي'})}catch(e){}}}
@@ -276,7 +279,7 @@ $('bPrev').onclick=()=>{const back=AU.currentTime-rec.pairs[cur][1]>1.2?cur:cur-
 $('bNext').onclick=()=>seekTo(cur+1);
 function showRate(){const r=book?book.rate||1:1;$('bSpd').textContent=(Math.round(r*100)/100)+'x'}
 $('bSpd').onclick=()=>{if(!book)return;const r=book.rate||1;const k=SPEEDS.findIndex(x=>x>r+0.01);const n=k<0?SPEEDS[0]:SPEEDS[k];
-  book.rate=n;AU.playbackRate=n;AU.defaultPlaybackRate=n;persist();showRate();showMeta()};
+  book.rate=n;AU.playbackRate=n*BASE;AU.defaultPlaybackRate=n*BASE;persist();showRate();showMeta()};
 let seeking=false;
 $('seek').oninput=()=>{seeking=true;if(!book)return;const off=Math.round(book.len*$('seek').value/1000);$('sNow').textContent=Math.round($('seek').value/10)+'٪';$('sPage').textContent='ص '+ar(pageOf(off)+1)};
 $('seek').onchange=()=>{seeking=false;if(!book)return;seekTo(idxAt(Math.round(book.len*$('seek').value/1000)))};
