@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=2.8";
-import * as S from "./sources.js?v=2.8";
+import * as C from "./calc.js?v=2.9";
+import * as S from "./sources.js?v=2.9";
 
-const VERSION = "2.8", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "2.9", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=2.8")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=2.9")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -157,7 +157,14 @@ const jobs = {
     box(s).opt = { dates: head.dates, quote: head.quote, chains, at: Date.now() };
   } },
   hist: { every: () => 6 * HOUR, run: async (s) => { box(s).hist = Object.assign(await S.history(get, s), { at: Date.now() }); await kv("hist:" + s, box(s).hist).catch(() => {}); } },
-  priced: { every: () => 30 * MIN, run: async () => { await loadPriced(true); await loadSmart(true); } },   // research file from the site
+  watch: { every: () => (live() ? 10 * MIN : HOUR), run: async () => {
+    for (const t of WATCH) {
+      try { const c = await S.chart(get, t, "1y", "1wk"); const cl = c.c.filter(Number.isFinite); wk[t] = { t: c.t, c: c.c, price: c.meta.regularMarketPrice ?? cl[cl.length - 1], hi: c.meta.fiftyTwoWeekHigh ?? Math.max(...cl), at: Date.now() }; }
+      catch (e) { /* keep the last copy */ }
+      await sleep(150);
+    }
+  } },
+  priced: { every: () => 30 * MIN, run: async () => { await loadPriced(true); await loadSmart(true); await loadFunds(true); } },   // research file from the site
   finviz: { every: () => HOUR, run: async (s) => { box(s).fv = { v: await S.finviz(get, s), at: Date.now() }; mergeSmart(s); } },
   news: { every: () => 15 * MIN, run: async (s) => {
     const words = { TSLA: "Tesla OR TSLA OR Musk" }[s] || s;
@@ -166,7 +173,7 @@ const jobs = {
     if (r.errs.length) throw new Error(r.errs.join("، ") + " ما ردّت");
   } },
 };
-const NAMES = { hist: "التاريخ الكامل (ياهو)", priced: "وش مسعّر السوق", intra: "السعر اللحظي (ياهو)", daily: "التاريخ اليومي (ياهو)", market: "السوق (ياهو)", options: "سلسلة الأوبشنز (ياهو)", finviz: "فينفيز", news: "الأخبار" };
+const NAMES = { watch: "الصناديق والفرص (ياهو)", hist: "التاريخ الكامل (ياهو)", priced: "وش مسعّر السوق", intra: "السعر اللحظي (ياهو)", daily: "التاريخ اليومي (ياهو)", market: "السوق (ياهو)", options: "سلسلة الأوبشنز (ياهو)", finviz: "فينفيز", news: "الأخبار" };
 const lastTry = {};
 let busy = false;
 async function tick(force) {
@@ -339,6 +346,7 @@ function paint() {
   if ($("tab-priced").classList.contains("on")) paintPriced(a);
   if ($("tab-smart").classList.contains("on")) paintSmart(a);
   if ($("tab-falls").classList.contains("on")) paintFalls(a);
+  if ($("tab-funds").classList.contains("on")) paintFunds(a);
   if ($("tab-calc").classList.contains("on")) paintCalcChoices(a, true);
 }
 const SES = { regular: "السوق مفتوح", pre: "قبل الافتتاح", post: "بعد الإغلاق", closed: "السوق مقفل" };
@@ -603,6 +611,8 @@ function paintPlan(a) {
   const cards = [card("المسافة عن " + n2(p.entry, 0), a.price <= p.entry ? "وصل ✓" : `${pct(dist, 1).replace("+", "")} فوق`,
       a.price <= p.entry ? `السعر ${n2(a.price)} تحت مستوى دخولك` : `يحتاج نزول ${n2(a.price - p.entry)}$${atrPct ? ` · حوالي ${n2(dist / atrPct, 1)} أيام من الحركة المعتادة (ATR)` : ""}`, { tone: a.price <= p.entry ? "up" : "" })];
   if (o && o.leapsIV) cards.push(card("IV عقود LEAPS الحين", pct(o.leapsIV, 1).replace("+", ""), "كنت تبي تدخل لما ينزل لحدود 40-43% · IV أعلى = العقد أغلى", { tone: o.leapsIV <= 0.43 ? "up" : "" }));
+  const ne = nasdaqToEntry(a.price, p.entry);
+  if (ne && a.price > p.entry) cards.push(card(`نزول ناسداك اللي يوصل ${n2(p.entry, 0)} (تقدير)`, pct(ne.ndx, 1), `حساسية تسلا لناسداك آخر ${ne.n} أسبوع ${n2(ne.beta, 2)} · لو ما فيه خبر خاص بتسلا`));
   box_.append(el("div", { className: "row3 grid", style: "margin-top:8px" }, ...cards));
   if (!lc) { box_.append(el("div", { className: "muted", textContent: "سلسلة الأوبشنز لسه ما وصلت." })); return; }
   const rows = legRows(lc.ch, a.price, "C").filter((r) => r.ivc);
@@ -884,6 +894,80 @@ $("tDel").onclick = () => {
   mine.tickers = mine.tickers.filter((t) => t !== sym); sym = mine.tickers[0]; saveMine(); paintTickers(); loadCache().then(paintAll);
 };
 $("rate").onchange = () => { mine.settings.rate = +$("rate").value || 4; saveMine(); paint(); };
+
+// ------------------------------------------------------- funds and macro --
+// «الصناديق والفرص»: funds that made money in 2022-2026 with how each figure is verified, the
+// watched names around data centres with live prices and what would prove each wrong, and the
+// macro drivers with their measured effect on Tesla plus this week's live move. Research in funds.json.
+let funds = null, fundsAt = 0;
+async function loadFunds(force) {
+  if (funds && !force && Date.now() - fundsAt < 30 * MIN) return funds;
+  try { const r = await fetch("funds.json?t=" + Date.now(), { cache: "no-store" }); if (r.ok) { funds = await r.json(); fundsAt = Date.now(); } } catch (e) { /* keep the last copy */ }
+  return funds;
+}
+const WATCH = ["TSLA", "QQQ", "HYG", "DX-Y.NYB", "NVDA", "AVGO", "VRT", "^TNX", "CL=F"];
+const wk = {};   // weekly bars for a year, per ticker
+function wkMove(t) { const w = wk[t]; if (!w || w.c.length < 2) return null; const c = w.c.filter(Number.isFinite); const last = w.price ?? c[c.length - 1], prev = c[c.length - 2]; return t === "^TNX" ? last - prev : last / prev - 1; }
+// Tesla's weekly sensitivity to the Nasdaq 100 over the last 52 weeks
+function nasdaqBeta() {
+  const a = wk.TSLA, b = wk.QQQ; if (!a || !b) return null;
+  const mb = new Map(b.t.map((x, i) => [x, b.c[i]])), ra = [], rb = [];
+  for (let i = 1; i < a.t.length; i++) { const q0 = mb.get(a.t[i - 1]), q1 = mb.get(a.t[i]); if (Number.isFinite(a.c[i]) && Number.isFinite(a.c[i - 1]) && q0 && q1) { ra.push(a.c[i] / a.c[i - 1] - 1); rb.push(q1 / q0 - 1); } }
+  const n = Math.min(ra.length, 52); if (n < 20) return null;
+  const x = rb.slice(-n), y = ra.slice(-n), mx = x.reduce((s, v) => s + v, 0) / n, my = y.reduce((s, v) => s + v, 0) / n;
+  let cov = 0, vx = 0, vy = 0; for (let i = 0; i < n; i++) { cov += (x[i] - mx) * (y[i] - my); vx += (x[i] - mx) ** 2; vy += (y[i] - my) ** 2; }
+  return { beta: cov / vx, r2: cov * cov / (vx * vy), n };
+}
+function nasdaqToEntry(price, L) { const b = nasdaqBeta(); if (!b || !price || !L) return null; const need = L / price - 1; return { need, ndx: need / b.beta, beta: b.beta, n: b.n }; }
+
+function paintFunds(a) {
+  const root = $("fundsBox"); if (!root) return;
+  if (!funds) { $("fundsAt").textContent = "أجيب البحث…"; loadFunds().then(() => funds && paintFunds(analyze())); return; }
+  $("fundsAt").textContent = `آخر تحديث للبحث: ${funds.updated}. الأسعار والحركة الأسبوعية حية من ياهو. العوائد المكتوب جنبها «صحافة» منقولة ومو مدققة.`;
+  root.replaceChildren();
+  const price = a && a.price, p = planOf();
+
+  // ---- macro
+  const m = el("div", { className: "panel drv" }, el("h2", { textContent: "العوامل الكلية: وش يحرك تسلا فعلاً" }));
+  const ne = nasdaqToEntry(price, p.entry);
+  if (ne) m.append(el("div", { className: "verdict", textContent: `عشان توصل ${n2(p.entry, 0)} تحتاج تسلا ${pct(ne.need, 1)}، يعني نزول ناسداك حوالي ${pct(ne.ndx, 1)} (تقدير بحساسية آخر ${ne.n} أسبوع ${n2(ne.beta, 2)}، لو ما فيه خبر خاص بتسلا).` }));
+  const t = el("table", { className: "tbl" }, el("tr", {}, ...["العامل", "هالأسبوع", "حد الإنذار", "لما يوصله: تسلا بالمتوسط", "نزلت كم مرة", "حساسية 5 سنين", "يفسر", "الحكم"].map((x) => el("th", { textContent: x }))));
+  for (const x of funds.macro) {
+    const mv = wkMove(x.t), hit = x.alert != null && mv != null && (x.dir < 0 ? mv * 100 <= x.alert : mv * 100 >= x.alert);
+    t.append(el("tr", { className: hit ? "itm" : "" }, el("td", { textContent: x.name }),
+      el("td", { textContent: mv == null ? "—" : x.t === "^TNX" ? `${mv > 0 ? "+" : ""}${n2(mv * 100, 0)} نقطة` : pct(mv, 1), className: tone(x.t === "DX-Y.NYB" ? -mv : mv) }),
+      el("td", { textContent: x.alert != null ? `أسبوع ${x.alert > 0 ? "+" : ""}${x.alert}%` : "—" }),
+      el("td", { textContent: x.avg != null ? `${pct(x.avg / 100, 1)} (${x.n} مرة)` : (x.alertTxt || "—"), className: x.avg != null ? "down" : "" }),
+      el("td", { textContent: x.down != null ? x.down + "%" : "—" }), el("td", { textContent: x.beta5 != null ? n2(x.beta5, 2) : "صفر" }),
+      el("td", { textContent: pct(x.r2, 0).replace("+", "") }), el("td", { textContent: hit ? "وصل حد الإنذار هالأسبوع · " + x.verdict : x.verdict })));
+  }
+  m.append(el("div", { style: "overflow:auto" }, t), el("div", { className: "muted", textContent: funds.macroNote + " «يفسر» = كم من حركة تسلا الأسبوعية يشرحها العامل لحاله. الصف الملون وصل حده هالأسبوع." }));
+
+  // ---- watched names
+  const w = el("div", { className: "panel drv" }, el("h2", { textContent: "الفرص المراقبة (التركيز يبقى على تسلا)" }));
+  const cards = funds.watch.map((x) => {
+    const q = wk[x.t], pr = q && q.price, hi = q && q.hi;
+    const alertTxt = x.alerts.length && pr ? x.alerts.map((v) => `${n2(v, 0)} (${pct(v / pr - 1, 0)})`).join(" · ") : "";
+    return card(`${x.name} ${x.t}`, pr ? n2(pr) : "—", `${hi && pr ? `${pct(pr / hi - 1, 0)} عن أعلى سنة · ` : ""}${alertTxt ? "التنبيه " + alertTxt + " · " : ""}${x.why}. يبطل لو: ${x.wrongIf}. لتسلا: ${x.tsla}`);
+  });
+  w.append(el("div", { className: "row3" }, ...cards));
+  if (funds.nvda54) {
+    const tt = el("table", { className: "tbl" }, el("tr", {}, ...["إنفيديا نزلت 54% من قمتها في", "أعلى ارتداد خلال 4 شهور", "أسوأ نزول خلال 4 شهور", "بعد 4 شهور", "بعد سنة"].map((x) => el("th", { textContent: x }))));
+    for (const x of funds.nvda54) tt.append(el("tr", {}, el("td", { textContent: x.d }), ...[x.best, x.worst, x.m4, x.y1].map((v) => el("td", { textContent: pct(v / 100, 0), className: tone(v) }))));
+    w.append(el("h3", { textContent: "إنفيديا عند مستوى 110 (54% تحت القمة) تاريخياً" }), el("div", { style: "overflow:auto" }, tt),
+      el("div", { className: "muted", textContent: `الارتداد جا 5 من 5 خلال 4 شهور، واللي ما باع فيه كان خسران 3 من 5 بعد 4 شهور. أسلوبك (تبيع في الارتداد) هو اللي نفع هنا.` }));
+  }
+
+  // ---- funds
+  const f = el("div", { className: "panel drv" }, el("h2", { textContent: "صناديق ربحت آخر سنين (عائد كل سنة %)" }));
+  const ft = el("table", { className: "tbl" }, el("tr", {}, ...["الصندوق", ...funds.years, "التوثيق", "تقدر تدخله؟", "في تسلا"].map((x) => el("th", { textContent: x }))));
+  const row = (x, cls) => el("tr", { className: cls || "" }, el("td", { textContent: x.name }), ...x.r.map((v, i) => el("td", { textContent: v == null ? "—" : (v > 0 ? "+" : "") + n2(v, 1) + (i === x.r.length - 1 && x.to ? ` (${x.to})` : ""), className: tone(v) })),
+    el("td", { textContent: x.ver || "سعر بورصة" }), el("td", { textContent: x.open || "" }), el("td", { textContent: x.tsla || "", className: x.side ? tone(x.side) : "" }));
+  for (const x of funds.funds) ft.append(row(x));
+  for (const x of funds.bench) ft.append(row(x, "itm"));
+  f.append(el("div", { style: "overflow:auto" }, ft), el("div", { className: "muted", textContent: `${funds.since2022} ${funds.lesson} الإفصاح الجاي ${funds.next13F}.` }));
+  root.append(m, w, f);
+}
 
 // ------------------------------------------------------------------ falls --
 // «تاريخ النزلات»: his claim tested on every daily close Yahoo has. When the stock breaks a level
@@ -1265,6 +1349,7 @@ function showTab(name) {
   if (name === "priced") paintPriced(analyze());
   if (name === "smart") paintSmart(analyze());
   if (name === "falls") paintFalls(analyze());
+  if (name === "funds") paintFunds(analyze());
 }
 for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => showTab(b.dataset.tab);
 $("refresh").onclick = () => tick(true);
@@ -1283,7 +1368,7 @@ function paintAll() { paintTickers(); paint(); paintMine(); paintArticles(); $("
   sym = mine.tickers.includes(sym) ? sym : mine.tickers[0];
   await loadCache();
   await loadPriced();
-  loadSmart();
+  loadSmart(); loadFunds();
   mergeSmart(sym);
   await paintFolder();
   paintAll();

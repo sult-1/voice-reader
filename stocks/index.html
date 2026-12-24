@@ -64,7 +64,7 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 </head>
 <body>
 <div class="top">
-  <h1>لوحة الأسهم <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.8</small></h1>
+  <h1>لوحة الأسهم <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.9</small></h1>
   <div class="row" style="margin:0">
     <select id="ticker" aria-label="السهم"></select>
     <button id="refresh" title="يجيب كل شي من جديد الحين">↻ حدّث البيانات</button>
@@ -85,6 +85,7 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <button data-tab="priced">وش مسعّر السوق</button>
     <button data-tab="smart">الفلوس الذكية</button>
     <button data-tab="falls">تاريخ النزلات</button>
+    <button data-tab="funds">الصناديق والفرص</button>
     <button data-tab="options">الأوبشنز</button>
     <button data-tab="calc">حاسبة المضاعف</button>
     <button data-tab="mine">بصمتي</button>
@@ -119,6 +120,13 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <div class="muted">كل نزلة وكسر بتاريخ السهم كله: كم جلس تحت، كم نزل زيادة قبل يرجع، وكم صعد بعد شهر وشهرين وستة. أي نقطة ضد رأيك هنا لها أرقام محسوبة، ولو الأرقام معك تنقال بوضوح.</div>
       <div id="fallsAt" class="muted"></div></div>
     <div id="falls" class="drv"></div>
+  </section>
+
+  <section class="tab" id="tab-funds">
+    <div class="panel"><h2>الصناديق والفرص والعوامل الكلية</h2>
+      <div class="muted">وش يحرك تسلا من الاقتصاد الكلي بالأرقام، والفرص اللي نراقبها حوالين مراكز البيانات، والصناديق اللي ربحت آخر سنين ووش سوت في تسلا.</div>
+      <div id="fundsAt" class="muted"></div></div>
+    <div id="fundsBox" class="drv"></div>
   </section>
 
   <section class="tab" id="tab-options">
@@ -185,6 +193,6 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="panel muted">اللوحة تقرأ بس. ما تشتري ولا تبيع ولا تعدّل أي أمر في أي موقع.</div>
   </section>
 </div>
-<script type="module" src="app.js?v=2.8"></script>
+<script type="module" src="app.js?v=2.9"></script>
 </body>
 </html>
