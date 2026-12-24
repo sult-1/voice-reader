@@ -73,11 +73,12 @@ textarea{min-height:140px;resize:vertical;direction:ltr;text-align:left}
 </head>
 <body>
 <header class="top">
-  <h1>قارئي الصوتي <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.2</small></h1>
+  <h1>قارئي الصوتي <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.3</small></h1>
   <nav class="tabs" role="tablist">
     <button role="tab" id="tListen" aria-selected="true">🎧 استمع</button>
     <button role="tab" id="tConv" aria-selected="false">💻 حوّل كتاب</button>
   </nav>
+  <a href="follow/" style="color:var(--acc);font-weight:600;text-decoration:none">📄 مع الـPDF</a>
   <a href="summarizer/" style="color:var(--acc);font-weight:600;text-decoration:none">📚 ملخّص الكتب</a>
 </header>
 
@@ -292,6 +293,8 @@ if('mediaSession' in navigator){const ms=navigator.mediaSession;try{
   ms.setActionHandler('previoustrack',()=>$('bPrev').click());ms.setActionHandler('nexttrack',()=>$('bNext').click());
   ms.setActionHandler('seekbackward',()=>{AU.currentTime=Math.max(0,AU.currentTime-10)});ms.setActionHandler('seekforward',()=>{AU.currentTime+=10})}catch(e){}}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)save(true)});addEventListener('pagehide',()=>save(true));
+/* back here from the PDF page (follow/): the place may have moved there, so read it again */
+addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
 document.addEventListener('keydown',e=>{if(e.target.closest('input,textarea')||$('vListen').classList.contains('hide')||!book)return;if(e.code==='Space'){e.preventDefault();$('bPlay').click()}else if(e.key==='ArrowLeft')$('bNext').click();else if(e.key==='ArrowRight')$('bPrev').click()});
 
 /* ================= CONVERT ================= */
