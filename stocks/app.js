@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=2.4";
-import * as S from "./sources.js?v=2.4";
+import * as C from "./calc.js?v=2.5";
+import * as S from "./sources.js?v=2.5";
 
-const VERSION = "2.4", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "2.5", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=2.4")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=2.5")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
