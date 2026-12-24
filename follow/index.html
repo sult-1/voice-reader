@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>القارئ مع الـPDF</title>
 <meta name="theme-color" content="#8c1c3a">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png">
 <style>
 /* A page of its own beside the voice reader (../index.html): it plays the same shelf's audio over the
    book's real PDF pages. Nothing here is loaded by the reader or the factory, and nothing of theirs by it. */
@@ -39,7 +40,6 @@ h1{font-size:21px;margin:0}h1 small{font-size:12px;font-weight:400;color:var(--m
 .pg .hl.gap{background:#fff3c4}
 .pg .hl.near{background:none;border-inline-start:4px solid #8c1c3a;mix-blend-mode:normal}
 #back{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);box-shadow:0 4px 18px rgb(0 0 0/.3);border-radius:24px;z-index:3;white-space:nowrap}
-#renew{position:absolute;top:10px;left:50%;transform:translateX(-50%);box-shadow:0 4px 18px rgb(0 0 0/.3);border-radius:24px;z-index:3;white-space:nowrap}
 #msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;background:var(--bg);z-index:2}
 .player{border-top:1px solid var(--line);padding:4px max(3vw,10px) calc(6px + env(safe-area-inset-bottom));background:var(--bg)}
 .seek{display:flex;align-items:center;gap:10px;max-width:640px;margin:0 auto;font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
@@ -59,12 +59,10 @@ h1{font-size:21px;margin:0}h1 small{font-size:12px;font-weight:400;color:var(--m
 <div id="shelfView"><div>
   <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><h1>القارئ مع الـPDF <small id="ver"></small></h1>
     <a href="../" style="color:var(--acc);font-weight:600;text-decoration:none">🎧 القارئ الصوتي</a></div>
-  <p class="muted" style="margin:0">يشغّل صوت الكتاب فوق صفحات الـPDF، ويلوّن الجملة وينزل معها.</p>
+  <button class="primary" id="bAdd" style="min-height:58px;font-size:18px">افتح كتاب</button>
+  <p class="muted" id="hint" style="margin:0;font-size:14px;overflow-wrap:anywhere"></p>
   <div id="list" style="display:flex;flex-direction:column;gap:8px"></div>
-  <button class="primary hide" id="bDrive" style="min-height:54px"></button>
-  <button class="primary" id="bAdd" style="min-height:54px">+ أضف ملفات (PDF أو ‎.vrbook)</button>
-  <p class="muted" id="hint" style="margin:0;font-size:14px"></p>
-  <input type="file" id="fMany" multiple hidden><input type="file" id="fOne" accept="application/pdf" hidden>
+  <input type="file" id="fMany" multiple hidden><input type="file" id="fPdf" accept="application/pdf" hidden>
 </div></div>
 
 <div id="bookView" class="hide">
@@ -72,7 +70,6 @@ h1{font-size:21px;margin:0}h1 small{font-size:12px;font-weight:400;color:var(--m
     <button id="bOut" aria-label="تصغير الصفحة">−</button><button id="bIn" aria-label="تكبير الصفحة">+</button></header>
   <div class="docwrap"><div id="doc" tabindex="0" aria-label="صفحات الكتاب"><div id="pages"></div></div>
     <div id="msg" class="hide" role="status"></div>
-    <button id="renew" class="hide">🔑 انتهى إذن Drive. اضغط وجدّده</button>
     <button id="back" class="primary hide">↧ ارجع لمكان الصوت</button></div>
   <div class="player" role="region" aria-label="التشغيل">
     <div class="seek"><span id="sNow">0٪</span><input type="range" id="seek" min="0" max="1000" value="0" aria-label="مكانك في الكتاب"><span id="sPage"></span></div>
@@ -88,7 +85,7 @@ h1{font-size:21px;margin:0}h1 small{font-size:12px;font-weight:400;color:var(--m
   </div>
 </div>
 <script type="module">
-import("./follow.js?v=1.4").catch((e)=>{console.error(e);document.getElementById("list").textContent="ما قدرت أحمّل الصفحة. تأكد من الإنترنت وحدّثها مرة ثانية."});
+import("./follow.js?v=1.5").catch((e)=>{console.error(e);document.getElementById("list").textContent="ما قدرت أحمّل الصفحة. تأكد من الإنترنت وحدّثها مرة ثانية."});
 </script>
 </body>
 </html>

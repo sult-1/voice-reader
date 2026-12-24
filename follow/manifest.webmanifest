@@ -1,0 +1,7 @@
+{
+  "name": "القارئ مع الـPDF", "short_name": "القارئ مع PDF", "lang": "ar", "dir": "rtl",
+  "id": "/voice-reader/follow/", "start_url": "./", "scope": "./", "display": "standalone",
+  "background_color": "#ffffff", "theme_color": "#8c1c3a",
+  "icons": [{ "src": "icon-192.png", "sizes": "192x192", "type": "image/png" }, { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }],
+  "share_target": { "action": "./share", "method": "POST", "enctype": "multipart/form-data", "params": { "files": [{ "name": "f", "accept": ["application/pdf", ".pdf", "application/octet-stream", ".vrbook"] }] } }
+}
