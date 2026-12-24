@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=2.3";
-import * as S from "./sources.js?v=2.3";
+import * as C from "./calc.js?v=2.4";
+import * as S from "./sources.js?v=2.4";
 
-const VERSION = "2.3", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "2.4", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=2.3")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=2.4")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -156,6 +156,7 @@ const jobs = {
     for (const d of head.dates) { chains[d] = await S.optionChain(get, s, d); await sleep(250); }
     box(s).opt = { dates: head.dates, quote: head.quote, chains, at: Date.now() };
   } },
+  hist: { every: () => 6 * HOUR, run: async (s) => { box(s).hist = Object.assign(await S.history(get, s), { at: Date.now() }); await kv("hist:" + s, box(s).hist).catch(() => {}); } },
   priced: { every: () => 30 * MIN, run: async () => { await loadPriced(true); await loadSmart(true); } },   // research file from the site
   finviz: { every: () => HOUR, run: async (s) => { box(s).fv = { v: await S.finviz(get, s), at: Date.now() }; mergeSmart(s); } },
   news: { every: () => 15 * MIN, run: async (s) => {
@@ -165,7 +166,7 @@ const jobs = {
     if (r.errs.length) throw new Error(r.errs.join("، ") + " ما ردّت");
   } },
 };
-const NAMES = { priced: "وش مسعّر السوق", intra: "السعر اللحظي (ياهو)", daily: "التاريخ اليومي (ياهو)", market: "السوق (ياهو)", options: "سلسلة الأوبشنز (ياهو)", finviz: "فينفيز", news: "الأخبار" };
+const NAMES = { hist: "التاريخ الكامل (ياهو)", priced: "وش مسعّر السوق", intra: "السعر اللحظي (ياهو)", daily: "التاريخ اليومي (ياهو)", market: "السوق (ياهو)", options: "سلسلة الأوبشنز (ياهو)", finviz: "فينفيز", news: "الأخبار" };
 const lastTry = {};
 let busy = false;
 async function tick(force) {
@@ -337,6 +338,7 @@ function paint() {
   paintHead(a); paintPlan(a); paintBoard(a); paintMarket(); paintOptions(a); paintFails(); paintNews();
   if ($("tab-priced").classList.contains("on")) paintPriced(a);
   if ($("tab-smart").classList.contains("on")) paintSmart(a);
+  if ($("tab-falls").classList.contains("on")) paintFalls(a);
   if ($("tab-calc").classList.contains("on")) paintCalcChoices(a, true);
 }
 const SES = { regular: "السوق مفتوح", pre: "قبل الافتتاح", post: "بعد الإغلاق", closed: "السوق مقفل" };
@@ -883,6 +885,150 @@ $("tDel").onclick = () => {
 };
 $("rate").onchange = () => { mine.settings.rate = +$("rate").value || 4; saveMine(); paint(); };
 
+// ------------------------------------------------------------------ falls --
+// «تاريخ النزلات»: his claim tested on every daily close Yahoo has. When the stock breaks a level
+// or falls hard, how long it stays under, how much deeper it goes first, and how much it rises
+// after. Each break counts once: from the first close under the line to the first close back above.
+// Board wording rule (his): a point against his view shows only with computed numbers behind it,
+// and where the numbers back him the board says so plainly.
+const FWD = [21, 42, 63, 126, 252], FWDW = ["شهر", "شهرين", "3 شهور", "6 شهور", "سنة"];
+const QUICK = 17;   // calendar days: about two and a half weeks
+const histDays = (h) => h.t.map((x) => nyDay(x * 1000));
+const calDays = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / DAY);
+const fwd = (c, i) => FWD.map((n) => (i + n < c.length ? c[i + n] / c[i] - 1 : null));
+const quant = (a, q) => { a = a.filter((x) => x != null && Number.isFinite(x)).sort((x, y) => x - y); if (!a.length) return null; const k = (a.length - 1) * q, f = Math.floor(k); return a[f] + (a[Math.min(f + 1, a.length - 1)] - a[f]) * (k - f); };
+// every break of a fixed price line
+function levelBreaks(h, L) {
+  const c = h.c, d = histDays(h), out = [];
+  for (let i = 1; i < c.length; i++) {
+    if (!(c[i] < L && c[i - 1] >= L)) continue;
+    let j = i, lo = i; while (j < c.length && c[j] < L) { if (c[j] < c[lo]) lo = j; j++; }
+    out.push({ d: d[i], p: c[i], back: j < c.length ? d[j] : null, cal: j < c.length ? calDays(d[i], d[j]) : calDays(d[i], d[c.length - 1]), open: j >= c.length,
+      lo: c[lo], loD: d[lo], loPct: c[lo] / L - 1, f: fwd(c, i) });
+    i = j;
+  }
+  return out;
+}
+// every break of a falling line: a close at least D under the high of the last W sessions, the same idea in any year
+function swingBreaks(h, D = 0.2, W = 63) {
+  const c = h.c, d = histDays(h), out = [];
+  for (let i = W; i < c.length; i++) {
+    let pk = 0; for (let k = i - W; k < i; k++) pk = Math.max(pk, c[k]);
+    if (!(c[i] <= pk * (1 - D) && c[i - 1] > pk * (1 - D))) continue;
+    const L = c[i]; let j = i + 1, lo = i; while (j < c.length && c[j] < L) { if (c[j] < c[lo]) lo = j; j++; }
+    out.push({ d: d[i], p: L, back: j < c.length ? d[j] : null, cal: calDays(d[i], d[Math.min(j, c.length - 1)]), open: j >= c.length, loPct: c[lo] / L - 1, f: fwd(c, i) });
+    i = j;
+  }
+  return out;
+}
+// falls from the all-time high: first close D under it, then the low before the high comes back
+function deepFalls(h, D) {
+  const c = h.c, d = histDays(h), out = [];
+  let peak = c[0], pk = 0, done = false;
+  for (let i = 1; i < c.length; i++) {
+    if (c[i] > peak) { peak = c[i]; pk = i; done = false; continue; }
+    if (done || c[i] > peak * (1 - D)) continue;
+    done = true; const lvl = c[i];
+    let j = i + 1; while (j < c.length && c[j] <= lvl) j++;
+    let k = i, lo = i; while (k < c.length && c[k] < peak) { if (c[k] < c[lo]) lo = k; k++; }
+    out.push({ pkD: d[pk], pk: peak, d: d[i], p: c[i], under: j < c.length ? j - i : null, lo: c[lo], loD: d[lo], deeper: c[lo] / c[i] - 1, toLow: lo - i,
+      rec: k < c.length ? calDays(d[i], d[k]) : null, fx: fwd(c, i), fl: fwd(c, lo) });
+  }
+  return out;
+}
+const pc0 = (x) => pct(x, 0);
+
+function paintFalls(a) {
+  const root = $("falls"); if (!root) return;
+  const h = box(sym).hist;
+  if (!h || !h.c || h.c.length < 300) { $("fallsAt").textContent = "أجيب التاريخ الكامل من ياهو…"; root.replaceChildren(); return; }
+  const d = histDays(h), price = (a && a.price) || h.c[h.c.length - 1], p = planOf();
+  $("fallsAt").textContent = `${h.c.length.toLocaleString("en-US")} إغلاق يومي من ياهو (معدّل للتجزئة) من ${d[0]} إلى ${d[d.length - 1]}. الحساب على إغلاقات اليوم، مو أدنى سعر خلال اليوم.`;
+  root.replaceChildren();
+  const L1 = p.entry || 370, L2 = L1 - 20;
+
+  // ---- 1. his entry line
+  const lb = levelBreaks(h, L1), closed = lb.filter((x) => !x.open);
+  const quick = closed.filter((x) => x.cal <= QUICK), slow = closed.filter((x) => x.cal > QUICK);
+  const quickLow = quick.length ? Math.min(...quick.map((x) => x.lo)) : null, slowHi = slow.length ? Math.max(...slow.map((x) => x.lo)) : null;
+  const atOr2 = closed.filter((x) => x.lo <= L2);
+  const p1 = el("div", { className: "panel drv" }, el("h2", { textContent: `كل مرة كسر ${n2(L1, 0)} ورجع` }));
+  if (lb.length) {
+    p1.append(el("div", { className: "verdict", textContent: `من ${closed.length} كسر لـ${n2(L1, 0)}، رجع فوقه خلال ${QUICK} يوم أو أقل ${quick.length} مرة (${pc0(quick.length / closed.length).replace("+", "")}).`
+      + (quick.length >= closed.length / 2 ? " البيانات معك: الكسر غالباً ما يطول." : "") }),
+    el("div", { className: "row3" },
+      card("أقل إغلاق في الرجعات السريعة", quickLow ? n2(quickLow) : "—", quickLow ? `${pct(quickLow / L1 - 1, 1)} تحت ${n2(L1, 0)}` : ""),
+      card("الكسرات اللي طولت", String(slow.length), slow.length ? `كلها قفلت عند ${n2(slowHi)} أو تحت قبل ما ترجع (${pct(slowHi / L1 - 1, 1)} تحت الخط)` : "ما فيه", { tone: slow.length ? "down" : "" }),
+      card(`وصلت ${n2(L2, 0)} أو تحت قبل الرجعة`, `${atOr2.length} من ${closed.length}`, `منها ${atOr2.filter((x) => x.cal <= QUICK).length} من الرجعات السريعة`)));
+    const t = el("table", { className: "tbl" }, el("tr", {}, ...["كسر في", "إغلاقه", "رجع فوقه", "أيام", "أقل إغلاق", "تحت الخط", "بعد شهرين من الكسر"].map((x) => el("th", { textContent: x }))));
+    for (const x of [...lb].reverse()) t.append(el("tr", { className: x.cal > QUICK ? "itm" : "" }, el("td", { textContent: x.d }), el("td", { textContent: n2(x.p) }), el("td", { textContent: x.back || "لسه" }),
+      el("td", { textContent: x.cal + (x.open ? "+" : "") }), el("td", { textContent: n2(x.lo) }), el("td", { textContent: pct(x.loPct, 1), className: x.loPct < -0.09 ? "down" : "" }),
+      el("td", { textContent: x.f[1] == null ? "—" : pct(x.f[1], 1), className: tone(x.f[1]) })));
+    p1.append(el("div", { style: "overflow:auto;max-height:360px" }, t), el("div", { className: "muted", textContent: `الصفوف الملونة طولت أكثر من ${QUICK} يوم. يتغير الخط مع خانة «أدخل تحت» في كرت خطتك.` }));
+  } else p1.append(el("div", { className: "muted", textContent: `السهم ما كسر ${n2(L1, 0)} من فوق في هالتاريخ.` }));
+
+  // ---- 2. the same idea in every year: a close 20% under the 3-month high
+  const sb = swingBreaks(h, 0.2, 63).filter((x) => !x.open);
+  const X = 0.1, shallow = sb.filter((x) => x.loPct > -X), deep = sb.filter((x) => x.loPct <= -X);
+  const sq = shallow.filter((x) => x.cal <= QUICK).length, dl = deep.filter((x) => x.cal > QUICK).length;
+  const since19 = sb.filter((x) => x.d >= "2019-01-01"), q19 = since19.filter((x) => x.cal <= QUICK).length;
+  const p2 = el("div", { className: "panel drv" }, el("h2", { textContent: "نفس الفكرة على كل سنوات تسلا (2010 للحين)" }),
+    el("div", { className: "muted", textContent: "الكسر هنا: إغلاق 20% أو أكثر تحت أعلى إغلاق بآخر 3 شهور. كذا نختبر القاعدة على كل سنة بنسبة، مو بسعر واحد." }),
+    el("div", { className: "row3" },
+      card(`رجع فوق سعر الكسر خلال ${QUICK} يوم`, `${sb.filter((x) => x.cal <= QUICK).length} من ${sb.length}`, `من 2019: ${q19} من ${since19.length}`, { tone: "up" }),
+      card("إذا ما قفل 10% تحت سعر الكسر", `رجع بسرعة ${sq} من ${shallow.length}`, `${pc0(sq / (shallow.length || 1)).replace("+", "")} من المرات`, { tone: "up" }),
+      card("إذا قفل 10% أو أكثر تحته", `طوّل ${dl} من ${deep.length}`, `هذا الخط اللي يفرق الرجعة السريعة عن النزلة الطويلة`, { tone: "down" })),
+    el("div", { className: "verdict", textContent: `الخط العملي لخطتك: كسر ${n2(L1, 0)} يبقى «رجعة سريعة» طالما ما قفل تحت ${n2(L1 * (1 - X), 0)}، وكسر ${n2(L2, 0)} طالما ما قفل تحت ${n2(L2 * (1 - X), 0)}. خط الـ10% مختبر على كل التاريخ، مو مأخوذ من السنة الأخيرة بس.` }));
+
+  // ---- 3. deep falls from the all-time high
+  const p3 = el("div", { className: "panel drv" }, el("h2", { textContent: "النزلات الكبيرة من القمة التاريخية" }));
+  for (const D of [0.3, 0.5]) {
+    const ep = deepFalls(h, D), done = ep.filter((x) => x.fl[1] != null);
+    const hit = done.filter((x) => x.fl[1] >= 0.3).length;
+    p3.append(el("h3", { textContent: `أول إغلاق ${pc0(D).replace("+", "")} تحت القمة (${ep.length} مرات)` }));
+    if (D === 0.5 && done.length) p3.append(el("div", { className: "verdict", textContent: `من القاع، بعد شهرين: ${done.map((x) => pc0(x.fl[1])).join(" · ")}. صعد 30% أو أكثر في ${hit} من ${done.length}${hit === done.length ? "، يعني كلامك صحيح بكل الحالات." : "."}` }));
+    const t = el("table", { className: "tbl" }, el("tr", {}, ...["القمة", "أول إغلاق تحتها", "رجع فوقه بعد (جلسة)", "نزل بعدها زيادة", "القاع", ...FWDW.map((w) => "من القاع بعد " + w), ...FWDW.slice(0, 3).map((w) => "من الكسر بعد " + w)].map((x) => el("th", { textContent: x }))));
+    for (const x of [...ep].reverse()) t.append(el("tr", {}, el("td", { textContent: `${x.pkD} (${n2(x.pk)})` }), el("td", { textContent: `${x.d} (${n2(x.p)})` }), el("td", { textContent: x.under == null ? "لسه" : String(x.under) }),
+      el("td", { textContent: pct(x.deeper, 0), className: x.deeper < -0.15 ? "down" : "" }), el("td", { textContent: `${x.loD} (${n2(x.lo)})` }),
+      ...x.fl.map((v) => el("td", { textContent: v == null ? "—" : pc0(v), className: tone(v) })), ...x.fx.slice(0, 3).map((v) => el("td", { textContent: v == null ? "—" : pc0(v), className: tone(v) }))));
+    p3.append(el("div", { style: "overflow:auto" }, t));
+  }
+  p3.append(el("div", { className: "muted", textContent: "«رجع فوقه بعد» = جلسات لين أول إغلاق فوق سعر أول كسر. «نزل بعدها زيادة» = أقل إغلاق قبل ما يرجع للقمة مقارنة بسعر أول كسر. الشهر هنا 21 جلسة." }));
+
+  // ---- 4. where today stands, and his plan's option after the usual path from a break
+  let ath = 0, athI = 0; h.c.forEach((x, i) => { if (x > ath) { ath = x; athI = i; } });
+  let hi3 = 0; for (let k = Math.max(0, h.c.length - 63); k < h.c.length; k++) hi3 = Math.max(hi3, h.c[k]);
+  const p4 = el("div", { className: "panel drv" }, el("h2", { textContent: "وين السهم الحين من هالتاريخ" }),
+    el("div", { className: "row3" },
+      card("عن القمة التاريخية", pct(price / ath - 1, 1), `${n2(ath)} في ${d[athI]}`, { tone: tone(price / ath - 1) }),
+      card("عن أعلى إغلاق بآخر 3 شهور", pct(price / hi3 - 1, 1), `${n2(hi3)} · الكسر بالتعريف فوق عند ${n2(hi3 * 0.8, 0)}`),
+      card(`المسافة لـ${n2(L1, 0)} و${n2(L2, 0)}`, `${pct(L1 / price - 1, 1)} · ${pct(L2 / price - 1, 1)}`, `خط الرجعة السريعة: ${n2(L1 * 0.9, 0)} و${n2(L2 * 0.9, 0)}`)));
+  const lc = leapsChain(), o = a && a.opt;
+  if (lc && o) {
+    const rows = legRows(lc.ch, price, "C").filter((r) => r.ivc), T = yearsTo(lc.d);
+    if (rows.length) {
+      const strikeFor = (L) => rows.reduce((b, r) => (Math.abs(r.K - L * (1 - p.itm / 100)) < Math.abs(b.K - L * (1 - p.itm / 100)) ? r : b), rows[0]);
+      const t = el("table", { className: "tbl" }, el("tr", {}, ...["دخول عند", "السترايك", "بعد", "السهم (وسيط الكسرات)", "العقد", "السهم (ربع الحالات الأسوأ)", "العقد", "المضاعف بالوسيط"].map((x) => el("th", { textContent: x }))));
+      for (const L of [L1, L2]) {
+        const r = strikeFor(L), buy = C.bs(L, r.K, T, rate(), r.ivc, "C").price;
+        FWD.slice(0, 4).forEach((n, k) => {
+          const mv = sb.map((x) => x.f[k]), m = quant(mv, 0.5), q1 = quant(mv, 0.25);
+          const val = (s) => C.bs(L * (1 + s), r.K, Math.max(T - n / 252, 0), rate(), r.ivc, "C").price / buy - 1;
+          const gm = val(m), gq = val(q1), mult = C.multiple(gm, m);
+          t.append(el("tr", {}, el("td", { textContent: k ? "" : n2(L, 0) }), el("td", { textContent: k ? "" : n2(r.K, 0) }), el("td", { textContent: FWDW[k] }),
+            el("td", { textContent: pct(m, 1), className: tone(m) }), el("td", { textContent: pct(gm, 0), className: tone(gm) }),
+            el("td", { textContent: pct(q1, 1), className: tone(q1) }), el("td", { textContent: pct(gq, 0), className: tone(gq) }), el("td", { textContent: mult == null ? "—" : n2(mult, 2) + "x" })));
+        });
+        for (const s of [0.25, 0.5]) { const g = C.bs(L * (1 + s), r.K, Math.max(T - 0.5, 0), rate(), r.ivc, "C").price / buy - 1;
+          t.append(el("tr", {}, el("td"), el("td"), el("td", { textContent: "6 شهور" }), el("td", { textContent: pct(s, 0), className: "up" }), el("td", { textContent: pct(g, 0), className: "up" }), el("td"), el("td"), el("td", { textContent: n2(C.multiple(g, s), 2) + "x" }))); }
+      }
+      p4.append(el("h3", { textContent: "عقد خطتك لو مشى السهم مثل الكسرات السابقة" }), el("div", { style: "overflow:auto" }, t),
+        el("div", { className: "muted", textContent: `الحركة من سعر الكسر في ${sb.length} كسر (20% تحت أعلى 3 شهور، كل التاريخ). العقد: عقود ${dateOf(lc.d)} بلاك شولز على IV السترايك اليوم، مع مرور الوقت، بدون تغيّر IV. صفوف +25% و+50% للمقارنة.` }));
+    }
+  }
+  root.append(p1, p2, p3, p4);
+}
+
 // ------------------------------------------------------------- smart money --
 // «الفلوس الذكية»: what the evidence says about how funds and analysts try to beat the market,
 // and what of it shows for this stock: analyst changes and insider filings live from Finviz
@@ -1045,12 +1191,14 @@ function showTab(name) {
   if (name === "reading") paintArticles();
   if (name === "priced") paintPriced(analyze());
   if (name === "smart") paintSmart(analyze());
+  if (name === "falls") paintFalls(analyze());
 }
 for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => showTab(b.dataset.tab);
 $("refresh").onclick = () => tick(true);
 
 async function loadCache() {
   const c = await kv("cache:" + sym).catch(() => null);
+  const hc = await kv("hist:" + sym).catch(() => null); if (hc && hc.c) box(sym).hist = hc;
   if (c) { const b = box(sym); Object.assign(b, { daily: c.daily, intra: c.intra, fv: c.fv, news: c.news }); if (c.mkt) Object.assign(mkt, c.mkt); if (c.idx) idx = c.idx; if (c.opt && c.opt.sum) b.sum = c.opt.sum; }
 }
 function paintAll() { paintTickers(); paint(); paintMine(); paintArticles(); $("rate").value = mine.settings.rate || 4; }

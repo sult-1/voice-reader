@@ -20,6 +20,17 @@ export async function chart(get, sym, range = "2y", interval = "1d", prePost = f
   return { meta: res.meta, t: res.timestamp || [], o: q.open || [], h: q.high || [], l: q.low || [], c: q.close || [], v: q.volume || [] };
 }
 
+/** Every daily close Yahoo has (TSLA: from July 2010), split-adjusted, only day and close kept. */
+export async function history(get, sym) {
+  const o = await json(get, `${Y}/v8/finance/chart/${encodeURIComponent(sym)}?period1=0&period2=${Math.floor(Date.now() / 1000)}&interval=1d&events=split`);
+  const res = o.chart && o.chart.result && o.chart.result[0];
+  if (!res || !res.timestamp) throw new Error("ياهو ما رجّع التاريخ الكامل لـ " + sym);
+  const c = res.indicators.quote[0].close, t = [], cl = [];
+  res.timestamp.forEach((x, i) => { if (Number.isFinite(c[i])) { t.push(x); cl.push(Math.round(c[i] * 100) / 100); } });
+  if (res.meta && res.meta.dataGranularity && res.meta.dataGranularity !== "1d") throw new Error("ياهو رجّع بيانات شهرية بدل اليومية");
+  return { t, c: cl };
+}
+
 let crumb = null;
 async function getCrumb(get, fresh = false) {
   if (crumb && !fresh) return crumb;
