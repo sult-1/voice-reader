@@ -2,8 +2,8 @@
 // scrolls with it. Shares the shelf, the place and the speed with the reader through the same storage
 // (IndexedDB "vr2", localStorage "vr2.books"). The book opened last is kept in a database of its own ("vrf"):
 // its PDF, and its audio when the reader doesn't have it. Opening another one replaces it.
-import { pageString, place, boxes, letterAt } from "./map.js?v=1.5";
-const VERSION = "1.5";
+import { pageString, place, boxes, letterAt } from "./map.js?v=1.6";
+const VERSION = "1.6";
 const PDFJS = "./vendor/pdf.min.mjs", WORKER = new URL("./vendor/pdf.worker.min.mjs", import.meta.url).href;
 const SPEEDS = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3];
 const BASE = 1.55;      // the reader's own: its 1x plays the raw audio 1.55 times faster (index.html 2.2)
@@ -90,7 +90,7 @@ $("bAdd").onclick = () => (hand.aud ? $("fPdf") : $("fMany")).click();
 $("fPdf").onchange = async (e) => { const f = [...e.target.files], w = want; want = null; e.target.value = ""; if (f.length) await take(f, w); };
 $("fMany").onchange = async (e) => { const f = [...e.target.files]; e.target.value = ""; if (f.length) await take(f, null); };
 
-/** One pick or share: finds the audio and the PDF of a book in it and opens it. Says true once a book is open. */
+/** One pick: finds the audio and the PDF of a book in it and opens it. Says true once a book is open. */
 async function take(files, target) {
   toast("أفتح الكتاب…", 120000);
   try {
@@ -413,15 +413,7 @@ addEventListener("storage", (e) => {
   cur = i; seekingAudio = true; try { AU.currentTime = rec.pairs[cur][1]; } catch (x) { seekingAudio = false; } show();
 });
 
-// files sent here from another app's share menu (sw.js puts them aside)
-async function shared() {
-  const c = await caches.open("vrf-in"), got = [];
-  for (const q of await c.keys()) { const x = await c.match(q); got.push({ q, at: +x.headers.get("x-at"), f: new File([await x.blob()], decodeURIComponent(x.headers.get("x-name"))) }); }
-  got.sort((a, b) => b.at - a.at); if (!got.length) return;
-  if (await take(got.map((g) => g.f), null) || !hand.aud && !hand.pdf) for (const g of got) await c.delete(g.q);
-}
-const sent = location.search.includes("in=1");
 history.replaceState(null, "", location.pathname);
-navigator.serviceWorker?.register("sw.js").catch(() => {});
-drawShelf().then(() => sent && shared(), (e) => { console.error(e); $("list").textContent = "المتصفح ما سمح بالتخزين. جرّب بدون الوضع الخفي."; });
-if (!sent) caches?.delete("vrf-in").catch(() => {});
+drawShelf().catch((e) => { console.error(e); $("list").textContent = "المتصفح ما سمح بالتخزين. جرّب بدون الوضع الخفي."; });
+// 1.3 to 1.5 left a helper behind in browsers that opened them
+navigator.serviceWorker?.getRegistrations().then((R) => R.forEach((r) => r.scope.endsWith("/follow/") && r.unregister())).catch(() => {});

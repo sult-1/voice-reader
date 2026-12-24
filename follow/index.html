@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>القارئ مع الـPDF</title>
 <meta name="theme-color" content="#8c1c3a">
-<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png">
 <style>
 /* A page of its own beside the voice reader (../index.html): it plays the same shelf's audio over the
    book's real PDF pages. Nothing here is loaded by the reader or the factory, and nothing of theirs by it. */
@@ -85,7 +84,7 @@ h1{font-size:21px;margin:0}h1 small{font-size:12px;font-weight:400;color:var(--m
   </div>
 </div>
 <script type="module">
-import("./follow.js?v=1.5").catch((e)=>{console.error(e);document.getElementById("list").textContent="ما قدرت أحمّل الصفحة. تأكد من الإنترنت وحدّثها مرة ثانية."});
+import("./follow.js?v=1.6").catch((e)=>{console.error(e);document.getElementById("list").textContent="ما قدرت أحمّل الصفحة. تأكد من الإنترنت وحدّثها مرة ثانية."});
 </script>
 </body>
 </html>
