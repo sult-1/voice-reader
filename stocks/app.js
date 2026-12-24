@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=2.5";
-import * as S from "./sources.js?v=2.5";
+import * as C from "./calc.js?v=2.6";
+import * as S from "./sources.js?v=2.6";
 
-const VERSION = "2.5", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "2.6", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=2.5")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=2.6")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -297,7 +297,7 @@ function optionsSummary(opt, S0) {
   if (a && b2 && a !== b2) { const w = (30 - a.days) / (b2.days - a.days); iv30 = Math.sqrt(((1 - w) * a.atmIV ** 2 * a.days + w * b2.atmIV ** 2 * b2.days) / 30); }
   else if (a || b2) iv30 = (a || b2).atmIV;
   const leaps = ok.filter((e) => e.days >= 365);
-  return { at: opt.at, per, pcVol: cv ? pv / cv : null, pcOI: co ? po / co : null, pcNear: cvN ? pvN / cvN : null, gex: g, walls, iv30,
+  return { at: opt.at, per, cv, pv, co, po, pcVol: cv ? pv / cv : null, pcOI: co ? po / co : null, pcNear: cvN ? pvN / cvN : null, gex: g, walls, iv30,
     leapsIV: leaps.length ? leaps[leaps.length - 1].atmIV : null, leapsDate: leaps.length ? leaps[leaps.length - 1].date : null, S0 };
 }
 
@@ -309,7 +309,7 @@ function recordDay() {
   const o = a.opt || {}, m = (s) => mkt.rows[s] && mkt.rows[s].p;
   const row = { d: day, close: r2(a.price), chg: r4(a.chg), vol: a.vol, avg50: Math.round(a.avgVol50 || 0) || null, rsi: r2(a.rsi), sma50: r2(a.sma50), sma200: r2(a.sma200),
     beta: r2(a.beta1y), hv30: r4(a.hv30), iv30: r4(o.iv30), ivL: r4(o.leapsIV), pcV: r2(o.pcVol), pcOI: r2(o.pcOI), mp: o.per && o.per.find((e) => e.days >= 1)?.maxPain || null,
-    gex: o.gex ? Math.round(o.gex / 1e6) : null, sf: a.fv ? a.fv.shortFloat : null, vix: r2(m("^VIX")), spx: r2(m("^GSPC")), ndx: r2(m("^IXIC")), tnx: r2(m("^TNX")), brent: r2(m("BZ=F")), dxy: r2(m("DX-Y.NYB")) };
+    gex: o.gex ? Math.round(o.gex / 1e6) : null, cOI: o.co || null, pOI: o.po || null, cV: o.cv || null, pV: o.pv || null, sf: a.fv ? a.fv.shortFloat : null, vix: r2(m("^VIX")), spx: r2(m("^GSPC")), ndx: r2(m("^IXIC")), tnx: r2(m("^TNX")), brent: r2(m("BZ=F")), dxy: r2(m("DX-Y.NYB")) };
   const i = rows.findIndex((x) => x.d === day);
   if (i >= 0) { for (const k in row) if (row[k] == null && rows[i][k] != null) row[k] = rows[i][k]; rows[i] = row; } else rows.push(row);
   rows.sort((x, y) => (x.d < y.d ? -1 : 1));
@@ -1031,6 +1031,75 @@ function paintFalls(a) {
   root.append(p1, p2, p3, p4);
 }
 
+// -------------------------------------------------------------- who buys --
+// «مين يشتري ومين يبيع»: buyers against sellers from what the sources really give. Yahoo shows
+// volume, not who traded, so the buy/sell split is an estimate and says so: minute bars that
+// closed up count as buying, down as selling; for options, each contract's day volume goes to the
+// side its last trade printed on (near the ask = bought, near the bid = sold).
+function flowPanel(a) {
+  const b = box(sym), rowsOut = [];
+  const p = el("div", { className: "panel drv" }, el("h2", { textContent: "مين يشتري ومين يبيع" }));
+  const cards = [];
+  // 1. today's shares, minute by minute
+  const it = b.intra;
+  if (it && it.t && it.t.length > 2) {
+    let up = 0, dn = 0, fl = 0;
+    for (let i = 1; i < it.t.length; i++) { const c0 = it.c[i - 1], c1 = it.c[i], v = it.v[i] || 0; if (!Number.isFinite(c0) || !Number.isFinite(c1)) continue; if (c1 > c0) up += v; else if (c1 < c0) dn += v; else fl += v; }
+    const tot = up + dn;
+    if (tot) cards.push(card("أسهم اليوم: شراء مقابل بيع (تقدير)", `${pc0(up / tot).replace("+", "")} شراء`, `${n2(up / 1e6, 1)} مليون مقابل ${n2(dn / 1e6, 1)} مليون · دقايق طالعة = شراء، نازلة = بيع · ياهو دقيقة بدقيقة`, { tone: up > dn ? "up" : "down" }));
+  }
+  // 2. last 20 sessions: volume on up days against down days
+  const d = b.daily;
+  if (d && d.c && d.c.length > 22) {
+    let up = 0, dn = 0, nu = 0; const n = d.c.length;
+    for (let i = n - 20; i < n; i++) { if (!Number.isFinite(d.c[i]) || !Number.isFinite(d.c[i - 1])) continue; if (d.c[i] >= d.c[i - 1]) { up += d.v[i] || 0; nu++; } else dn += d.v[i] || 0; }
+    cards.push(card("آخر 20 جلسة: حجم أيام الصعود ÷ أيام النزول", n2(dn ? up / dn : null, 2), `${nu} يوم صعود و${20 - nu} نزول · فوق 1 = الحجم أكبر وقت الصعود (تجميع) · تحت 1 = تصريف`, { tone: up > dn ? "up" : "down" }));
+  }
+  // 3. options today, all expiries
+  const o = b.opt, S0 = a && a.price;
+  if (o && o.chains && S0) {
+    let cv = 0, pv = 0, cPrem = 0, pPrem = 0, cBuy = 0, cSell = 0, pBuy = 0, pSell = 0; const legs = [];
+    for (const dt of o.dates) { const ch = o.chains[dt]; if (!ch) continue;
+      for (const [type, list] of [["C", ch.calls], ["P", ch.puts]]) for (const x of list) {
+        if (!x.vol) continue;
+        const prem = x.vol * (x.lastP || 0) * 100, sp = x.ask > 0 && x.bid > 0 ? x.ask - x.bid : null;
+        const side = sp && x.lastP ? (x.lastP >= x.ask - sp / 4 ? 1 : x.lastP <= x.bid + sp / 4 ? -1 : 0) : 0;
+        if (type === "C") { cv += x.vol; cPrem += prem; if (side > 0) cBuy += x.vol; if (side < 0) cSell += x.vol; }
+        else { pv += x.vol; pPrem += prem; if (side > 0) pBuy += x.vol; if (side < 0) pSell += x.vol; }
+        legs.push({ type, date: dt, K: x.K, vol: x.vol, oi: x.oi, prem, side, last: x.lastP });
+      } }
+    cards.push(card("عقود اليوم: كول مقابل بوت", `${n2(cv, 0)} · ${n2(pv, 0)}`, `البوت ÷ الكول ${n2(cv ? pv / cv : null, 2)} · قيمة الكول ${n2(cPrem / 1e6, 0)} مليون$ والبوت ${n2(pPrem / 1e6, 0)} مليون$`, { tone: cPrem > pPrem ? "up" : "down" }));
+    cards.push(card("الكول: انشرى أو انباع؟ (تقدير)", `${n2(cBuy, 0)} شراء · ${n2(cSell, 0)} بيع`, "حسب آخر صفقة لكل عقد: عند سعر الطلب = شراء، عند العرض = بيع", { tone: tone(cBuy - cSell) }));
+    cards.push(card("البوت: انشرى أو انباع؟ (تقدير)", `${n2(pBuy, 0)} شراء · ${n2(pSell, 0)} بيع`, "شراء البوت = تحوط أو رهان نزول · بيع البوت = ناس مستعدة تشتري السهم أرخص", { tone: tone(pSell - pBuy) }));
+    // open interest change against yesterday's row
+    const rows = (days[sym] || []).filter((r) => r.cOI && r.pOI), today = nyDay(Date.now());
+    const prev = [...rows].reverse().find((r) => r.d < today), cur = rows.find((r) => r.d === today);
+    if (prev && cur) cards.push(card("تغير العقود المفتوحة عن أمس", `كول ${pct(cur.cOI / prev.cOI - 1, 1)} · بوت ${pct(cur.pOI / prev.pOI - 1, 1)}`, `مقارنة بـ${prev.d} · ياهو يحدّث العقود المفتوحة صباح كل يوم`));
+    else cards.push(card("تغير العقود المفتوحة عن أمس", "—", "يبدأ يطلع من بكرة: اللوحة تحفظ المجموع كل يوم بملف الملخص"));
+    // biggest strikes today
+    const top = legs.sort((x, y) => y.prem - x.prem).slice(0, 8);
+    if (top.length) {
+      const t = el("table", { className: "tbl" }, el("tr", {}, ...["العقد", "الانتهاء", "حجم اليوم", "مفتوحة", "جديد؟", "آخر صفقة", "قيمة اليوم"].map((x) => el("th", { textContent: x }))));
+      for (const x of top) t.append(el("tr", {}, el("td", { textContent: `${x.type === "C" ? "كول" : "بوت"} ${n2(x.K, 0)}`, className: x.type === "C" ? "up" : "down" }), el("td", { textContent: dateOf(x.date) }),
+        el("td", { textContent: n2(x.vol, 0) }), el("td", { textContent: n2(x.oi, 0) }), el("td", { textContent: x.oi && x.vol > x.oi ? "غالباً مراكز جديدة" : "" }),
+        el("td", { textContent: x.side > 0 ? "عند الطلب (شراء)" : x.side < 0 ? "عند العرض (بيع)" : "بالنص" }), el("td", { textContent: n2(x.prem / 1e6, 1) + " مليون$" })));
+      rowsOut.push(el("h3", { textContent: "أكبر العقود اليوم بالقيمة" }), el("div", { style: "overflow:auto" }, t));
+    }
+  }
+  // 4. short sellers, funds, insiders, analysts: one line each, with their delay
+  const fv = a && a.fv, m = (mine.smart && mine.smart[sym]) || { r: [], i: [] };
+  if (fv) cards.push(card("البائعين على المكشوف", fv.shortFloat || "—", `${fv.shortInt || ""} سهم · أيام التغطية ${fv.shortRatio || "—"} · فينفيز، مرتين بالشهر ومتأخرة قرابة أسبوع`));
+  const ago90 = nyDay(Date.now() - 90 * DAY), buys = m.i.filter((r) => /buy|purchase/i.test(r.tx) && r.day >= ago90).length;
+  const sold = m.i.filter((r) => /^sale$/i.test(r.tx) && r.day >= ago90).reduce((x, r) => x + (parseFloat(String(r.val).replace(/[^\d.]/g, "")) || 0), 0);
+  cards.push(card("إدارة تسلا آخر 90 يوم", `${buys} شراء من السوق`, `بيع ${n2(sold / 1e6, 1)} مليون$، أغلبه ضرايب وتحويل خيارات · Form 4 خلال يومين`));
+  if (smart && smart.funds) { const f = smart.funds; cards.push(card(`الصناديق النشطة (ربع ${f.asOf})`, `${f.active.filter((x) => x.side > 0).length} زادوا · ${f.active.filter((x) => x.side < 0).length} خففوا`, `13F كل ربع ومتأخرة لين 45 يوم · الجاي ${f.next}`)); }
+  const r60 = m.r.filter((r) => r.day >= nyDay(Date.now() - 60 * DAY)), net = r60.reduce((x, r) => x + rateDir(r), 0);
+  cards.push(card("المحللين آخر 60 يوم", (net > 0 ? "+" : "") + net, `${r60.filter((r) => rateDir(r) > 0).length} رفع · ${r60.filter((r) => rateDir(r) < 0).length} خفض · نفس اليوم`, { tone: tone(net) }));
+  p.append(el("div", { className: "row3" }, ...cards), ...rowsOut,
+    el("div", { className: "muted", textContent: "ياهو ما يقول مين اشترى ومين باع، فالأرقام المكتوب جنبها «تقدير» محسوبة من اتجاه السعر وآخر صفقة. أرقام الإدارة والصناديق والمحللين تفاصيلها تحت." }));
+  return p;
+}
+
 // ------------------------------------------------------------- smart money --
 // «الفلوس الذكية»: what the evidence says about how funds and analysts try to beat the market,
 // and what of it shows for this stock: analyst changes and insider filings live from Finviz
@@ -1181,7 +1250,7 @@ function paintSmart(a) {
     el("div", { textContent: x.what }), el("div", { className: "muted", textContent: x.nums }),
     el("div", { className: "next", textContent: "لخطتك: " + x.plan + (liveOf[x.id] ? " · " + liveOf[x.id]() : "") }),
     el("div", { className: "muted" }, ...(x.src || []).flatMap((s, k) => [k ? " · " : "", el("a", { href: s.url, target: "_blank", rel: "noopener", textContent: `${s.t} (${s.date})` })]))));
-  root.append(an, ip, fp, ev);
+  root.append(flowPanel(a), an, ip, fp, ev);
 }
 
 // ------------------------------------------------------------------ tabs --
