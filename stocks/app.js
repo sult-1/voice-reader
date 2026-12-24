@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=2.2";
-import * as S from "./sources.js?v=2.2";
+import * as C from "./calc.js?v=2.3";
+import * as S from "./sources.js?v=2.3";
 
-const VERSION = "2.2", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "2.3", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=2.2")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=2.3")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -156,8 +156,8 @@ const jobs = {
     for (const d of head.dates) { chains[d] = await S.optionChain(get, s, d); await sleep(250); }
     box(s).opt = { dates: head.dates, quote: head.quote, chains, at: Date.now() };
   } },
-  priced: { every: () => 30 * MIN, run: async () => { await loadPriced(true); } },   // research file from the site
-  finviz: { every: () => HOUR, run: async (s) => { box(s).fv = { v: await S.finviz(get, s), at: Date.now() }; } },
+  priced: { every: () => 30 * MIN, run: async () => { await loadPriced(true); await loadSmart(true); } },   // research file from the site
+  finviz: { every: () => HOUR, run: async (s) => { box(s).fv = { v: await S.finviz(get, s), at: Date.now() }; mergeSmart(s); } },
   news: { every: () => 15 * MIN, run: async (s) => {
     const words = { TSLA: "Tesla OR TSLA OR Musk" }[s] || s;
     const r = await S.news(get, s, words);
@@ -336,6 +336,7 @@ function paint() {
   const a = analyze();
   paintHead(a); paintPlan(a); paintBoard(a); paintMarket(); paintOptions(a); paintFails(); paintNews();
   if ($("tab-priced").classList.contains("on")) paintPriced(a);
+  if ($("tab-smart").classList.contains("on")) paintSmart(a);
   if ($("tab-calc").classList.contains("on")) paintCalcChoices(a, true);
 }
 const SES = { regular: "السوق مفتوح", pre: "قبل الافتتاح", post: "بعد الإغلاق", closed: "السوق مقفل" };
@@ -882,6 +883,159 @@ $("tDel").onclick = () => {
 };
 $("rate").onchange = () => { mine.settings.rate = +$("rate").value || 4; saveMine(); paint(); };
 
+// ------------------------------------------------------------- smart money --
+// «الفلوس الذكية»: what the evidence says about how funds and analysts try to beat the market,
+// and what of it shows for this stock: analyst changes and insider filings live from Finviz
+// (kept small in mine.smart so the record grows past the 20 rows Finviz shows), 13F changes and
+// ARK trades from research in smart.json. Every move after an event is read from Yahoo's daily closes.
+let smart = null, smartAt = 0;
+async function loadSmart(force) {
+  if (smart && !force && Date.now() - smartAt < 30 * MIN) return smart;
+  try { const r = await fetch("smart.json?t=" + Date.now(), { cache: "no-store" }); if (r.ok) { smart = await r.json(); smartAt = Date.now(); } } catch (e) { /* keep the last copy */ }
+  return smart;
+}
+const insDay = (s) => { const t = Date.parse(String(s || "").replace(/'(\d\d)\b/, "20$1")); return Number.isFinite(t) ? new Date(t + 12 * HOUR).toISOString().slice(0, 10) : null; };
+const rateDay = (s) => { const t = Date.parse(s || ""); return Number.isFinite(t) ? new Date(t + 12 * HOUR).toISOString().slice(0, 10) : null; };
+function mergeSmart(s) {
+  const f = box(s).fv && box(s).fv.v; if (!f) return;
+  mine.smart = mine.smart || {}; const m = (mine.smart[s] = mine.smart[s] || { r: [], i: [] });
+  let changed = false;
+  const add = (list, rows, key, cap) => {
+    const have = new Set(list.map(key));
+    for (const r of rows || []) if (!have.has(key(r))) { list.push(r); have.add(key(r)); changed = true; }
+    list.sort((x, y) => (x.day < y.day ? 1 : -1)); if (list.length > cap) list.length = cap;
+  };
+  add(m.r, (f._ratings || []).map((r) => ({ day: rateDay(r.d), act: r.act, who: r.who, rating: r.rating, target: r.target })).filter((r) => r.day), (r) => [r.day, r.who, r.act, r.target].join("|"), 150);
+  add(m.i, (f._insiders || []).map((r) => ({ day: insDay(r.d), who: r.who, rel: r.rel, tx: r.tx, cost: r.cost, sh: r.sh, val: r.val, filed: r.filed })).filter((r) => r.day), (r) => [r.day, r.who, r.tx, r.sh].join("|"), 100);
+  if (changed) saveMine();
+}
+// daily closes by New York day, for the move after a dated event
+function closes(s) {
+  const d = box(s).daily; if (!d || !d.t) return null;
+  const days = [], c = [];
+  d.t.forEach((t, i) => { if (Number.isFinite(d.c[i])) { days.push(nyDay(t * 1000)); c.push(d.c[i]); } });
+  return { days, c };
+}
+function idxCloses() {
+  if (!idx || !idx.t) return null; const m = new Map();
+  idx.t.forEach((t, i) => Number.isFinite(idx.c[i]) && m.set(nyDay(t * 1000), idx.c[i])); return m;
+}
+// close on the event day (or the next trading day), n trading days later, and now
+function after(cs, day, n, im) {
+  if (!cs || !day) return null;
+  const i = cs.days.findIndex((x) => x >= day); if (i < 0) return null;
+  const j = i + n < cs.c.length ? i + n : null, p0 = cs.c[i], last = cs.c[cs.c.length - 1];
+  const rel = (k) => { if (!im) return null; const a = im.get(cs.days[i]), b = im.get(cs.days[k]); return a && b ? cs.c[k] / p0 - b / a : null; };
+  return { p0, day0: cs.days[i], pn: j != null ? cs.c[j] : null, mv: j != null ? cs.c[j] / p0 - 1 : null, ex: j != null ? rel(j) : null, now: last / p0 - 1 };
+}
+const tgtNum = (t) => { const m = String(t || "").match(/\$?([\d.]+)\s*(?:→\s*\$?([\d.]+))?/); return m ? { from: m[2] ? +m[1] : null, to: +(m[2] || m[1]) } : null; };
+function rateDir(r) {
+  if (/^upgrade/i.test(r.act)) return 1;
+  if (/^downgrade/i.test(r.act)) return -1;
+  const t = tgtNum(r.target);
+  if (/^initiated|^resumed/i.test(r.act)) return /buy|outperform|overweight|accumulate/i.test(r.rating) ? 1 : /sell|underperform|underweight|reduce/i.test(r.rating) ? -1 : 0;
+  if (t && t.from != null && t.to !== t.from) return t.to > t.from ? 1 : -1;
+  return 0;
+}
+const DIRW = { 1: "إيجابي", "-1": "سلبي", 0: "محايد" };
+const ACTW = { Upgrade: "رفع التوصية", Downgrade: "خفض التوصية", Initiated: "بدأ التغطية", Reiterated: "أكد التوصية", Resumed: "رجع للتغطية" };
+const EVT = { "قوي": "up", "ضعيف": "down", "خف": "down", "ما فيه دليل": "down" };
+
+function paintSmart(a) {
+  const root = $("smart"); if (!root) return;
+  if (!smart) { $("smartAt").textContent = "أجيب البحث…"; loadSmart().then(() => smart && paintSmart(analyze())); return; }
+  $("smartAt").textContent = `آخر تحديث للبحث: ${smart.updated}. التغييرات الحية من فينفيز، والحركة بعدها من إغلاقات ياهو.`;
+  root.replaceChildren();
+  const cs = closes(sym), im = idxCloses(), price = a && a.price, m = (mine.smart && mine.smart[sym]) || { r: [], i: [] };
+  const today = nyDay(Date.now()), ago = (n) => nyDay(Date.now() - n * DAY);
+
+  // ---- analysts
+  const rs = m.r.map((r) => Object.assign({}, r, { dir: rateDir(r), aft: after(cs, r.day, 20, im) }));
+  const r60 = rs.filter((r) => r.day >= ago(60));
+  const net = r60.reduce((x, r) => x + r.dir, 0);
+  const grp = (d) => { const g = rs.filter((r) => r.dir === d && r.aft && r.aft.mv != null); const av = (k) => g.length ? g.reduce((x, r) => x + r.aft[k], 0) / g.length : null; return { n: g.length, mv: av("mv"), ex: g.every((r) => r.aft.ex != null) ? av("ex") : null }; };
+  const gu = grp(1), gd = grp(-1);
+  const latest = new Map(); for (const r of rs.filter((r) => r.day >= ago(180))) { const t = tgtNum(r.target); if (t && !latest.has(r.who)) latest.set(r.who, t.to); }
+  const tg = [...latest.values()].sort((x, y) => x - y), med = tg.length ? (tg.length % 2 ? tg[(tg.length - 1) / 2] : (tg[tg.length / 2 - 1] + tg[tg.length / 2]) / 2) : null;
+  const an = el("div", { className: "panel drv" }, el("h2", { textContent: "المحللين: وش غيّروا وكيف تحرك السهم بعدها" }),
+    el("div", { className: "row3" },
+      card("صافي التغييرات آخر 60 يوم", (net > 0 ? "+" : "") + net, `${r60.filter((r) => r.dir > 0).length} إيجابي · ${r60.filter((r) => r.dir < 0).length} سلبي · ${r60.filter((r) => !r.dir).length} محايد`, { tone: tone(net) }),
+      card("وسيط آخر هدف لكل بنك (6 شهور)", med ? n2(med, 0) + "$" : "—", med && price ? `${pct(med / price - 1, 1)} عن السعر · ${tg.length} بنك · الأهداف متفائلة بالعادة` : `${tg.length} بنك`),
+      card("بعد التغيير الإيجابي بـ20 يوم تداول", gu.n ? pct(gu.mv, 1) : "—", gu.n ? `متوسط ${gu.n} تغيير${gu.ex != null ? ` · مقابل S&P ${pct(gu.ex, 1)}` : ""}` : "ما فيه تغيير مضى عليه 20 يوم", { tone: tone(gu.mv) }),
+      card("بعد التغيير السلبي بـ20 يوم تداول", gd.n ? pct(gd.mv, 1) : "—", gd.n ? `متوسط ${gd.n} تغيير${gd.ex != null ? ` · مقابل S&P ${pct(gd.ex, 1)}` : ""}` : "ما فيه تغيير مضى عليه 20 يوم", { tone: tone(gd.mv) })),
+    el("div", { className: "muted", textContent: `العينة صغيرة (${rs.length} تغيير من ${rs.length ? rs[rs.length - 1].day : "—"})، فهي نمط هالسهم مو قاعدة. السجل يكبر لحاله كل ما فينفيز ينزل تغييرات جديدة.` }));
+  if (rs.length) {
+    const t = el("table", { className: "tbl" }, el("tr", {}, ...["التاريخ", "البنك", "وش سوّى", "التوصية", "الهدف", "الاتجاه", "بعد 20 يوم", "من يومها للحين"].map((h) => el("th", { textContent: h }))));
+    for (const r of rs.slice(0, 25)) t.append(el("tr", {},
+      el("td", { textContent: r.day }), el("td", { textContent: r.who }), el("td", { textContent: ACTW[r.act] || r.act }), el("td", { textContent: r.rating, style: "direction:ltr" }),
+      el("td", { textContent: r.target || "—", style: "direction:ltr" }), el("td", { textContent: DIRW[r.dir], className: tone(r.dir) }),
+      el("td", { textContent: r.aft && r.aft.mv != null ? pct(r.aft.mv, 1) : "—", className: r.aft ? tone(r.aft.mv) : "" }),
+      el("td", { textContent: r.aft ? pct(r.aft.now, 1) : "—", className: r.aft ? tone(r.aft.now) : "" })));
+    an.append(el("div", { style: "overflow:auto;max-height:420px" }, t));
+  } else an.append(el("div", { className: "muted", textContent: "ما وصلت بيانات فينفيز بعد." }));
+
+  // ---- insiders
+  const ins = m.i.map((r) => {
+    const exer = m.i.some((x) => x.who.toLowerCase() === r.who.toLowerCase() && /exercise/i.test(x.tx) && x.day <= r.day && x.day >= nyDay(Date.parse(r.day) - 10 * DAY));
+    const kind = /buy|purchase/i.test(r.tx) ? "buy" : /proposed/i.test(r.tx) ? "notice" : /sale/i.test(r.tx) ? (exer ? "sellx" : "sell") : /exercise/i.test(r.tx) ? "exer" : "other";
+    return Object.assign({}, r, { kind });
+  });
+  const KW = { buy: "شراء من السوق", sell: "بيع", sellx: "بيع بعد تحويل خيارات", notice: "إشعار بيع مسبق (Form 144)", exer: "تحويل خيارات لأسهم", other: "" };
+  const num = (s) => parseFloat(String(s || "").replace(/[^\d.]/g, "")) || 0;
+  const i90 = ins.filter((r) => r.day >= ago(90));
+  const sold = i90.filter((r) => /^sell/.test(r.kind)).reduce((x, r) => x + num(r.val), 0), buys = ins.filter((r) => r.kind === "buy");
+  const hist = (smart.insiderHistory || [])[0], ha = hist && after(cs, hist.date, 20, im), ha60 = hist && after(cs, hist.date, 60, im);
+  const ip = el("div", { className: "panel drv" }, el("h2", { textContent: "المطّلعين (مدراء تسلا وأعضاء مجلسها)" }),
+    el("div", { className: "row3" },
+      card("شراء من السوق بالقائمة", String(buys.length), buys.length ? `آخره ${buys[0].who} ${buys[0].day}` : "ما فيه، كله بيع وتحويل خيارات", { tone: buys.length ? "up" : "" }),
+      card("بيع آخر 90 يوم", sold ? n2(sold / 1e6, 1) + " مليون$" : "0", "أغلبه ضرايب وتحويل خيارات، والدراسات تقول ما يتنبأ"),
+      hist && ha ? card(`آخر شراء حقيقي: ${hist.who} ${hist.date}`, pct(ha.mv, 1) + " بعد 20 يوم", `${hist.what}. إغلاق يومها ${n2(ha.p0)} · بعد 60 يوم ${ha60 && ha60.mv != null ? pct(ha60.mv, 1) : "—"} · للحين ${pct(ha.now, 1)}`, { tone: tone(ha.mv) }) : null),
+    el("div", { className: "muted", textContent: "Form 4 يطلع خلال يومين عمل من الصفقة، وفينفيز يعرضه بعد ساعات من نزوله. العمود الأخير وقت النزول." }));
+  if (ins.length) {
+    const t = el("table", { className: "tbl" }, el("tr", {}, ...["الصفقة", "مين", "المنصب", "النوع", "الأسهم", "السعر", "القيمة $", "نزل"].map((h) => el("th", { textContent: h }))));
+    for (const r of ins.slice(0, 20)) t.append(el("tr", { className: r.kind === "buy" ? "itm" : "" },
+      el("td", { textContent: r.day }), el("td", { textContent: r.who }), el("td", { textContent: r.rel }), el("td", { textContent: KW[r.kind] || r.tx, className: r.kind === "buy" ? "up" : r.kind === "notice" ? "muted" : "" }),
+      el("td", { textContent: r.sh }), el("td", { textContent: r.cost }), el("td", { textContent: r.val }), el("td", { textContent: r.filed || "", className: "muted" })));
+    ip.append(el("div", { style: "overflow:auto;max-height:360px" }, t));
+  }
+
+  // ---- funds (13F, quarterly) and ARK
+  const f = smart.funds;
+  const q = f && cs ? (() => { const i0 = cs.days.findIndex((x) => x >= f.qStart), i1 = cs.days.findIndex((x) => x > f.asOf); const seg = cs.c.slice(i0, i1 < 0 ? undefined : i1); return seg.length ? { lo: Math.min(...seg), hi: Math.max(...seg), end: seg[seg.length - 1] } : null; })() : null;
+  const fp = el("div", { className: "panel drv" }, el("h2", { textContent: "الصناديق من تقارير 13F (كل ربع، متأخرة)" }));
+  if (f) {
+    fp.append(el("div", { className: "verdict", textContent: `هذي مراكزهم بـ${f.asOf}، ونزلت لين ${f.filedBy}. ما تبين متى اشتروا داخل الربع ولا وش سووا بعده. الربع الجاي: ${f.nextNote}.` }),
+      el("div", { className: "row3" },
+        q ? card("مدى السعر بالربع اللي اشتروا أو باعوا فيه", `${n2(q.lo, 0)} إلى ${n2(q.hi, 0)}`, `إغلاق نهاية الربع ${n2(q.end)} · السعر الحين ${pct(price / q.end - 1, 1)} عنه`) : null,
+        card("زادوا", String(f.active.filter((x) => x.side > 0).length), f.active.filter((x) => x.side > 0).map((x) => x.who.split(" (")[0]).join(" · "), { tone: "up" }),
+        card("خففوا", String(f.active.filter((x) => x.side < 0).length), f.active.filter((x) => x.side < 0).map((x) => x.who.split(" (")[0]).join(" · "), { tone: "down" })),
+      el("ul", {}, ...f.active.map((x) => el("li", { textContent: `${x.who}: ${x.move}${x.shares ? " إلى " + x.shares + " سهم" : ""}` }))),
+      el("div", { className: "muted" }, f.big + " ", el("a", { href: f.bigSrc.url, target: "_blank", rel: "noopener", textContent: f.bigSrc.t }), " · ", el("a", { href: f.activeSrc.url, target: "_blank", rel: "noopener", textContent: f.activeSrc.t + " " + f.activeSrc.date })));
+  }
+  const ark = smart.arkTrades || [];
+  if (ark.length) fp.append(el("h3", { textContent: "صفقات ARK المنشورة" }), el("ul", {}, ...ark.map((x) => { const af = after(cs, x.date, 0); return el("li", { textContent: `${x.date} ${x.fund}: ${x.side > 0 ? "شراء" : "بيع"} ${n2(x.shares, 0)} سهم (${x.why})${af ? ` · إغلاق يومها ${n2(af.p0)} والسعر الحين ${pct(af.now, 1)} عنه` : ""}` }); })),
+    el("div", { className: "muted", textContent: "ملف ARK اليومي ما يفتح من شبكتك، فهذي من الأخبار." }));
+
+  // ---- evidence: each method, how strong, and what it says now
+  const cl = cs ? cs.c : [], mom = cl.length > 253 ? cl[cl.length - 22] / cl[cl.length - 253] - 1 : null;
+  const o = (a && a.opt) || {};
+  const liveOf = {
+    insider: () => `الحين: ${buys.length ? "فيه شراء من السوق" : "ما فيه شراء من السوق"} · بيع آخر 90 يوم ${n2(sold / 1e6, 1)} مليون$`,
+    analyst: () => `الحين: صافي آخر 60 يوم ${net > 0 ? "+" : ""}${net}`,
+    momentum: () => `الحين: عائد 12 شهر بدون آخر شهر ${pct(mom, 1)} · السعر ${a && a.sma200 ? pct(price / a.sma200 - 1, 1) : "—"} عن متوسط 200`,
+    vrp: () => `الحين: IV العقود الطويلة ${pct(o.leapsIV, 1).replace("+", "")} و30 يوم ${pct(o.iv30, 1).replace("+", "")} مقابل التذبذب التاريخي 30 يوم ${pct(a && a.hv30, 1).replace("+", "")}${a && o.leapsIV && a.hv30 ? (o.leapsIV < a.hv30 ? " · الضمني أقل" : " · الضمني أعلى") : ""}`,
+    short: () => `الحين: ${(a && a.fv && a.fv.shortFloat) || "—"} من الأسهم المتاحة`,
+    "13f": () => f ? `آخر تقرير ${f.asOf}، الجاي ${f.next}` : "",
+  };
+  const ev = el("div", { className: "panel drv" }, el("h2", { textContent: "طرق الصناديق والمحللين: وش يثبت منها" }));
+  for (const x of smart.methods || []) ev.append(el("div", { className: "item" },
+    el("b", { textContent: x.name + " " }), el("span", { className: EVT[x.ev] || "", textContent: `· الدليل ${x.ev}` }), el("span", { className: "muted", textContent: ` · التأخير ${x.delay}` }),
+    el("div", { textContent: x.what }), el("div", { className: "muted", textContent: x.nums }),
+    el("div", { className: "next", textContent: "لخطتك: " + x.plan + (liveOf[x.id] ? " · " + liveOf[x.id]() : "") }),
+    el("div", { className: "muted" }, ...(x.src || []).flatMap((s, k) => [k ? " · " : "", el("a", { href: s.url, target: "_blank", rel: "noopener", textContent: `${s.t} (${s.date})` })]))));
+  root.append(an, ip, fp, ev);
+}
+
 // ------------------------------------------------------------------ tabs --
 function showTab(name) {
   for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("on", b.dataset.tab === name);
@@ -890,6 +1044,7 @@ function showTab(name) {
   if (name === "mine") paintMine();
   if (name === "reading") paintArticles();
   if (name === "priced") paintPriced(analyze());
+  if (name === "smart") paintSmart(analyze());
 }
 for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => showTab(b.dataset.tab);
 $("refresh").onclick = () => tick(true);
@@ -907,6 +1062,8 @@ function paintAll() { paintTickers(); paint(); paintMine(); paintArticles(); $("
   sym = mine.tickers.includes(sym) ? sym : mine.tickers[0];
   await loadCache();
   await loadPriced();
+  loadSmart();
+  mergeSmart(sym);
   await paintFolder();
   paintAll();
   paintBridge();

@@ -1,0 +1,73 @@
+{
+ "v": 1,
+ "updated": "2026-12-24",
+ "note": "Research for the «الفلوس الذكية» tab: how funds and analysts try to beat the market, how strong the evidence is net of costs, and what of it can be followed for TSLA. Every figure has its source and date. Live parts (analyst changes, insider filings) come from Finviz on the board itself.",
+ "methods": [
+  {"id": "active", "name": "صناديق نشطة بشكل عام", "ev": "ضعيف", "delay": "—",
+   "what": "أغلب الصناديق النشطة تخسر قدام المؤشر بعد الرسوم، واللي يتفوق سنة ما يكمل غالباً.",
+   "nums": "85.6% من صناديق الشركات الكبيرة تحت S&P 500 على 10 سنوات و92.9% على 20 سنة (SPIVA نهاية 2025). من أفضل ربع صناديق 2021 ولا واحد بقي بالربع الأول لين 2025.",
+   "plan": "اسم صندوق مشهور مو ميزة بحد ذاته. نتابعهم كخريطة لمين متكدّس في السهم، مو كإشارة دخول.",
+   "src": [{"t": "SPIVA U.S. Year-End 2025 و Persistence Scorecard (عبر walnutinvest)", "url": "https://walnutinvest.com/stats/active-fund-underperformance-spiva", "date": "2026-12-24"}]},
+  {"id": "13f", "name": "نسخ مراكز الصناديق من 13F", "ev": "متضارب", "delay": "حتى 45 يوم بعد نهاية الربع",
+   "what": "تقرير 13F يعطي المراكز الطويلة بنهاية كل ربع فقط، ويطلع متأخر. ما يبين متى اشتروا داخل الربع ولا بكم، ولا يبين التحوط بالأوبشنز أو البيع على المكشوف.",
+   "nums": "دراسة Schroeder وPosch (2024، 3,643 صندوق 2013 إلى 2023) تقول بعض النسخ تفوقت، لكن النتائج حسب طريقة اختيار الصناديق. أرقام البنوك الكبيرة (مثلاً باركليز +424% في الربع الثالث) غالباً تحوط وصناعة سوق، مو قناعة.",
+   "plan": "نعرض مين زاد ومين خفف ومدى السعر خلال الربع اللي اشتروا فيه، مع تاريخ التأخير واضح. ما نتعامل معها كمتابعة لحظية.",
+   "src": [{"t": "Schroeder & Posch, Outperforming the Market: Portfolio Strategy Cloning from SEC 13F Filings (SSRN 4767576)", "url": "https://www.cxoadvisory.com/miscellaneous/form-13f-clone-portfolio-performance/", "date": "2024-03"}, {"t": "sec-api.io، أكبر حاملي تسلا بالربع الثالث 2026", "url": "https://sec-api.io/insights/who-holds-tesla-inc-tsla-top-13f-holders-at-q3-2026-top-10-at-17-7-and-musk-at-19-9-sec-filing-analysis", "date": "2026-12-11"}]},
+  {"id": "insider", "name": "شراء المطّلعين من السوق (Form 4)", "ev": "قوي", "delay": "يومين عمل بعد الصفقة",
+   "what": "الإشارة في الشراء من السوق بفلوسهم، وبالذات الشراء اللي يطلع عن عادتهم. البيع غالباً ضرايب وتحويل خيارات وتنويع، وما يقول شي.",
+   "nums": "Cohen وMalloy وPomorski: صفقات المطّلعين غير الروتينية ربحت تقريباً 0.82% زيادة بالشهر، والروتينية تقريباً صفر. أكثر من نص الصفقات روتينية.",
+   "plan": "تسلا: آخر شراء حقيقي من السوق كان إيلون في 12 سبتمبر 2025. البيع اللي بديسمبر 2026 ضرايب وتحويل خيارات. لو طلع شراء من السوق قرب 370، هذا يدعم دخولك.",
+   "src": [{"t": "Cohen, Malloy & Pomorski, Decoding Inside Information (NBER w16454)", "url": "https://www.nber.org/digest/apr11/w16454.html", "date": "2011"}, {"t": "fourweekmba، مبيعات المطّلعين أول ديسمبر", "url": "https://fourweekmba.com/ai-tesla-insiders-sold-13-1m-in-early-december-down-51/", "date": "2026-12"}]},
+  {"id": "analyst", "name": "تغييرات توصيات المحللين وأهدافهم", "ev": "متوسط", "delay": "نفس اليوم",
+   "what": "المهم التغيير (رفع أو خفض) مو مستوى التوصية. الأهداف نفسها متفائلة بالعادة.",
+   "nums": "Womack 1996: بعد خفض التوصية ينزل السهم بالمتوسط 9.1% زيادة ويستمر قرابة 6 شهور، وبعد الرفع +2.4% وينتهي بسرعة. Engelberg وMcLean وPontiff: متوسط العائد اللي تتوقعه أهداف المحللين 37% بالسنة، وأهدافهم تمشي عكس العوامل اللي تتنبأ فعلاً.",
+   "plan": "نتابع صافي الرفع والخفض بآخر 60 يوم وحركة السهم بعد كل تغيير. الخفض أثقل من الرفع.",
+   "src": [{"t": "Womack, Do Brokerage Analysts' Recommendations Have Investment Value? (Journal of Finance 1996)", "url": "https://econpapers.repec.org/RePEc:bla:jfinan:v:51:y:1996:i:1:p:137-67", "date": "1996"}, {"t": "Engelberg, McLean & Pontiff, Analysts and Anomalies (JAE)", "url": "https://rady.ucsd.edu/faculty/directory/engelberg/pub/portfolios/ANOMALIES_ANALYSTS.pdf", "date": "2019"}]},
+  {"id": "pead", "name": "الانجراف بعد الأرباح (PEAD)", "ev": "خف", "delay": "—",
+   "what": "زمان كان السهم يكمل باتجاه مفاجأة الأرباح أسابيع. بالشركات الكبيرة الحركة صارت تنتهي بنفس اليوم تقريباً.",
+   "nums": "Martineau: اختفى من الأسهم غير الصغيرة جداً بين 2001 و2006. أوراق 2025 تقول رجع، وSubrahmanyam يرد إن رجوعه بس بالأسهم الصغيرة جداً (بدونها t=1.43 غير معنوي).",
+   "plan": "لا تبني على إن السهم بيكمل أيام بعد 27 يناير بنفس الاتجاه. أغلب الحركة بأول يوم.",
+   "src": [{"t": "UCLA Anderson Review، هل رجع PEAD؟", "url": "https://anderson-review.ucla.edu/is-post-earnings-announcement-drift-a-thing-again", "date": "2025"}, {"t": "Martineau, Rest in Peace Post-Earnings Announcement Drift (Critical Finance Review)", "url": "https://cfr.ivo-welch.info/published/papers/martineau2021rest.pdf", "date": "2022"}]},
+  {"id": "momentum", "name": "الزخم (شراء اللي طالع)", "ev": "متوسط", "delay": "—",
+   "what": "الأسهم اللي صعدت آخر 12 شهر (بدون الشهر الأخير) تميل تكمل، مع انهيارات مفاجئة أحياناً.",
+   "nums": "في أمريكا محفظة الزخم الطويلة بس طلعت 15.4% بالسنة مقابل 14.2% للسوق بعد 2013، قبل التكاليف. على مستوى العالم أضعف.",
+   "plan": "هنا يعاكس خطتك: الشراء تحت 370 شراء بعد ضعف، والزخم يقول الشراء مع القوة. عشان كذا نعرض زخم السهم الحي.",
+   "src": [{"t": "Alpha Architect، Value and Momentum Everywhere بعد النشر", "url": "https://alphaarchitect.com/value-momentum-everywhere/", "date": "2026"}]},
+  {"id": "vrp", "name": "علاوة التذبذب (هل الأوبشن غالي؟)", "ev": "قوي", "delay": "لحظي",
+   "what": "بالمتوسط التذبذب الضمني أعلى من اللي يصير فعلاً، فمشتري الأوبشن يدفع علاوة تأمين. بس الأسهم اللي تذبذبها التاريخي أعلى من الضمني بفرق كبير أوبشناتها عادة أرخص.",
+   "nums": "Carr وWu 2009: مشتري التذبذب يخسر بالمتوسط. Goyal وSaretto 2009: الفرق بين التذبذب التاريخي والضمني يتنبأ بعوائد الأوبشن (عقود قريبة، قبل التكاليف).",
+   "plan": "نقارن IV العقود الطويلة بالتذبذب التاريخي الحي. لما IV أقل من التاريخي، العقد مو غالي مقارنة بحركة السهم الفعلية، وهذا في صالح شراءك.",
+   "src": [{"t": "Carr & Wu, Variance Risk Premiums (RFS 2009)", "url": "https://en.wikipedia.org/wiki/Variance_risk_premium", "date": "2009"}, {"t": "Goyal & Saretto, Cross-section of option returns and volatility (JFE 2009)", "url": "https://econpapers.repec.org/RePEc:eee:jfinec:v:94:y:2009:i:2:p:310-326", "date": "2009"}]},
+  {"id": "short", "name": "الفائدة القصيرة", "ev": "قوي للسوق، أضعف للسهم الواحد", "delay": "مرتين بالشهر، متأخرة قرابة أسبوع",
+   "what": "البائعون على المكشوف بالعادة مطّلعين. مجموع الفائدة القصيرة بالسوق من أقوى المتنبئات بعوائده.",
+   "nums": "Rapach وRinggenberg وZhou 2016: R² سنوي 13% خارج العينة لعوائد السوق كله.",
+   "plan": "تسلا نسبتها منخفضة، فما تعطي إشارة الحين. تصير مهمة لو قفزت بقوة.",
+   "src": [{"t": "Rapach, Ringgenberg & Zhou, Short interest and aggregate stock returns (JFE 2016)", "url": "https://econpapers.repec.org/RePEc:eee:jfinec:v:121:y:2016:i:1:p:46-65", "date": "2016"}]},
+  {"id": "ark", "name": "صفقات ARK اليومية", "ev": "ما فيه دليل", "delay": "يومي (نشرة بعد الإغلاق)",
+   "what": "ARK الوحيد اللي ينشر صفقاته كل يوم. بس بيعها لتسلا غالباً تخفيف آلي لما وزن السهم يتعدى 10% من الصندوق.",
+   "nums": "1 ديسمبر 2026: باع ARKW‏ 8,008 سهم (حوالي 3.4 مليون$) بعد ما صعد السهم 3% لـ424.46 وصار وزنه قرابة 10%. بالربع الثالث زاد ARK مركزه 22% لـ3.37 مليون سهم حسب 13F.",
+   "plan": "بيع ARK بعد صعود مو إشارة سلبية. شراؤهم بعد نزول أوضح، بس ما فيه دراسة تثبت إنه يتنبأ.",
+   "src": [{"t": "Stocktwits، ARK تبيع تسلا", "url": "https://stocktwits.com/news-articles/markets/equity/cathie-wood-ark-sells-tesla-buys-spacex-influencer-merger-5-musk-bets-one-stock/cN5TIoYR9Yo", "date": "2026-12-02"}, {"t": "TIKR، 18 صندوق اشتروا تسلا و15 باعوا", "url": "https://www.tikr.com/blog/cathie-wood-brad-gerstner-and-16-other-big-funds-bought-tesla-last-quarter-while-15-sold-whos-right", "date": "2026-11-22"}]}
+ ],
+ "funds": {
+  "asOf": "2026-09-30", "qStart": "2026-07-01", "filedBy": "2026-11-16", "next": "2027-02-16",
+  "nextNote": "تقارير الربع الرابع (نهاية 31 ديسمبر) آخر موعد لها منتصف فبراير 2027",
+  "active": [
+   {"who": "Altimeter (براد غيرستنر)", "move": "فتح مركز جديد", "shares": "1.92 مليون", "side": 1},
+   {"who": "Viking Global", "move": "ضاعف مركزه أكثر من 4 مرات", "shares": "2.34 مليون", "side": 1},
+   {"who": "ARK (كاثي وود)", "move": "+22%", "shares": "3.37 مليون", "side": 1},
+   {"who": "Atreides (غافن بيكر)", "move": "-62%", "shares": "", "side": -1},
+   {"who": "Edgewood", "move": "-31%", "shares": "", "side": -1},
+   {"who": "Blue Sparrow", "move": "-90%", "shares": "76,500", "side": -1}
+  ],
+  "activeSrc": {"t": "TIKR", "url": "https://www.tikr.com/blog/cathie-wood-brad-gerstner-and-16-other-big-funds-bought-tesla-last-quarter-while-15-sold-whos-right", "date": "2026-11-22"},
+  "big": "أكبر 10 حاملين 17.7% من الأسهم، وأغلبهم صناديق مؤشرات (فانغارد وستيت ستريت وجيود) تتحرك مع المؤشر مو بقرار. JPMorgan خفف 21% وباركليز زاد 424%، والبنوك غالباً تحوط.",
+  "bigSrc": {"t": "sec-api.io", "url": "https://sec-api.io/insights/who-holds-tesla-inc-tsla-top-13f-holders-at-q3-2026-top-10-at-17-7-and-musk-at-19-9-sec-filing-analysis", "date": "2026-12-11"}
+ },
+ "insiderHistory": [
+  {"date": "2025-09-12", "filed": "2025-09-15", "who": "إيلون ماسك", "what": "شراء من السوق، حوالي 2.5 مليون سهم بقرابة مليار دولار", "src": {"t": "Electrek", "url": "https://electrek.co/2025/09/15/elon-musk-sends-teslas-stock-soaring-on-1-billion-purchase-amid-suspicious-transactions/", "date": "2025-09-15"}}
+ ],
+ "arkTrades": [
+  {"date": "2026-12-01", "fund": "ARKW", "side": -1, "shares": 8008, "why": "وزن السهم قارب 10%"}
+ ]
+}

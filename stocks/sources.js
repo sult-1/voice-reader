@@ -67,6 +67,20 @@ export async function finviz(get, sym) {
   const out = {};
   for (let i = 0; i + 1 < tds.length; i += 2) out[tds[i].textContent.trim()] = tds[i + 1].textContent.trim();
   if (!Object.keys(out).length) throw new Error("فينفيز غيّر شكل صفحته");
+  // analyst rating changes and insider filings on the same page (kept apart from the label -> text pairs)
+  const tables = [...doc.querySelectorAll("table")];
+  const cells = (tr) => [...tr.cells].map((c) => c.textContent.replace(/\s+/g, " ").trim());
+  const rt = tables.filter((t) => /^Date\s*Action/.test((t.rows[0] && t.rows[0].textContent.trim()) || "")).pop();
+  if (rt) out._ratings = [...rt.rows].slice(1).map((tr) => {
+    const c = cells(tr), who = tr.cells[2] && tr.cells[2].cloneNode(true);
+    if (who) who.querySelectorAll("span,img").forEach((x) => x.remove());   // the logo letter in front of the name
+    return { d: c[0], act: c[1], who: who ? who.textContent.trim() : c[2], rating: c[3], target: c[4] };
+  }).filter((r) => r.d && Date.parse(r.d));
+  const it = tables.filter((t) => /^Insider Trading/.test((t.rows[0] && t.rows[0].textContent.trim()) || "")).pop();
+  if (it) out._insiders = [...it.rows].slice(1).map((tr) => {
+    const c = cells(tr);
+    return { who: c[0], rel: c[1], d: c[2], tx: c[3], cost: c[4], sh: c[5], val: c[6], filed: c[8] };
+  }).filter((r) => r.who && r.tx);
   return out;
 }
 

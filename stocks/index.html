@@ -64,7 +64,7 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 </head>
 <body>
 <div class="top">
-  <h1>لوحة الأسهم <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.2</small></h1>
+  <h1>لوحة الأسهم <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.3</small></h1>
   <div class="row" style="margin:0">
     <select id="ticker" aria-label="السهم"></select>
     <button id="refresh" title="يجيب كل شي من جديد الحين">↻ حدّث البيانات</button>
@@ -83,6 +83,7 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
   <div class="tabs">
     <button data-tab="board" class="on">اللوحة</button>
     <button data-tab="priced">وش مسعّر السوق</button>
+    <button data-tab="smart">الفلوس الذكية</button>
     <button data-tab="options">الأوبشنز</button>
     <button data-tab="calc">حاسبة المضاعف</button>
     <button data-tab="mine">بصمتي</button>
@@ -103,6 +104,13 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <div class="muted">لكل محرّك: الإجماع المنشور، وتقديرنا لللي مسعّره السهم فعلاً (تقدير مو رقم منشور، ومعه طريقته)، وتوقعك، والفعلي لما يطلع. الحكم يقارن الفعلي بالاثنين: ممكن يهزم الإجماع ويبقى تحت المسعّر.</div>
       <div id="pricedAt" class="muted"></div></div>
     <div id="drivers"></div>
+  </section>
+
+  <section class="tab" id="tab-smart">
+    <div class="panel"><h2>الفلوس الذكية</h2>
+      <div class="muted">كيف يحاول المحللين والصناديق يتفوقون على السوق، وش اللي يثبت منه بالأرقام بعد التكاليف، ووش نقدر نتابع منه لهالسهم وبكم يتأخر. المتابعة هنا مو لحظية للصناديق: تقاريرهم كل ربع ومتأخرة.</div>
+      <div id="smartAt" class="muted"></div></div>
+    <div id="smart" class="drv"></div>
   </section>
 
   <section class="tab" id="tab-options">
@@ -169,6 +177,6 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="panel muted">اللوحة تقرأ بس. ما تشتري ولا تبيع ولا تعدّل أي أمر في أي موقع.</div>
   </section>
 </div>
-<script type="module" src="app.js?v=2.2"></script>
+<script type="module" src="app.js?v=2.3"></script>
 </body>
 </html>
