@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=2.7";
-import * as S from "./sources.js?v=2.7";
+import * as C from "./calc.js?v=2.8";
+import * as S from "./sources.js?v=2.8";
 
-const VERSION = "2.7", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "2.8", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=2.7")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=2.8")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -1061,7 +1061,7 @@ function flowPanel(a) {
   const o = b.opt, S0 = a && a.price;
   if (o && o.chains && S0) {
     let cv = 0, pv = 0, cPrem = 0, pPrem = 0, cBuy = 0, cSell = 0, pBuy = 0, pSell = 0; const legs = [];
-    for (const dt of o.dates) { const ch = o.chains[dt]; if (!ch) continue;
+    for (const dt of o.dates) { const ch = o.chains[dt]; if (!ch || yearsTo(dt) * 365 < 5) continue;   // contracts ending this week are day-trading noise
       for (const [type, list] of [["C", ch.calls], ["P", ch.puts]]) for (const x of list) {
         if (!x.vol || x.K < S0 * 0.75 || x.K > S0 * 1.25) continue;   // deep in/out of the money prints are mostly spreads and swaps
         const prem = x.vol * (x.lastP || 0) * 100, sp = x.ask > 0 && x.bid > 0 ? x.ask - x.bid : null;
@@ -1070,7 +1070,7 @@ function flowPanel(a) {
         else { pv += x.vol; pPrem += prem; if (side > 0) pBuy += x.vol; if (side < 0) pSell += x.vol; }
         legs.push({ type, date: dt, K: x.K, vol: x.vol, oi: x.oi, prem, side, last: x.lastP });
       } }
-    cards.push(card("عقود اليوم: كول مقابل بوت (±25% من السعر)", `${n2(cv, 0)} · ${n2(pv, 0)}`, `البوت ÷ الكول ${n2(cv ? pv / cv : null, 2)} · قيمة الكول ${n2(cPrem / 1e6, 0)} مليون$ والبوت ${n2(pPrem / 1e6, 0)} مليون$`, { tone: cPrem > pPrem ? "up" : "down" }));
+    cards.push(card("عقود اليوم: كول مقابل بوت (±25% من السعر، بدون عقود هالأسبوع)", `${n2(cv, 0)} · ${n2(pv, 0)}`, `البوت ÷ الكول ${n2(cv ? pv / cv : null, 2)} · قيمة الكول ${n2(cPrem / 1e6, 0)} مليون$ والبوت ${n2(pPrem / 1e6, 0)} مليون$`, { tone: cPrem > pPrem ? "up" : "down" }));
     cards.push(card("الكول: انشرى أو انباع؟ (تقدير)", `${n2(cBuy, 0)} شراء · ${n2(cSell, 0)} بيع`, "حسب آخر صفقة لكل عقد: عند سعر الطلب = شراء، عند العرض = بيع", { tone: tone(cBuy - cSell) }));
     cards.push(card("البوت: انشرى أو انباع؟ (تقدير)", `${n2(pBuy, 0)} شراء · ${n2(pSell, 0)} بيع`, "شراء البوت = تحوط أو رهان نزول · بيع البوت = ناس مستعدة تشتري السهم أرخص", { tone: tone(pSell - pBuy) }));
     // open interest change against yesterday's row
@@ -1085,7 +1085,7 @@ function flowPanel(a) {
       for (const x of top) t.append(el("tr", {}, el("td", { textContent: `${x.type === "C" ? "كول" : "بوت"} ${n2(x.K, 0)}`, className: x.type === "C" ? "up" : "down" }), el("td", { textContent: dateOf(x.date) }),
         el("td", { textContent: n2(x.vol, 0) }), el("td", { textContent: n2(x.oi, 0) }), el("td", { textContent: x.oi && x.vol > x.oi ? "غالباً مراكز جديدة" : "" }),
         el("td", { textContent: x.side > 0 ? "عند الطلب (شراء)" : x.side < 0 ? "عند العرض (بيع)" : "بالنص" }), el("td", { textContent: n2(x.prem / 1e6, 1) + " مليون$" })));
-      rowsOut.push(el("h3", { textContent: "أكثر العقود تداولاً اليوم (سترايكات ±25% من السعر)" }), el("div", { style: "overflow:auto" }, t));
+      rowsOut.push(el("h3", { textContent: "أكثر العقود تداولاً اليوم (±25% من السعر، بدون عقود تنتهي خلال 5 أيام)" }), el("div", { style: "overflow:auto" }, t));
     }
   }
   // 4. short sellers, funds, insiders, analysts: one line each, with their delay
