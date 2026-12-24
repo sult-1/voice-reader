@@ -1008,24 +1008,26 @@ function paintFalls(a) {
     const rows = legRows(lc.ch, price, "C").filter((r) => r.ivc), T = yearsTo(lc.d);
     if (rows.length) {
       const strikeFor = (L) => rows.reduce((b, r) => (Math.abs(r.K - L * (1 - p.itm / 100)) < Math.abs(b.K - L * (1 - p.itm / 100)) ? r : b), rows[0]);
-      const t = el("table", { className: "tbl" }, el("tr", {}, ...["دخول عند", "السترايك", "بعد", "السهم (وسيط الكسرات)", "العقد", "السهم (ربع الحالات الأسوأ)", "العقد", "المضاعف بالوسيط"].map((x) => el("th", { textContent: x }))));
+      const groups = [["كل الكسرات", sb], ["لو رجعة سريعة (ما قفل 10% تحت)", shallow], ["لو قفل 10% تحت", deep]];
+      const t = el("table", { className: "tbl" }, el("tr", {}, el("th", { textContent: "دخول عند" }), el("th", { textContent: "بعد" }),
+        ...groups.flatMap(([g, list]) => [el("th", { textContent: `السهم: ${g} (${list.length})` }), el("th", { textContent: "العقد" })]), el("th", { textContent: "المضاعف (كل الكسرات)" })));
       for (const L of [L1, L2]) {
         const r = strikeFor(L), buy = C.bs(L, r.K, T, rate(), r.ivc, "C").price;
+        const val = (sMove, n) => C.bs(L * (1 + sMove), r.K, Math.max(T - n / 252, 0), rate(), r.ivc, "C").price / buy - 1;
         FWD.slice(0, 4).forEach((n, k) => {
-          const mv = sb.map((x) => x.f[k]), m = quant(mv, 0.5), q1 = quant(mv, 0.25);
-          const val = (s) => C.bs(L * (1 + s), r.K, Math.max(T - n / 252, 0), rate(), r.ivc, "C").price / buy - 1;
-          const gm = val(m), gq = val(q1), mult = C.multiple(gm, m);
-          t.append(el("tr", {}, el("td", { textContent: k ? "" : n2(L, 0) }), el("td", { textContent: k ? "" : n2(r.K, 0) }), el("td", { textContent: FWDW[k] }),
-            el("td", { textContent: pct(m, 1), className: tone(m) }), el("td", { textContent: pct(gm, 0), className: tone(gm) }),
-            el("td", { textContent: pct(q1, 1), className: tone(q1) }), el("td", { textContent: pct(gq, 0), className: tone(gq) }), el("td", { textContent: mult == null ? "—" : n2(mult, 2) + "x" })));
+          const cells = [], meds = groups.map(([, list]) => quant(list.map((x) => x.f[k]), 0.5));
+          meds.forEach((m) => { const g = m == null ? null : val(m, n); cells.push(el("td", { textContent: pct(m, 1), className: tone(m) }), el("td", { textContent: g == null ? "—" : pct(g, 0), className: tone(g) })); });
+          const g0 = meds[0] == null ? null : val(meds[0], n), mult = C.multiple(g0, meds[0]);
+          t.append(el("tr", {}, el("td", { textContent: k ? "" : `${n2(L, 0)} (سترايك ${n2(r.K, 0)})` }), el("td", { textContent: FWDW[k] }), ...cells, el("td", { textContent: mult == null ? "—" : n2(mult, 2) + "x" })));
         });
-        for (const s of [0.25, 0.5]) { const g = C.bs(L * (1 + s), r.K, Math.max(T - 0.5, 0), rate(), r.ivc, "C").price / buy - 1;
-          t.append(el("tr", {}, el("td"), el("td"), el("td", { textContent: "6 شهور" }), el("td", { textContent: pct(s, 0), className: "up" }), el("td", { textContent: pct(g, 0), className: "up" }), el("td"), el("td"), el("td", { textContent: n2(C.multiple(g, s), 2) + "x" }))); }
+        for (const sMove of [0.25, 0.5]) { const g = val(sMove, 126);
+          t.append(el("tr", {}, el("td"), el("td", { textContent: "6 شهور" }), el("td", { textContent: pct(sMove, 0), className: "up" }), el("td", { textContent: pct(g, 0), className: "up" }), el("td"), el("td"), el("td"), el("td"), el("td", { textContent: n2(C.multiple(g, sMove), 2) + "x" }))); }
       }
       p4.append(el("h3", { textContent: "عقد خطتك لو مشى السهم مثل الكسرات السابقة" }), el("div", { style: "overflow:auto" }, t),
-        el("div", { className: "muted", textContent: `الحركة من سعر الكسر في ${sb.length} كسر (20% تحت أعلى 3 شهور، كل التاريخ). العقد: عقود ${dateOf(lc.d)} بلاك شولز على IV السترايك اليوم، مع مرور الوقت، بدون تغيّر IV. صفوف +25% و+50% للمقارنة.` }));
+        el("div", { className: "muted", textContent: `وسيط الحركة من سعر الكسر (20% تحت أعلى 3 شهور، كل التاريخ). العقد: عقود ${dateOf(lc.d)} بلاك شولز على IV السترايك اليوم، مع مرور الوقت، بدون تغيّر IV. صفوف +25% و+50% للمقارنة.` }));
     }
   }
+  p2.append(el("div", { className: "muted", textContent: "اختبرت 24 ديسمبر وش غير الـ10% يفرق الرجعة السريعة عن الطويلة، على 96 كسر: حال السوق (S&P قريب من قمته: رجع بسرعة 44 من 52، نازل 10% أو أكثر: 16 من 20)، حجم يوم الكسر (1.5 ضعف المعتاد أو أكثر: 24 من 27، أقل: 58 من 69)، وRSI تحت 30 (23 من 27، فوقها: 59 من 69). ولا واحد منها يفرق بشكل واضح، فما حطيتها كقاعدة." }));
   root.append(p1, p2, p3, p4);
 }
 
