@@ -1,8 +1,8 @@
 // Plays a book of the voice reader's shelf over its real PDF pages: colours the spoken sentence and
 // scrolls with it. Shares the shelf, the place and the speed with the reader through the same storage
 // (IndexedDB "vr2", localStorage "vr2.books"); the PDFs are kept in a database of its own ("vrf").
-import { pageString, place, boxes, letterAt } from "./map.js?v=1.1";
-const VERSION = "1.1";
+import { pageString, place, boxes, letterAt } from "./map.js?v=1.2";
+const VERSION = "1.2";
 const PDFJS = "./vendor/pdf.min.mjs", WORKER = new URL("./vendor/pdf.worker.min.mjs", import.meta.url).href;
 const SPEEDS = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3];
 const BASE = 1.55;      // the reader's own: its 1x plays the raw audio 1.55 times faster (index.html 2.2)
@@ -217,6 +217,10 @@ async function pageInfo(p) {
     for (; i < chunks.length && chunks[i][0] < z; i++) spans.push([chunks[i][0] - a, Math.min(chunks[i][1], z) - a]);
     const sp = spokenOf(rec, p), at = place(sp, spans, P.s).at;
     spans.forEach((s, k) => { if (/^\d+$/.test(sp.slice(s[0], s[1]).trim()) && k === spans.length - 1) at[k] = "foot"; });   // the page number
+    if (p === 0 && at.length && !at[0] && P.item.length) {      // the overview page: only its title is spoken, not always word for word
+      const y = items[P.item[0]].transform[5]; let q = 0; while (q + 1 < P.item.length && (P.item[q + 1] < 0 || Math.abs(items[P.item[q + 1]].transform[5] - y) < 4)) q++;
+      at[0] = [0, q + 1];
+    }
     return { pg, vp, items, P, first, at };
   })();
   info.set(p, job);
@@ -291,11 +295,12 @@ function spot() {
   if (!at) return R[R.length - 1];
   const a = rec.pairs[i][1], z = rec.pairs[i + 1]?.[1] ?? AU.duration, f = z > a ? Math.max(0, Math.min(0.999, (AU.currentTime - a) / (z - a))) : 0;
   const k = Math.floor(at[0] + f * (at[1] - at[0]));
-  let q = k; while (q > at[0] && I.P.item[q] < 0) q--;
+  let q = Math.min(k, I.P.item.length - 1); while (q > at[0] && I.P.item[q] < 0) q--;
   return boxes(I.P, I.items, q, q + 1, I.vp.height)[0] || R[0];
 }
+let moving = 0;                    // a smooth scroll under way isn't started over ten times a second
 function follow(jump) {
-  if (!following || !marked || !doc || document.hidden) return;
+  if (!following || !marked || !doc || document.hidden || (!jump && Date.now() < moving)) return;
   const D = $("doc"), { p, R } = marked, e = el(p), [w] = inner(p), s = e.clientWidth / w, S = spot();
   const y = (v) => e.offsetTop + (v - crop.t) * s, x = (v) => e.offsetLeft + (v - crop.l) * s, vh = D.clientHeight, vw = D.clientWidth;
   let top = R.length ? y(Math.min(...R.map((r) => r.y0))) : e.offsetTop, bot = R.length ? y(Math.max(...R.map((r) => r.y1))) : top + 20;
@@ -306,6 +311,7 @@ function follow(jump) {
   if (o.top === undefined && o.left === undefined) return;
   if (o.top !== undefined && Math.abs(o.top - st) < 3 && o.left === undefined) return;
   const far = o.top !== undefined && Math.abs(o.top - st) > vh * 2;
+  moving = Date.now() + 500;
   D.scrollTo({ ...o, behavior: jump || far || matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
 }
 function letGo() { if (!following || !doc) return; following = false; $("back").classList.remove("hide"); }
