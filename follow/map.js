@@ -83,6 +83,7 @@ export function place(spoken, spans, page) {
  *  `gap` marks an equation (or a break) of its own between two lines of the same sentence. */
 export function boxes(page, items, a, z, H) {
   const lines = []; let L = null, prev = -1;
+  z = Math.min(z, page.item.length);        // a page's last sentence runs on to the blank line after it
   for (let k = a; k < z; k++) {
     const i = page.item[k];
     if (i < 0 || i === prev || !(items[i].str || "").trim()) continue;

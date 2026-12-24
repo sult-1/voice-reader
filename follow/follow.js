@@ -1,8 +1,8 @@
 // Plays a book of the voice reader's shelf over its real PDF pages: colours the spoken sentence and
 // scrolls with it. Shares the shelf, the place and the speed with the reader through the same storage
 // (IndexedDB "vr2", localStorage "vr2.books"); the PDFs are kept in a database of its own ("vrf").
-import { pageString, place, boxes, letterAt } from "./map.js?v=1.0";
-const VERSION = "1.0";
+import { pageString, place, boxes, letterAt } from "./map.js?v=1.1";
+const VERSION = "1.1";
 const PDFJS = "./vendor/pdf.min.mjs", WORKER = new URL("./vendor/pdf.worker.min.mjs", import.meta.url).href;
 const SPEEDS = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3];
 const BASE = 1.55;      // the reader's own: its 1x plays the raw audio 1.55 times faster (index.html 2.2)
