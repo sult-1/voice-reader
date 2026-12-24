@@ -1,9 +1,9 @@
 // Plays a book of the voice reader's shelf over its real PDF pages: colours the spoken sentence and
 // scrolls with it. Shares the shelf, the place and the speed with the reader through the same storage
 // (IndexedDB "vr2", localStorage "vr2.books"); the PDFs are kept in a database of its own ("vrf").
-import { pageString, place, boxes, letterAt } from "./map.js?v=1.3";
-import * as drive from "./drive.js?v=1.3";
-const VERSION = "1.3";
+import { pageString, place, boxes, letterAt } from "./map.js?v=1.4";
+import * as drive from "./drive.js?v=1.4";
+const VERSION = "1.4";
 const PDFJS = "./vendor/pdf.min.mjs", WORKER = new URL("./vendor/pdf.worker.min.mjs", import.meta.url).href;
 const SPEEDS = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3];
 const BASE = 1.55;      // the reader's own: its 1x plays the raw audio 1.55 times faster (index.html 2.2)
@@ -69,6 +69,17 @@ async function fits(doc, r) {
     if (s === sp || place(sp, [[0, Math.min(sp.length, 300)]], s).at[0]) good++;
   }
   return good > 0 && good >= seen - 1;
+}
+
+/** The quick form for Drive, from pages that are read anyway. */
+async function pair(doc, r) {
+  if (!pagesOf(r) || doc.numPages !== r.pages.length) return false;
+  for (const p of [1, 2]) {
+    if (p >= doc.numPages) break; const sp = spokenOf(r, p); if (sp.length < 60) continue;
+    const s = pageString((await (await doc.getPage(p + 1)).getTextContent()).items).s;
+    return s === sp || !!place(sp, [[0, Math.min(sp.length, 300)]], s).at[0];
+  }
+  return true;
 }
 
 // ------------------------------------------------------------- shelf --
@@ -180,7 +191,12 @@ async function openBook(id) {
     const r = h.rec;
     if (me !== opening) { d.loadingTask.destroy(); return; }
     if (!r) throw new Error("ملف الصوت انحذف من هذا الجهاز. أضفه مرة ثانية من ملف .vrbook");
-    if (!pagesOf(r) || d.numPages !== r.pages.length) throw new Error("الـPDF اللي في Drive مو نفس نسخة الصوت");
+    if (dp && !await pair(d, r)) {
+      d.loadingTask.destroy(); if (dk) throw new Error("الـPDF اللي في Drive مو نفس نسخة الصوت");
+      if (me !== opening) return;
+      history.replaceState({ b: "d:" + dp.key }, ""); await openBook("d:" + dp.key);      // the book was made again since its audio was put on this device
+      return toast("نسخة الصوت اللي على جهازك أقدم من الـPDF، فشغلت الاثنين من Drive", 7000);
+    }
     stream?.close(); stream = dk ? await drive.audio(dk.aud, h.from) : null; pdfDrive = !p; readTo = -1;
     if (dk) { b.len = r.text.length; b.dur = (dk.aud.size - h.from) / 4000; }
     book = b; rec = r; doc = d; info.clear(); drawn.clear(); following = true; $("back").classList.add("hide");

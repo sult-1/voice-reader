@@ -1,6 +1,6 @@
 // Reads his books straight from Google Drive, piece by piece as they're played. Read only, nothing is saved:
 // the permission lasts an hour and lives in this tab alone.
-import { CLIENT_ID } from "./config.js?v=1.3";
+import { CLIENT_ID } from "./config.js?v=1.4";
 const SCOPE = "https://www.googleapis.com/auth/drive.readonly", API = "https://www.googleapis.com/drive/v3/";
 const FOLDER = "الكتب النهائية", HOME = location.origin + location.pathname.replace(/[^/]*$/, "");
 const jget = (s, k) => { try { return JSON.parse(s.getItem(k) || "null"); } catch (e) { return null; } };
