@@ -2,8 +2,8 @@
 // scrolls with it. Shares the shelf, the place and the speed with the reader through the same storage
 // (IndexedDB "vr2", localStorage "vr2.books"). The book opened last is kept in a database of its own ("vrf"):
 // its PDF, and its audio when the reader doesn't have it. Opening another one replaces it.
-import { pageString, place, boxes, letterAt } from "./map.js?v=1.6";
-const VERSION = "1.6";
+import { pageString, place, boxes } from "./map.js?v=1.7";
+const VERSION = "1.7";
 const PDFJS = "./vendor/pdf.min.mjs", WORKER = new URL("./vendor/pdf.worker.min.mjs", import.meta.url).href;
 const SPEEDS = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3];
 const BASE = 1.55;      // the reader's own: its 1x plays the raw audio 1.55 times faster (index.html 2.2)
@@ -159,7 +159,7 @@ async function openBook(id, now) {
     const d = await openPdf(p.blob);
     if (me !== opening) { d.loadingTask.destroy(); return; }
     if (own1) b.len = r.text.length;
-    book = b; rec = r; doc = d; info.clear(); drawn.clear(); following = true; $("back").classList.add("hide");
+    book = b; rec = r; doc = d; info.clear(); drawn.clear(); following = true; stopLooking();
     const P = r.pairs; chunks = P.map((x, i) => [x[0], i + 1 < P.length ? P[i + 1][0] : r.text.length]);
     seen = b.pos || 0; const o = own()[id]; if (o && b.pos === o.pos) seen = o.seen;
     cur = idxAt(placeOf(b));
@@ -261,7 +261,7 @@ function drop(p) {
   e.task?.cancel(); if (e.canvas) { e.canvas.remove(); e.canvas.width = e.canvas.height = 0; }
   info.get(p)?.then((I) => { if (!drawn.has(p)) try { I.pg.cleanup(); } catch (x) { /* still drawing */ } }, () => {});
 }
-$("doc").addEventListener("scroll", () => drawSoon(), { passive: true });
+$("doc").addEventListener("scroll", () => { drawSoon(); if (lookT) { clearTimeout(lookT); lookT = setTimeout(settle, 500); } }, { passive: true });
 
 // ------------------------------------------------------ follow the voice --
 let marked = null, showN = 0;      // {p, k, at, rects}
@@ -284,6 +284,7 @@ async function show(jump) {
     el(p).append(m);
   }
   marked = { p, i, at: near ? null : at, I, R };
+  if (!following && !lookT && inView(0.12, 0.7)) { following = true; bar(); }      // the voice reached the part he's looking at
   follow(jump);
 }
 /** Where the voice is now, guessed inside the sentence by time: a box in the page's points. */
@@ -297,7 +298,7 @@ function spot() {
 }
 let moving = 0;                    // a smooth scroll under way isn't started over ten times a second
 function follow(jump) {
-  if (!following || !marked || !doc || document.hidden || (!jump && Date.now() < moving)) return;
+  if (!following || lookT || !marked || !doc || document.hidden || (!jump && Date.now() < moving)) return;
   const D = $("doc"), { p, R } = marked, e = el(p), [w] = inner(p), s = e.clientWidth / w, S = spot();
   const y = (v) => e.offsetTop + (v - crop.t) * s, x = (v) => e.offsetLeft + (v - crop.l) * s, vh = D.clientHeight, vw = D.clientWidth;
   let top = R.length ? y(Math.min(...R.map((r) => r.y0))) : e.offsetTop, bot = R.length ? y(Math.max(...R.map((r) => r.y1))) : top + 20;
@@ -311,21 +312,68 @@ function follow(jump) {
   moving = Date.now() + 500;
   D.scrollTo({ ...o, behavior: jump || far || matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
 }
-function letGo() { if (!following || !doc) return; following = false; $("back").classList.remove("hide"); }
-function comeBack() { following = true; $("back").classList.add("hide"); follow(true); }
-$("back").onclick = comeBack;
+/* The reading place moves with the voice only. Scrolling, the slider and taps just look around: the voice goes on
+ * where it was, and the bar at the bottom brings the page back to it or, if he asks, moves the voice here. */
+let lookT = 0, lookFrom = 0, held = false, here = null, hereT = 0;      // here: the sentence he pointed at
+function bar() {
+  const away = !following && !!doc;
+  $("bReturn").classList.toggle("hide", !away); $("bHere").classList.toggle("hide", !away && here === null); $("bar").classList.toggle("hide", !away && here === null);
+  if (away && marked) $("bReturn").textContent = `↧ ارجع للصوت (ص ${ar(marked.p + 1)})`;
+}
+function stopLooking() { clearTimeout(lookT); lookT = 0; clearTimeout(hereT); here = null; document.querySelectorAll(".pt").forEach((x) => x.remove()); bar(); }
+/** Is the sentence being read inside this part of the screen? */
+function inView(a, z) {
+  if (!marked?.R.length) return false; const D = $("doc"), e = el(marked.p), k = e.clientWidth / inner(marked.p)[0], S = spot(), y = e.offsetTop + (S.y0 - crop.t) * k - D.scrollTop;
+  return y > D.clientHeight * a && y < D.clientHeight * z;
+}
+function look() {
+  if (!doc) return; if (!lookT) lookFrom = $("doc").scrollTop;
+  if (here !== null && !lookT) { here = null; document.querySelectorAll(".pt").forEach((x) => x.remove()); }
+  clearTimeout(lookT); lookT = setTimeout(settle, 500);
+}
+/** The finger is up and the page stopped: a small slip with the sentence still on screen changes nothing. */
+function settle() {
+  if (held) { lookT = setTimeout(settle, 300); return; } lookT = 0; if (!doc) return;
+  if (following) following = Math.abs($("doc").scrollTop - lookFrom) < $("doc").clientHeight * 0.25 && inView(0, 0.95); else if (inView(0.12, 0.7)) following = true;
+  bar(); follow();
+}
+function comeBack() { following = true; stopLooking(); follow(true); }
+$("bReturn").onclick = comeBack;
+$("bHere").onclick = () => {
+  const from = cur, D = $("doc").getBoundingClientRect(), go = (i) => { if (i === null) return; following = true; stopLooking(); seekTo(i); if (AU.paused) AU.play().catch(() => {}); toast("الصوت من هنا", 12000, ["رجّعني", () => { following = true; stopLooking(); seekTo(from); }]); };
+  if (here !== null) go(here); else sentenceAt(D.left + D.width / 2, D.top + D.height * 0.2).then(go);
+};
+/** Shows a sentence without moving the voice. */
+async function viewAt(i) {
+  const p = pageAt(chunks[i][0]); let I; try { I = await pageInfo(p); } catch (e) { return; }
+  following = false; clearTimeout(lookT); lookT = 0; const at = I.at[i - I.first], b = at && at !== "foot" ? boxes(I.P, I.items, at[0], at[1], I.vp.height) : [];
+  point(i, p, b); const e = el(p), k = e.clientWidth / inner(p)[0];
+  $("doc").scrollTo({ top: Math.max(0, e.offsetTop + (b.length ? (b[0].y0 - crop.t) * k : 0) - $("doc").clientHeight * 0.25) }); bar(); drawSoon(0);
+}
+function point(i, p, R) {
+  document.querySelectorAll(".pt").forEach((x) => x.remove()); here = i; const [w, h] = inner(p);
+  for (const r of R) { if (r.gap) continue; const m = document.createElement("div"); m.className = "pt"; m.style.cssText = `left:${(r.x0 - 2 - crop.l) / w * 100}%;top:${(r.y0 - crop.t) / h * 100}%;width:${(r.x1 - r.x0 + 4) / w * 100}%;height:${(r.y1 - r.y0) / h * 100}%`; el(p).append(m); }
+}
+/** The sentence printed at this point of the screen, or null. */
+async function sentenceAt(cx, cy) {
+  const g = document.elementsFromPoint(cx, cy).find((x) => x.classList?.contains("pg")); if (!g || !rec) return null;
+  const p = +g.dataset.p, r = g.getBoundingClientRect(), k = r.width / inner(p)[0], I = await pageInfo(p);
+  let hit = null, bd = Infinity;
+  I.at.forEach((a, n) => { if (!a || a === "foot") return; for (const b of boxes(I.P, I.items, a[0], a[1], I.vp.height)) { const x = (cx - r.left) / k + crop.l, y = (cy - r.top) / k + crop.t, d = Math.hypot(Math.max(b.x0 - x, 0, x - b.x1) * 0.3, Math.max(b.y0 - y, 0, y - b.y1)); if (d < bd) { bd = d; hit = I.first + n; } } });
+  return hit;
+}
 
-// touch: one finger looks around (the page stops following), two fingers zoom, a tap plays from there
+// touch: one finger looks around, two fingers zoom, a tap points at a sentence and offers to read from it
 let pinch = null;
 const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
-$("doc").addEventListener("touchstart", (e) => { if (e.touches.length === 2) pinch = { d: dist(e.touches), z: zoom }; }, { passive: true });
+$("doc").addEventListener("touchstart", (e) => { held = true; if (e.touches.length === 2) pinch = { d: dist(e.touches), z: zoom }; }, { passive: true });
 $("doc").addEventListener("touchmove", (e) => {
   if (pinch && e.touches.length === 2) { if (e.cancelable) e.preventDefault(); const r = $("doc").getBoundingClientRect(), t = e.touches; setZoom(pinch.z * dist(t) / pinch.d, (t[0].clientX + t[1].clientX) / 2 - r.left, (t[0].clientY + t[1].clientY) / 2 - r.top); }
-  else letGo();
+  else look();
 }, { passive: false });
-$("doc").addEventListener("touchend", (e) => { if (e.touches.length < 2) pinch = null; }, { passive: true });
-$("doc").addEventListener("wheel", (e) => { if (e.ctrlKey) { e.preventDefault(); const r = $("doc").getBoundingClientRect(); setZoom(zoom * Math.exp(-e.deltaY / 300), e.clientX - r.left, e.clientY - r.top); } else letGo(); }, { passive: false });
-$("doc").addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse" && e.offsetX > $("doc").clientWidth) letGo(); });
+for (const k of ["touchend", "touchcancel"]) $("doc").addEventListener(k, (e) => { if (e.touches.length < 2) pinch = null; held = e.touches.length > 0; }, { passive: true });
+$("doc").addEventListener("wheel", (e) => { if (e.ctrlKey) { e.preventDefault(); const r = $("doc").getBoundingClientRect(); setZoom(zoom * Math.exp(-e.deltaY / 300), e.clientX - r.left, e.clientY - r.top); } else look(); }, { passive: false });
+$("doc").addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse" && e.offsetX > $("doc").clientWidth) look(); });
 function setZoom(z, fx, fy) {
   if (!doc) return; const D = $("doc"); fx ??= D.clientWidth / 2; fy ??= D.clientHeight * 0.3;
   z = Math.max(D.clientWidth > 900 ? 0.4 : 1, Math.min(4, z)); if (Math.abs(z - zoom) < 0.004) return;
@@ -336,19 +384,15 @@ function setZoom(z, fx, fy) {
   writeJson("vrf.zoom", Math.round(zoom * 100) / 100); drawSoon(250);
 }
 $("bIn").onclick = () => { setZoom(zoom * 1.2); follow(); }; $("bOut").onclick = () => { setZoom(zoom / 1.2); follow(); };
-let wasW = 0; new ResizeObserver(() => { if (!doc || $("doc").clientWidth === wasW) { follow(); return; } wasW = $("doc").clientWidth; if (wasW <= 900 && zoom < 1) zoom = 1; applyZoom(); follow(true); drawSoon(200); }).observe($("doc"));
+let wasW = 0; new ResizeObserver(() => { if (!doc || $("doc").clientWidth === wasW) { follow(); return; } wasW = $("doc").clientWidth; if (wasW <= 900 && zoom < 1) zoom = 1;
+  const D = $("doc"), p = bs(sizes.map((_, i) => i), D.scrollTop, (i) => el(i).offsetTop), y = (D.scrollTop - el(p).offsetTop) / el(p).clientHeight;      // the phone was turned: the same spot stays on top
+  applyZoom(); if (!following) D.scrollTop = el(p).offsetTop + y * el(p).clientHeight; follow(true); drawSoon(200); }).observe($("doc"));
 
 $("pages").onclick = async (e) => {
-  const g = e.target.closest(".pg"); if (!g || !rec) return;
-  const p = +g.dataset.p, r = g.getBoundingClientRect(), [w] = inner(p), s = r.width / w, I = await pageInfo(p);
-  const k = letterAt(I.P, I.items, (e.clientX - r.left) / s + crop.l, (e.clientY - r.top) / s + crop.t, I.vp.height); if (k < 0) return;
-  let hit = -1, bd = Infinity;
-  I.at.forEach((a, n) => { if (!a || a === "foot") return; const d = k < a[0] ? a[0] - k : k >= a[1] ? k - a[1] + 1 : 0; if (d < bd) { bd = d; hit = n; } });
-  if (hit < 0 || bd > 200) return;
-  const from = cur, to = I.first + hit; following = true; $("back").classList.add("hide");
-  if (to === from) return;
-  seekTo(to);
-  toast("الصوت من هنا", 6000, ["رجّعني", () => { comeBack(); seekTo(from); }]);
+  const i = await sentenceAt(e.clientX, e.clientY); if (i === null || !doc) return;
+  if (i === cur) { if (!following) comeBack(); return; }
+  const p = pageAt(chunks[i][0]), I = await pageInfo(p), at = I.at[i - I.first]; point(i, p, boxes(I.P, I.items, at[0], at[1], I.vp.height)); bar();
+  clearTimeout(hereT); hereT = setTimeout(() => { here = null; document.querySelectorAll(".pt").forEach((x) => x.remove()); bar(); }, 6000);
 };
 
 // ------------------------------------------------------------- audio --
@@ -394,12 +438,12 @@ $("bNext").onclick = () => seekTo(cur + 1);
 $("bSpd").onclick = () => { if (!book) return; setRate(SPEEDS.find((x) => x > (book.rate || 1) + 0.01) || SPEEDS[0]); save(true); meta(); };
 let sliding = false;
 $("seek").oninput = () => { if (!book) return; sliding = true; const off = book.len * $("seek").value / 1000; $("sNow").textContent = ar(Math.round($("seek").value / 10)) + "٪"; $("sPage").textContent = "ص " + ar(pageAt(off) + 1); };
-$("seek").onchange = () => { sliding = false; if (!book) return; following = true; $("back").classList.add("hide"); seekTo(idxAt(Math.round(book.len * $("seek").value / 1000))); };
+$("seek").onchange = () => { sliding = false; if (!book) return; const i = idxAt(Math.round(book.len * $("seek").value / 1000)); meta(); viewAt(i); };
 if ("mediaSession" in navigator) for (const [k, f] of Object.entries({ play: () => AU.play(), pause: () => AU.pause(), previoustrack: () => $("bPrev").click(), nexttrack: () => $("bNext").click() })) try { navigator.mediaSession.setActionHandler(k, f); } catch (e) { /* ignore */ }
 let lock = null; async function awake() { try { if (!document.hidden && !AU.paused) lock = await navigator.wakeLock?.request("screen"); } catch (e) { /* low battery */ } }
 document.addEventListener("visibilitychange", () => { if (document.hidden) save(true); else if (book) { awake(); show(true); drawSoon(0); } });
 addEventListener("pagehide", () => save(true));
-document.addEventListener("keydown", (e) => { if (!book || e.target.closest("input,button")) return; if (e.code === "Space") { e.preventDefault(); toggle(); } else if (e.key === "ArrowLeft") $("bPrev").click(); else if (e.key === "ArrowRight") $("bNext").click(); else if (["ArrowUp", "ArrowDown", "PageUp", "PageDown"].includes(e.key)) letGo(); });
+document.addEventListener("keydown", (e) => { if (!book || e.target.closest("input,button")) return; if (e.code === "Space") { e.preventDefault(); toggle(); } else if (e.key === "ArrowLeft") $("bPrev").click(); else if (e.key === "ArrowRight") $("bNext").click(); else if (["ArrowUp", "ArrowDown", "PageUp", "PageDown"].includes(e.key)) look(); });
 
 /* The reader open on the same book in another tab or beside this one: it saves its place every couple of
  * seconds while it plays. Two voices at once would be a mess, so ours stops and the page follows the reader's. */
