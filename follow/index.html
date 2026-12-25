@@ -71,7 +71,7 @@ h1{font-size:21px;margin:0}h1 small{font-size:12px;font-weight:400;color:var(--m
     <button id="bOut" aria-label="تصغير الصفحة">−</button><button id="bIn" aria-label="تكبير الصفحة">+</button></header>
   <div class="docwrap"><div id="doc" tabindex="0" aria-label="صفحات الكتاب"><div id="pages"></div></div>
     <div id="msg" class="hide" role="status"></div>
-    <div id="bar" class="hide"><button id="bReturn" class="primary">↧ ارجع للصوت</button><button id="bHere">▶ اقرأ من هنا</button></div></div>
+    <div id="bar" class="hide"><button id="bReturn" class="primary">↧ ارجع للصوت</button><button id="bHere">▶ ابدأ من هنا</button></div></div>
   <div class="player" role="region" aria-label="التشغيل">
     <div class="seek"><span id="sNow">0٪</span><input type="range" id="seek" min="0" max="1000" value="0" aria-label="مكانك في الكتاب"><span id="sPage"></span></div>
     <div class="ctl">
@@ -86,7 +86,7 @@ h1{font-size:21px;margin:0}h1 small{font-size:12px;font-weight:400;color:var(--m
   </div>
 </div>
 <script type="module">
-import("./follow.js?v=1.7").catch((e)=>{console.error(e);document.getElementById("list").textContent="ما قدرت أحمّل الصفحة. تأكد من الإنترنت وحدّثها مرة ثانية."});
+import("./follow.js?v=1.8").catch((e)=>{console.error(e);document.getElementById("list").textContent="ما قدرت أحمّل الصفحة. تأكد من الإنترنت وحدّثها مرة ثانية."});
 </script>
 </body>
 </html>

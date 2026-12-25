@@ -2,8 +2,8 @@
 // scrolls with it. Shares the shelf, the place and the speed with the reader through the same storage
 // (IndexedDB "vr2", localStorage "vr2.books"). The book opened last is kept in a database of its own ("vrf"):
 // its PDF, and its audio when the reader doesn't have it. Opening another one replaces it.
-import { pageString, place, boxes } from "./map.js?v=1.7";
-const VERSION = "1.7";
+import { pageString, place, boxes } from "./map.js?v=1.8";
+const VERSION = "1.8";
 const PDFJS = "./vendor/pdf.min.mjs", WORKER = new URL("./vendor/pdf.worker.min.mjs", import.meta.url).href;
 const SPEEDS = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3];
 const BASE = 1.55;      // the reader's own: its 1x plays the raw audio 1.55 times faster (index.html 2.2)
@@ -312,12 +312,13 @@ function follow(jump) {
   moving = Date.now() + 500;
   D.scrollTo({ ...o, behavior: jump || far || matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
 }
-/* The reading place moves with the voice only. Scrolling, the slider and taps just look around: the voice goes on
- * where it was, and the bar at the bottom brings the page back to it or, if he asks, moves the voice here. */
+/* The reading place moves with the voice only (his ask, Dec 25). Scrolling and the slider just look around, and the
+ * bar at the bottom brings the page back. Starting from another sentence takes three steps on purpose, so a touch in
+ * the pocket can't do it: pause, tap the sentence, press «ابدأ من هنا». While it plays a tap does nothing. */
 let lookT = 0, lookFrom = 0, held = false, here = null, hereT = 0;      // here: the sentence he pointed at
 function bar() {
-  const away = !following && !!doc;
-  $("bReturn").classList.toggle("hide", !away); $("bHere").classList.toggle("hide", !away && here === null); $("bar").classList.toggle("hide", !away && here === null);
+  const away = !following && !!doc, start = here !== null && AU.paused;
+  $("bReturn").classList.toggle("hide", !away); $("bHere").classList.toggle("hide", !start); $("bar").classList.toggle("hide", !away && !start);
   if (away && marked) $("bReturn").textContent = `↧ ارجع للصوت (ص ${ar(marked.p + 1)})`;
 }
 function stopLooking() { clearTimeout(lookT); lookT = 0; clearTimeout(hereT); here = null; document.querySelectorAll(".pt").forEach((x) => x.remove()); bar(); }
@@ -340,14 +341,15 @@ function settle() {
 function comeBack() { following = true; stopLooking(); follow(true); }
 $("bReturn").onclick = comeBack;
 $("bHere").onclick = () => {
-  const from = cur, D = $("doc").getBoundingClientRect(), go = (i) => { if (i === null) return; following = true; stopLooking(); seekTo(i); if (AU.paused) AU.play().catch(() => {}); toast("الصوت من هنا", 12000, ["رجّعني", () => { following = true; stopLooking(); seekTo(from); }]); };
-  if (here !== null) go(here); else sentenceAt(D.left + D.width / 2, D.top + D.height * 0.2).then(go);
+  if (here === null || !AU.paused) return; const from = cur, to = here;
+  following = true; stopLooking(); seekTo(to); AU.play().catch(() => {});
+  toast("الصوت من هنا", 12000, ["رجّعني", () => { following = true; stopLooking(); seekTo(from); }]);
 };
 /** Shows a sentence without moving the voice. */
 async function viewAt(i) {
   const p = pageAt(chunks[i][0]); let I; try { I = await pageInfo(p); } catch (e) { return; }
   following = false; clearTimeout(lookT); lookT = 0; const at = I.at[i - I.first], b = at && at !== "foot" ? boxes(I.P, I.items, at[0], at[1], I.vp.height) : [];
-  point(i, p, b); const e = el(p), k = e.clientWidth / inner(p)[0];
+  const e = el(p), k = e.clientWidth / inner(p)[0];
   $("doc").scrollTo({ top: Math.max(0, e.offsetTop + (b.length ? (b[0].y0 - crop.t) * k : 0) - $("doc").clientHeight * 0.25) }); bar(); drawSoon(0);
 }
 function point(i, p, R) {
@@ -389,10 +391,11 @@ let wasW = 0; new ResizeObserver(() => { if (!doc || $("doc").clientWidth === wa
   applyZoom(); if (!following) D.scrollTop = el(p).offsetTop + y * el(p).clientHeight; follow(true); drawSoon(200); }).observe($("doc"));
 
 $("pages").onclick = async (e) => {
-  const i = await sentenceAt(e.clientX, e.clientY); if (i === null || !doc) return;
+  if (!AU.paused) return;
+  const i = await sentenceAt(e.clientX, e.clientY); if (i === null || !doc || !AU.paused) return;
   if (i === cur) { if (!following) comeBack(); return; }
   const p = pageAt(chunks[i][0]), I = await pageInfo(p), at = I.at[i - I.first]; point(i, p, boxes(I.P, I.items, at[0], at[1], I.vp.height)); bar();
-  clearTimeout(hereT); hereT = setTimeout(() => { here = null; document.querySelectorAll(".pt").forEach((x) => x.remove()); bar(); }, 6000);
+  clearTimeout(hereT); hereT = setTimeout(() => { here = null; document.querySelectorAll(".pt").forEach((x) => x.remove()); bar(); }, 10000);
 };
 
 // ------------------------------------------------------------- audio --
@@ -424,7 +427,7 @@ function tick() {
 let tickT = 0;
 AU.ontimeupdate = () => { if (document.hidden) tick(); else meta(); };
 AU.onseeked = () => { seekingAudio = false; };
-AU.onplay = () => { playedAt = Date.now(); clearInterval(tickT); tickT = setInterval(tick, 100); icon(); awake(); };
+AU.onplay = () => { stopLooking(); playedAt = Date.now(); clearInterval(tickT); tickT = setInterval(tick, 100); icon(); awake(); };
 AU.onpause = () => { clearInterval(tickT); icon(); save(true); lock?.release?.().catch(() => {}); lock = null; };
 AU.onended = () => toast("خلص الكتاب 🎉");
 AU.onerror = () => { if (book && AU.src) toast("ما قدر يشغّل الصوت. أضف ملف الصوت مرة ثانية", 6000); };
