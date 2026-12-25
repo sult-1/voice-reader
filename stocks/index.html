@@ -64,7 +64,7 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 </head>
 <body>
 <div class="top">
-  <h1>لوحة الأسهم <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 3.0</small></h1>
+  <h1>لوحة الأسهم <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 3.1</small></h1>
   <div class="row" style="margin:0">
     <select id="ticker" aria-label="السهم"></select>
     <button id="refresh" title="يجيب كل شي من جديد الحين">↻ حدّث البيانات</button>
@@ -84,7 +84,7 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <button data-tab="board" class="on">اللوحة</button>
     <button data-tab="priced">وش مسعّر السوق</button>
     <button data-tab="smart">الفلوس الذكية</button>
-    <button data-tab="signals">الإشارات المختبرة</button>
+    <button data-tab="signals">الأفكار المختبرة</button>
     <button data-tab="falls">تاريخ النزلات</button>
     <button data-tab="funds">الصناديق والفرص</button>
     <button data-tab="options">الأوبشنز</button>
@@ -117,8 +117,8 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
   </section>
 
   <section class="tab" id="tab-signals">
-    <div class="panel"><h2>الإشارات المختبرة</h2>
-      <div class="muted">إشارات النزول والصعود مختبرة على تاريخ تسلا كله: انبنت على 2010-2018 وتشيّكت على 2019 للحين. اللي ما تفوق على اليوم العادي مكتوب جنبه «فشلت».</div>
+    <div class="panel"><h2>الأفكار المختبرة</h2>
+      <div class="muted">كل فكرة جربها المختبر لتسلا، مرتبة من اللي نفع للي فشل، وكم نثق بالخطة.</div>
       <div id="signalsAt" class="muted"></div></div>
     <div id="signals" class="drv"></div>
   </section>
@@ -201,6 +201,6 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="panel muted">اللوحة تقرأ بس. ما تشتري ولا تبيع ولا تعدّل أي أمر في أي موقع.</div>
   </section>
 </div>
-<script type="module" src="app.js?v=3.0"></script>
+<script type="module" src="app.js?v=3.1"></script>
 </body>
 </html>
