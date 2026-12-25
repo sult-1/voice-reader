@@ -2,8 +2,8 @@
 // scrolls with it. Shares the shelf, the place and the speed with the reader through the same storage
 // (IndexedDB "vr2", localStorage "vr2.books"). The book opened last is kept in a database of its own ("vrf"):
 // its PDF, and its audio when the reader doesn't have it. Opening another one replaces it.
-import { pageString, place, boxes } from "./map.js?v=1.8";
-const VERSION = "1.8";
+import { pageString, place, boxes } from "./map.js?v=1.9";
+const VERSION = "1.9";
 const PDFJS = "./vendor/pdf.min.mjs", WORKER = new URL("./vendor/pdf.worker.min.mjs", import.meta.url).href;
 const SPEEDS = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3];
 const BASE = 1.55;      // the reader's own: its 1x plays the raw audio 1.55 times faster (index.html 2.2)
@@ -284,7 +284,8 @@ async function show(jump) {
     el(p).append(m);
   }
   marked = { p, i, at: near ? null : at, I, R };
-  if (!following && !lookT && inView(0.12, 0.7)) { following = true; bar(); }      // the voice reached the part he's looking at
+  if (!following && !lookT && inView(0.12, 0.7)) following = true;      // the voice reached the part he's looking at
+  if (following ? !$("bReturn").classList.contains("hide") : true) bar();
   follow(jump);
 }
 /** Where the voice is now, guessed inside the sentence by time: a box in the page's points. */
