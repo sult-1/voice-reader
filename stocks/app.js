@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=3.4";
-import * as S from "./sources.js?v=3.4";
+import * as C from "./calc.js?v=3.5";
+import * as S from "./sources.js?v=3.5";
 
-const VERSION = "3.4", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "3.5", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=3.4")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=3.5")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -595,7 +595,7 @@ function paintPriced(a) {
 // His plan in his own numbers (entry level, how deep in the money, target, how long), and what his
 // kind of contract (2 years or longer, in the money) would cost there. Prices away from today's are
 // Black-Scholes estimates on today's IV for that strike. It advises only: nothing is bought here.
-const PLAN_DEFAULT = { TSLA: { entry: 370, itm: 10, note: "نص الحساب بالكثير، ربع عند الخط وربع بالدفعة الثانية" } };
+const PLAN_DEFAULT = { TSLA: { entry: 370, itm: 5, note: "نص الحساب بالكثير، ربع عند الخط وربع بالدفعة الثانية" } };
 function planOf() { mine.plan = mine.plan || {}; return mine.plan[sym] || PLAN_DEFAULT[sym] || { entry: null, itm: 10, target: null, hold: 180, note: "" }; }
 function leapsChain() {
   const o = D[sym] && D[sym].opt; if (!o) return null;
@@ -653,10 +653,10 @@ function accountPanel() {
   const m = mk2; if (!m) return el("div", { className: "muted", textContent: "أضواء السوق: أجيب بيانات S&P وإنفيديا…" });
   const idle = m.spy > m.sma200, fallOn = m.spy <= m.fallLine, fresh = m.age <= 90, nvOn = fallOn && fresh && m.nv <= m.nvLine;
   const wrap = el("div", { style: "margin-top:10px" }, el("h3", { textContent: "الحساب كامل" }),
-    el("div", { className: "verdict", textContent: "نص الحساب لخطة تسلا، ونص لصندوق S&P أو أذونات الخزينة (وفلوس تسلا وهي تنتظر نفس الشي). المتوقع حوالي 15% بالسنة (12-17)، وخطط لنزول 45%." }),
+    el("div", { className: "verdict", textContent: "نص الحساب لخطة تسلا، ونص لصندوق S&P أو أذونات الخزينة (وفلوس تسلا وهي تنتظر نفس الشي). المتوقع حوالي 12% بالسنة بالحالة الوسط، وحوالي صفر لو تسلا كسبت 10%. خطط لنزول 45%." }),
     el("div", { className: "row3 grid", style: "margin-top:8px" },
       card("الفلوس الفاضية", idle ? "صندوق S&P" : "أذونات الخزينة", `SPY ${n2(m.spy)} مقابل متوسط 200 يوم ${n2(m.sma200)} (${pct(m.spy / m.sma200 - 1, 1)}) · تُباع لما تحتاجها تسلا`, { tone: idle ? "up" : "" }),
-      card("نزول السوق", fallOn ? "شغّال" : "طافي", `SPY ${pct(m.fall, 1)} عن أعلى إغلاق بسنة ${n2(m.hi1)} · الخط عند -10%: ${n2(m.fallLine, 1)}`, { tone: fallOn ? "down" : "" }),
+      card("نزول السوق", fallOn ? "شغّال" : "طافي", `SPY ${pct(m.fall, 1)} عن أعلى إغلاق بسنة ${n2(m.hi1)} · الخط عند -10%: ${n2(m.fallLine, 1)} · اختياري: كول S&P سنتين، سدس الحساب بالكثير، لما يضوي هو والنزلة الجديدة`, { tone: fallOn ? "down" : "" }),
       card("نزلة جديدة؟", fresh ? "نعم" : "لا", `${m.age} جلسة من أعلى إغلاق للـS&P بسنتين · شغّال لين 90 جلسة. يمنع الشراء المتأخر داخل سوق هابط قديم، بس ما يحمي لو الانهيار بدأ الحين`, { tone: fresh ? "up" : "" }),
       card("خط إنفيديا", nvOn ? "مضوي" : "طافي", `${n2(m.nvLine, 1)} = نص أعلى إغلاق بسنة (${n2(m.nvHi)}) · السعر ${n2(m.nv)} · يضوي بس لما ضوئين السوق شغّالين. مو أفضل من أي يوم لإنفيديا، ربع الحساب بالكثير، وخسرت 93% في 2002 و2008`, { tone: nvOn ? "up" : "" }), brakeCard()),
     el("div", { className: "muted", textContent: "السهم الثاني ما صمد بالاختبار: نزول السوق هو اللي يسوي الربح، مو اختيار السهم النازل. لو تبي مركز ثاني: كول سنتين على صندوق ناسداك، ربع الحساب بالكثير، لما نزول السوق شغّال والنزلة جديدة." }));
@@ -683,15 +683,16 @@ function eventCard() {
   const beat = act == null || cons.v == null ? null : act > cons.v;
   let up = null; if (h && h.c) { const d = histDays(h), i = d.indexOf(ev.react); if (i > 0) up = h.c[i] > h.c[i - 1]; }
   const buy = nextSess(ev.react), sell = nextSess(buy, 9), yes = (v) => (v == null ? "ينتظر" : v ? "نعم" : "لا");
-  const go = beat && up;
+  const go = beat && up, ws = { buy: `${buy} 5:45-6:15 مساء`, sell: `${sell} 7:30-11 مساء` };
   return el("div", { style: "margin-top:10px" }, el("h3", { textContent: "صفقة الحدث: " + ev.name }),
+    el("div", { className: "muted", textContent: ev.id.startsWith("deliv") ? "كالشي يتوقع حوالي 500 ألف (26 ديسمبر): سياق بس، ما يقرر. لو الرقم طلع بين الإجماع وكالشي وقفل السهم طالع، الصفقة قائمة." : "الإجماع يقرر، والإغلاق هو الفلتر: رقم يشوفه السوق ضعيف يقفل نازل وما فيه صفقة." }),
     el("div", { className: "row3 grid" },
       card("الموعد", ev.react, ev.when + (ev.conf ? "" : " · تسلا ما أكدت")),
       card("الإجماع اللي نقيس عليه", cons.v != null ? (ev.unit === "$" ? n2(cons.v) : n2(cons.v, 0) + " " + ev.unit) : "—", `${cons.src || ""} · ${cons.d || ""}${tes ? "" : (ev.id.startsWith("deliv") ? " · إجماع تسلا الرسمي ينزل 28-31 ديسمبر ويحل محله" : " · إجماع تسلا ينزل قبل النتائج بحوالي 3 أيام")}`),
       card("فاق الإجماع؟", yes(beat), act != null ? `الفعلي ${ev.unit === "$" ? n2(act) : n2(act, 0)}` : "ينعرف يوم الخبر", { tone: beat ? "up" : beat === false ? "down" : "" }),
       card("قفل طالع يوم ردة الفعل؟", yes(up), `إغلاق ${ev.react} مقابل اليوم اللي قبله`, { tone: up ? "up" : up === false ? "down" : "" }),
-      card("الشراء والبيع", `${buy} · ${sell}`, `شراء افتتاح ${buy}، بيع إغلاق ${sell} (10 جلسات) · بس لو الاثنين نعم`, { tone: go ? "up" : "" })),
-    el("div", { className: "muted", textContent: "عقد سنتين 10% داخل السعر، ربع الحساب بالكثير. 27 من 32 على تسلا، ومو على الأسهم الثانية، فجزء منه ممكن حظ: المتوقع 2-4 نقاط بالسنة. طلع بدون ما يفوق: ولا شي. نزل: ولا شي إلا لو قفل تحت الخط. لو عندك عقد الخطة لا تبيعه يوم الحدث." }));
+      card("الشراء والبيع", `${buy} · ${sell}`, `شراء ${buy} من 5:45 لين 6:15 مساء الرياض، بيع ${sell} من 7:30 لين 11 مساء الرياض (الجلسة العاشرة) · بس لو الاثنين نعم`, { tone: go ? "up" : "" })),
+    el("div", { className: "muted", textContent: `كول 350 (لو تسلا بين 380 و405، وإلا 10% تحت السعر)، شراء ${ws.buy}، بيع ${ws.sell} مهما كان السعر. 27 من 32 على تسلا ومو على الأسهم الثانية، فالمتوقع 2-4 نقاط بالسنة. طلع بدون ما يفوق: ولا شي. نزل: ولا شي إلا لو قفل تحت الخط. لو عندك عقد الخطة لا تبيعه يوم الحدث.` }));
 }
 let chips = null;
 async function loadChips() {
@@ -699,7 +700,7 @@ async function loadChips() {
 }
 function brakeCard() {
   const b = chips; if (!b) return card("فرملة الشرائح", "—", "أجيب SMH…");
-  return card("فرملة الشرائح (SMH)", b.on ? "شغّالة" : "طافية", `SMH ${n2(b.last)} مقابل 80% من أعلى إغلاق بسنة: ${n2(b.line, 1)} (القمة ${n2(b.hi)}) · لو اخترتها: وهي شغّالة عقد واحد بالكل (ربع الحساب)، صفقة الحدث ضمنه. خطتك الحين باقية على أمرين`, { tone: b.on ? "down" : "" });
+  return card("فرملة الشرائح (SMH)", b.on ? "شغّالة" : "طافية", `SMH ${n2(b.last)} مقابل 80% من أعلى إغلاق بسنة: ${n2(b.line, 1)} (القمة ${n2(b.hi)}) · وهي شغّالة الاختبار كان أأمن بعقد واحد بالكل (صفقة الحدث ضمنه). عدد العقود تقرره وقتها`, { tone: b.on ? "down" : "" });
 }
 function contextLines2() {
   const out = ["ديون الذكاء الاصطناعي (سياق بس): إنفاق الشركات الخمس الكبيرة 116% من تدفقها التشغيلي (الربع الثالث 2026، كان 63% قبل سنة) · فرق سندات Baa ‏1.6 والإنذار عند 2.0 · أسهم معدات الشرائح متأخرة عن الشرائح 8% في 63 جلسة: شغّال (أرقام المختبر 26 ديسمبر)."];
@@ -710,13 +711,37 @@ function contextLines2() {
   return out;
 }
 
+// Lab 3 (FINAL3.md section 6, Dec 27): the contract at 370 is the 350 call (Dec 2028 or Jan 2029,
+// the narrower quote), bought with a limit from the middle from 5:45 PM Riyadh; one line for the
+// whole account at 30k; the odds of 130k with the ladder shown as his choice, with its price.
+function buyCard(a) {
+  const o = D[sym] && D[sym].opt; if (!o) return card("عقد الشراء عند 370", "كول 350", "أجيب الأسعار…");
+  const q = [];
+  for (const d of o.dates) { const ds = dateOf(d); if (!/^2028-12|^2029-01/.test(ds) || !o.chains[d]) continue;
+    const x = (o.chains[d].calls || []).find((c) => c.K === 350); if (!x || !(x.bid > 0 && x.ask > 0)) continue;
+    const mid = (x.bid + x.ask) / 2; q.push({ ds, d, mid, gap: (x.ask - x.bid) / mid, x }); }
+  q.sort((u, v) => u.gap - v.gap);
+  const b = q[0];
+  let at370 = null; if (b) { const iv = C.impliedVol(b.mid, a.price, 350, yearsTo(b.d), rate(), "C"); if (iv) at370 = C.bs(370, 350, yearsTo(b.d), rate(), iv, "C").price; }
+  const sub = b ? `أضيق سعر: ${b.ds} · الحين ${n2(b.x.bid)} / ${n2(b.x.ask)} (الفرق ${pct(b.gap, 1).replace("+", "")}${b.gap > 0.03 ? "، فوق 3%: لا تشتري" : ""})${at370 ? ` · عند 370 حوالي ${n2(at370, 0)} (${n2(at370 * 100, 0)}$)` : ""}` : "ما لقيت سعر 350 لديسمبر 2028 أو يناير 2029";
+  return card("عقد الشراء عند 370", "كول 350", sub + " · أمر حد من النص، من 5:45 مساء الرياض (مو بأول 15 دقيقة)، تزيده 0.50 كل 10 دقايق، ولو ما تنفذ لين 6:30 تدفع سعر الطلب · تنبيه بيع عند 455", { tone: "" });
+}
+function goalPanel() {
+  const rows = [["بدون ادخار، 18 شهر", "1-2% / 6-7%", "20-25%"], ["+1,000 بالشهر، 18 شهر", "6-9% / 17-24%", "32-44%"], ["+2,000 بالشهر، 18 شهر", "21-31% / 34-46%", "47-58%"],
+    ["بدون ادخار، 36 شهر", "14-21% / 22-34%", "30-47%"], ["+1,000 بالشهر، 36 شهر", "43-64% / 53-71%", "48-66%"], ["+2,000 بالشهر، 36 شهر", "82-92% / 81-91%", "66-78%"]];
+  const t = el("table", { className: "tbl" }, el("tr", {}, ...["", "الخطة: عقد / عقدين", "السلّم (خيارك)"].map((x) => el("th", { textContent: x }))));
+  for (const r of rows) t.append(el("tr", {}, ...r.map((v, k) => el("td", { textContent: v, style: k ? "" : "text-align:right" }))));
+  return el("div", { style: "margin-top:10px" }, el("h3", { textContent: "فرص توصل 130 ألف" }), el("div", { className: "scroll" }, t),
+    el("div", { className: "muted", textContent: "السلّم خيارك، مو الخطة: عقدين بالبداية، 3 فوق 58 ألف، 4 فوق 72 ألف، وتبيع الكل عند 35 ألف أو 130 ألف. سعره: فرصة 130 ألف حوالي 1 من 5 بدل 1 من 15، بس فرصة تخلص 30% تحت حوالي 1 من 3 بدل 1 من 7 (عوائد 2021-26)، ونفس متوسط الفلوس. لين 58 ألف هو الخطة نفسها، فما تحتاج تختار قبلها. الادخار والوقت يسوون أكثر من أي عقد." }));
+}
+
 function paintPlan(a) {
   const box_ = $("plan"); if (!box_) return;
   const p = planOf();
   box_.replaceChildren();
   const inp = (key, label, w = 90, type = "number") => el("label", { className: "f" }, label, el("input", { type, step: "any", value: p[key] ?? "", style: `width:${w}px`,
     onchange: (e) => { const v = type !== "number" ? e.target.value || null : (e.target.value === "" ? null : +e.target.value); mine.plan = mine.plan || {}; mine.plan[sym] = Object.assign({}, planOf(), { [key]: v, t: Date.now() }); saveMine(); paintPlan(analyze()); } }));
-  box_.append(el("div", { className: "row" }, inp("entry", "مستواك"), inp("buy1", "سعر السهم عند أول شراء"), inp("buy1Date", "تاريخه", 140, "date"), inp("buy2", "سعر الشراء الثاني"), inp("itm", "داخل السعر %", 70), inp("note", "ملاحظة", 180, "text")));
+  box_.append(el("div", { className: "row" }, inp("entry", "مستواك"), inp("buy1", "سعر السهم عند أول شراء"), inp("buy1Date", "تاريخه", 140, "date"), inp("buy2", "سعر الشراء الثاني"), inp("note", "ملاحظة", 180, "text")));
   if (!a || !a.price) return;
   const L = planLevels(a.price), lc = leapsChain(), o = a.opt;
   const cards = [];
@@ -726,14 +751,17 @@ function paintPlan(a) {
     cards.push(card("الدفعة الثانية", n2(L.second, 0), `10% تحت ${L.buy1 ? "أول شراء" : "الخط"} · أو أول أمر مارس يتنفذ قبلها`));
     cards.push(card(L.febKnown ? "أوامر مارس-أبريل" : "أوامر مارس-أبريل (تقدير بسعر اليوم)", `${n2(L.m12, 0)} · ${n2(L.m20, 0)}`, L.febKnown ? "12% و20% تحت إغلاق 26 فبراير · للفلوس الفاضية" : "تنحسب من إغلاق 26 فبراير: 12% و20% تحته · للفلوس الفاضية"));
     cards.push(card("خط البيع", L.sell ? n2(L.sell, 0) : n2(L.line * 1.25, 0), L.sell ? `+25% على متوسطك ${n2(L.avg)} · الكل يتباع` : `+25% لو اشتريت عند الخط · مع الدفعتين حوالي ${n2((L.line + L.second) / 2 * 1.25, 0)}`, { tone: L.sell && a.price >= L.sell ? "up" : "" }));
+    cards.push(buyCard(a));
+    cards.push(card("خط الطوارئ للحساب", "30 ألف", "الحساب كله عند 30 ألف (60% من فلوسك): بع تسلا، وقف، وراجع قبل ما تبدأ من جديد. يشتغل مرة وحدة على الحساب، مو ستوب على صفقة", { tone: "" }));
     cards.push(card("الجلسات الباقية من 126", L.left != null ? String(Math.max(L.left, 0)) : "—", L.left != null ? (L.left <= 0 ? "خلصت المدة: يتباع" : "بعدها يتباع لو ما وصل خط البيع") : "تبدأ مع أول شراء (حط سعره وتاريخه فوق)", { tone: L.left != null && L.left <= 10 ? "down" : "" }));
   } else cards.push(card("الخط", "—", "أجيب التاريخ الكامل من ياهو…"));
   const ne = nasdaqToEntry(a.price, L ? L.line : p.entry);
   if (ne && L && a.price > L.line) cards.push(card(`نزول ناسداك اللي يوصل ${n2(L.line, 0)} (تقدير)`, pct(ne.ndx, 1), `حساسية تسلا لناسداك آخر ${ne.n} أسبوع ${n2(ne.beta, 2)} · لو ما فيه خبر خاص بتسلا`));
   box_.append(el("div", { className: "row3 grid", style: "margin-top:8px" }, ...cards));
-  box_.append(el("div", { className: "verdict", style: "margin-top:8px", textContent: "المتوقع 10-15% بالسنة على الحساب بنص الحجم · الاختبار على الماضي 27%. نص الحساب بالكثير، وبدون ستوب." }));
+  box_.append(el("div", { className: "verdict", style: "margin-top:8px", textContent: "المتوقع حوالي 12% بالسنة بالحالة الوسط، وحوالي صفر لو تسلا كسبت 10% بالسنة. خطط لنزول 45%. ما فيه ستوب على الصفقة، فيه خط واحد للحساب كله: 30 ألف." }));
   box_.append(accountPanel());
   const evc = eventCard(); if (evc) box_.append(evc);
+  box_.append(goalPanel());
   // small context: headwind, next dated events, AI debt, Musk sales (the event card replaced the 5% jump flag)
   const ctx = [];
   if (headwind) ctx.push(`الرياح الكلية (الدولار والفايدة فوق قبل 63 جلسة): ${headwind.on ? "شغّالة" : "طافية"} · الدولار ${pct(headwind.dxChg, 1)} والفايدة ${headwind.rateChg > 0 ? "+" : ""}${n2(headwind.rateChg, 2)} نقطة. سياق بس، مو فلتر.`);
@@ -744,14 +772,14 @@ function paintPlan(a) {
   if (o && o.leapsIV) box_.append(el("div", { className: "muted", textContent: `IV عقود السنتين الحين ${pct(o.leapsIV, 1).replace("+", "")}. انخفاض IV مو إشارة شراء (اختبار المختبر)، والفرق بنقطة IV حوالي 1.4% من السعر.` }));
   if (!lc) { box_.append(el("div", { className: "muted", textContent: "سلسلة الأوبشنز لسه ما وصلت." })); return; }
   const rows = legRows(lc.ch, a.price, "C").filter((r) => r.ivc);
-  const strikeFor = (lv) => rows.reduce((b, r) => (Math.abs(r.K - lv * (1 - p.itm / 100)) < Math.abs(b.K - lv * (1 - p.itm / 100)) ? r : b), rows[0]);
+  const strikeFor = (lv, itm = 5) => rows.reduce((b, r) => (Math.abs(r.K - lv * (1 - itm / 100)) < Math.abs(b.K - lv * (1 - itm / 100)) ? r : b), rows[0]);
   const T = yearsTo(lc.d);
-  const levels = L ? [[p.entry, "مستواك"], [L.line, "الخط"], [L.second, "الدفعة الثانية"], [L.m12, "مارس 12%"], [L.m20, "مارس 20%"]] : [[p.entry, "مستواك"]];
+  const levels = L ? [[p.entry, "مستواك", 5], [L.line, "الخط", 5], [L.second, "الدفعة الثانية", 10], [L.m12, "مارس 12%", 10], [L.m20, "مارس 20%", 10]] : [[p.entry, "مستواك", 5]];
   const t = el("table", { className: "tbl" });
   t.append(el("tr", {}, ...["لو اشتريت عند", "السترايك", "سعر العقد (تقدير)", "للعقد", "دلتا", "عند +25% بعد 3 شهور", "عند +25% بعد 6 شهور", "لو نزل 20% بعد 6 شهور"].map((x) => el("th", { textContent: x }))));
-  for (const [lv, name] of levels) {
+  for (const [lv, name, itm] of levels) {
     if (!lv) continue;
-    const r = strikeFor(lv); if (!r) continue;
+    const r = strikeFor(lv, itm); if (!r) continue;
     const now = C.bs(lv, r.K, T, rate(), r.ivc, "C"), at = (s, dd) => C.bs(lv * (1 + s), r.K, Math.max(T - dd / 365, 0), rate(), r.ivc, "C").price / now.price - 1;
     const g3 = at(0.25, 91), g6 = at(0.25, 182), b6 = at(-0.2, 182);
     t.append(el("tr", {}, el("td", { textContent: `${n2(lv, 0)} (${name})` }), el("td", { textContent: n2(r.K, 0) }), el("td", { textContent: n2(now.price) }), el("td", { textContent: n2(now.price * 100, 0) + "$" }),
@@ -759,9 +787,9 @@ function paintPlan(a) {
       el("td", { className: "down", textContent: pct(b6, 0) })));
   }
   const nowS = strikeFor(a.price);
-  box_.append(el("div", { className: "muted", style: "margin-top:8px", textContent: `عقود ${dateOf(lc.d)} (${Math.round(T * 365)} يوم)، السترايك ${p.itm}% تحت سعر الدخول. تقدير بلاك شولز على IV كل سترايك اليوم. للمقارنة: سترايك ${n2(nowS.K, 0)} الحين بالسوق ${n2(nowS.mid)} (عرض/طلب ${n2(nowS.bid)} / ${n2(nowS.ask)}). لو العقد عند 370 أغلى من حوالي 130، أو الفرق بين العرض والطلب فوق 3%: خذ الانتهاء الثاني (ديسمبر 2028 أو يناير 2029).` }),
+  box_.append(el("div", { className: "muted", style: "margin-top:8px", textContent: `عقود ${dateOf(lc.d)} (${Math.round(T * 365)} يوم)، السترايك 5% تحت أول شراء (350 عند 370) و10% للدفعة الثانية وأوامر مارس. تقدير بلاك شولز على IV كل سترايك اليوم. للمقارنة: سترايك ${n2(nowS.K, 0)} الحين بالسوق ${n2(nowS.mid)} (عرض/طلب ${n2(nowS.bid)} / ${n2(nowS.ask)}). لو العقد عند 370 أغلى من حوالي 130، أو الفرق بين العرض والطلب فوق 3%: خذ الانتهاء الثاني (ديسمبر 2028 أو يناير 2029).` }),
     el("div", { className: "scroll" }, t),
-    el("div", { className: "muted", textContent: "يلغي أو يحرك الخطة: إغلاق جديد فوق أعلى إغلاق بسنتين (الخط يتحرك معه لحاله) · الحساب نازل 25%: وقفة ومراجعة قبل جولة ثالثة (رأي، مو اختبار). اللوحة تنصح بس، ما تشتري شي." }));
+    el("div", { className: "muted", textContent: "يلغي أو يحرك الخطة: إغلاق جديد فوق أعلى إغلاق بسنتين (الخط يتحرك معه لحاله) · الحساب كله عند 30 ألف: بع تسلا ووقف وراجع قبل ما تبدأ من جديد. اللوحة تنصح بس، ما تشتري شي." }));
   paintScenarios(a, p, lc, rows, strikeFor);
 }
 
@@ -1332,7 +1360,7 @@ function paintFalls(a) {
   if (lc && o) {
     const rows = legRows(lc.ch, price, "C").filter((r) => r.ivc), T = yearsTo(lc.d);
     if (rows.length) {
-      const strikeFor = (L) => rows.reduce((b, r) => (Math.abs(r.K - L * (1 - p.itm / 100)) < Math.abs(b.K - L * (1 - p.itm / 100)) ? r : b), rows[0]);
+      const strikeFor = (L) => { const itm = L === L1 ? 5 : 10; return rows.reduce((b, r) => (Math.abs(r.K - L * (1 - itm / 100)) < Math.abs(b.K - L * (1 - itm / 100)) ? r : b), rows[0]); };
       const groups = [["كل الكسرات", sb], ["لو رجعة سريعة (ما قفل 10% تحت)", shallow], ["لو قفل 10% تحت", deep]];
       const t = el("table", { className: "tbl" }, el("tr", {}, el("th", { textContent: "دخول عند" }), el("th", { textContent: "بعد" }),
         ...groups.flatMap(([g, list]) => [el("th", { textContent: `السهم: ${g} (${list.length})` }), el("th", { textContent: "العقد" })]), el("th", { textContent: "المضاعف (كل الكسرات)" })));
