@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=3.5";
-import * as S from "./sources.js?v=3.5";
+import * as C from "./calc.js?v=3.6";
+import * as S from "./sources.js?v=3.6";
 
-const VERSION = "3.5", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "3.6", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=3.5")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=3.6")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -735,10 +735,40 @@ function goalPanel() {
     el("div", { className: "muted", textContent: "السلّم خيارك، مو الخطة: عقدين بالبداية، 3 فوق 58 ألف، 4 فوق 72 ألف، وتبيع الكل عند 35 ألف أو 130 ألف. سعره: فرصة 130 ألف حوالي 1 من 5 بدل 1 من 15، بس فرصة تخلص 30% تحت حوالي 1 من 3 بدل 1 من 7 (عوائد 2021-26)، ونفس متوسط الفلوس. لين 58 ألف هو الخطة نفسها، فما تحتاج تختار قبلها. الادخار والوقت يسوون أكثر من أي عقد." }));
 }
 
+// His own plan (Dec 27, his words): buy the lowest area in April 2027 at 370 or 350 with the whole
+// account, sell in December 2027 on rate-cut news, Optimus priced at 20%, 15 US states fully covered.
+// Shown first, as his plan; beside it facts only (lab3/results/Q-april-december.md), no pick of ours.
+function hisPlanPanel(a) {
+  const price = a && a.price;
+  const dist = (lv) => (price ? `${pct(lv / price - 1, 1)} من السعر` : "—");
+  const t = el("table", { className: "tbl" }, el("tr", {}, ...["سعر السهم في ديسمبر", "لو شريت على 350 (كول 330)", "لو شريت على 370 (كول 350)"].map((x) => el("th", { textContent: x }))));
+  for (const r of [["500", "حوالي 90 ألف", "حوالي 82 ألف"], ["400", "حوالي 57 ألف", "حوالي 50 ألف"], ["350", "حوالي 42 ألف", "حوالي 41 ألف"], ["300", "حوالي 29 ألف", "حوالي 24 ألف"]])
+    t.append(el("tr", {}, ...r.map((v) => el("td", { textContent: v }))));
+  const h = el("table", { className: "tbl" }, el("tr", {}, ...["نفس الصفقة بالماضي (كول سنتين، شراء بنزلة مارس-أبريل، بيع ديسمبر)", "النتيجة"].map((x) => el("th", { textContent: x }))));
+  for (const r of [["2019-2026، أمر 12% تحت إغلاق فبراير", "ربحت 6 من 8، الوسط +81%"], ["الخسارتين", "2022 ‏-68%، و2026 ‏-23%"], ["أكبر ربح", "2020 ‏+962%"], ["شراء بأي يوم بأبريل، 2019-2026", "6 من 8، الوسط +58%"], ["شراء بأي يوم بأبريل، 2011-2026", "9 من 16، الوسط +20% (2022 ‏-85%، 2016 ‏-66%)"], ["قبل 2019", "أمر 12% تنفذ بس في 2014 و2018"]])
+    h.append(el("tr", {}, el("td", { textContent: r[0], style: "text-align:right;white-space:normal" }), el("td", { textContent: r[1] })));
+  return el("div", { style: "margin-bottom:12px" }, el("h2", { textContent: "خطتك: أبريل لين ديسمبر 2027" }),
+    el("div", { className: "verdict", textContent: "تشتري أقل منطقة في أبريل 2027 بكل المحفظة على 370 أو 350، وتبيع في ديسمبر 2027 لما تجي أخبار نزول الفايدة، وأوبتموس يتسعّر 20%، وأمريكا تقفل 15 ولاية مغطية بالكامل." }),
+    el("div", { className: "row3 grid", style: "margin-top:8px" },
+      card("السعر الحين", price ? n2(price) : "—", "تسلا"),
+      card("المسافة لـ370", dist(370), "شراء بكل المحفظة"),
+      card("المسافة لـ350", dist(350), "شراء بكل المحفظة")),
+    el("h3", { textContent: "قيمة الحساب في ديسمبر (50 ألف = 4 عقود)" }), el("div", { className: "scroll" }, t),
+    el("div", { className: "muted", textContent: "4 عقود هي اللي تشتريها 50 ألف، مو توصية. تقدير بلاك شولز على IV ‏46% بعد 8 شهور." }),
+    el("h3", { textContent: "نفس الصفقة بالماضي" }), el("div", { className: "scroll" }, h),
+    el("div", { className: "muted", textContent: "أسعار العقود قبل سبتمبر 2024 محسوبة بنموذج، مو أسعار سوق. البيع أول جلسة من 10 ديسمبر." }),
+    el("h3", { textContent: "أسبابك الثلاثة: وين هي الحين" }),
+    el("div", { className: "row3 grid" },
+      card("نزول الفايدة", "لسه رفع", "الفيدرالي رفع في 9 ديسمبر 2026 لـ4.00-4.25%، ووسط توقعاته 4.6% آخر 2027 و4.1% آخر 2028. العقود الآجلة تشوف القمة حوالي سبتمبر 2027 (Globicus، ديسمبر 2026)"),
+      card("أوبتموس 20%", "الحين 12%", "مورغان ستانلي: هدف 440، أوبتموس فيه 53 (12%). أوبتموس 20% والباقي نفسه = حوالي 484 (حسابنا، ديسمبر 2026)"),
+      card("15 ولاية مغطية", "2 الحين", "بدون سائق في تكساس وفلوريدا بس (Benzinga، 18 ديسمبر 2026)")));
+}
+
 function paintPlan(a) {
   const box_ = $("plan"); if (!box_) return;
   const p = planOf();
   box_.replaceChildren();
+  box_.append(hisPlanPanel(a));
   const inp = (key, label, w = 90, type = "number") => el("label", { className: "f" }, label, el("input", { type, step: "any", value: p[key] ?? "", style: `width:${w}px`,
     onchange: (e) => { const v = type !== "number" ? e.target.value || null : (e.target.value === "" ? null : +e.target.value); mine.plan = mine.plan || {}; mine.plan[sym] = Object.assign({}, planOf(), { [key]: v, t: Date.now() }); saveMine(); paintPlan(analyze()); } }));
   box_.append(el("div", { className: "row" }, inp("entry", "مستواك"), inp("buy1", "سعر السهم عند أول شراء"), inp("buy1Date", "تاريخه", 140, "date"), inp("buy2", "سعر الشراء الثاني"), inp("note", "ملاحظة", 180, "text")));
