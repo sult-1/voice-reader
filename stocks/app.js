@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=3.2";
-import * as S from "./sources.js?v=3.2";
+import * as C from "./calc.js?v=3.3";
+import * as S from "./sources.js?v=3.3";
 
-const VERSION = "3.2", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "3.3", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=3.2")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=3.3")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -1146,7 +1146,7 @@ function paintFunds(a) {
   if (funds.nvda54) {
     const tt = el("table", { className: "tbl" }, el("tr", {}, ...["إنفيديا نزلت 54% من قمتها في", "أعلى ارتداد خلال 4 شهور", "أسوأ نزول خلال 4 شهور", "بعد 4 شهور", "بعد سنة"].map((x) => el("th", { textContent: x }))));
     for (const x of funds.nvda54) tt.append(el("tr", {}, el("td", { textContent: x.d }), ...[x.best, x.worst, x.m4, x.y1].map((v) => el("td", { textContent: pct(v / 100, 0), className: tone(v) }))));
-    w.append(el("h3", { textContent: "إنفيديا عند مستوى 110 (54% تحت القمة) تاريخياً" }), el("div", { style: "overflow:auto" }, tt),
+    w.append(el("h3", { textContent: "إنفيديا بعد نزول 54% تحت القمة تاريخياً (الخط الحين عند نص القمة، بكرت خطتك)" }), el("div", { style: "overflow:auto" }, tt),
       el("div", { className: "muted", textContent: (funds.nvda54note || "") + " واللي ما باع في الارتداد كان خسران 3 من 5 بعد 4 شهور." }));
   }
 
