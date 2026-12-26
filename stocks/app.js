@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=3.3";
-import * as S from "./sources.js?v=3.3";
+import * as C from "./calc.js?v=3.4";
+import * as S from "./sources.js?v=3.4";
 
-const VERSION = "3.3", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "3.4", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=3.3")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=3.4")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -165,6 +165,7 @@ const jobs = {
     }
     await loadHeadwind();
     await loadMarket2();
+    await loadChips();
   } },
   priced: { every: () => 30 * MIN, run: async () => { await loadPriced(true); await loadSmart(true); await loadFunds(true); await loadLab(true); } },   // research file from the site
   finviz: { every: () => HOUR, run: async (s) => { box(s).fv = { v: await S.finviz(get, s), at: Date.now() }; mergeSmart(s); } },
@@ -652,14 +653,61 @@ function accountPanel() {
   const m = mk2; if (!m) return el("div", { className: "muted", textContent: "أضواء السوق: أجيب بيانات S&P وإنفيديا…" });
   const idle = m.spy > m.sma200, fallOn = m.spy <= m.fallLine, fresh = m.age <= 90, nvOn = fallOn && fresh && m.nv <= m.nvLine;
   const wrap = el("div", { style: "margin-top:10px" }, el("h3", { textContent: "الحساب كامل" }),
-    el("div", { className: "verdict", textContent: "نص الحساب لخطة تسلا، ونص لصندوق S&P أو أذونات الخزينة (وفلوس تسلا وهي تنتظر نفس الشي). المتوقع 12-17% بالسنة، وأسوأ نزول بالطريق حوالي 45%." }),
+    el("div", { className: "verdict", textContent: "نص الحساب لخطة تسلا، ونص لصندوق S&P أو أذونات الخزينة (وفلوس تسلا وهي تنتظر نفس الشي). المتوقع حوالي 15% بالسنة (12-17)، وخطط لنزول 45%." }),
     el("div", { className: "row3 grid", style: "margin-top:8px" },
       card("الفلوس الفاضية", idle ? "صندوق S&P" : "أذونات الخزينة", `SPY ${n2(m.spy)} مقابل متوسط 200 يوم ${n2(m.sma200)} (${pct(m.spy / m.sma200 - 1, 1)}) · تُباع لما تحتاجها تسلا`, { tone: idle ? "up" : "" }),
       card("نزول السوق", fallOn ? "شغّال" : "طافي", `SPY ${pct(m.fall, 1)} عن أعلى إغلاق بسنة ${n2(m.hi1)} · الخط عند -10%: ${n2(m.fallLine, 1)}`, { tone: fallOn ? "down" : "" }),
       card("نزلة جديدة؟", fresh ? "نعم" : "لا", `${m.age} جلسة من أعلى إغلاق للـS&P بسنتين · شغّال لين 90 جلسة. يمنع الشراء المتأخر داخل سوق هابط قديم، بس ما يحمي لو الانهيار بدأ الحين`, { tone: fresh ? "up" : "" }),
-      card("خط إنفيديا", nvOn ? "مضوي" : "طافي", `${n2(m.nvLine, 1)} = نص أعلى إغلاق بسنة (${n2(m.nvHi)}) · السعر ${n2(m.nv)} · يضوي بس لما ضوئين السوق شغّالين. مو أفضل من أي يوم لإنفيديا، ربع الحساب بالكثير، وخسرت 93% في 2002 و2008`, { tone: nvOn ? "up" : "" })),
+      card("خط إنفيديا", nvOn ? "مضوي" : "طافي", `${n2(m.nvLine, 1)} = نص أعلى إغلاق بسنة (${n2(m.nvHi)}) · السعر ${n2(m.nv)} · يضوي بس لما ضوئين السوق شغّالين. مو أفضل من أي يوم لإنفيديا، ربع الحساب بالكثير، وخسرت 93% في 2002 و2008`, { tone: nvOn ? "up" : "" }), brakeCard()),
     el("div", { className: "muted", textContent: "السهم الثاني ما صمد بالاختبار: نزول السوق هو اللي يسوي الربح، مو اختيار السهم النازل. لو تبي مركز ثاني: كول سنتين على صندوق ناسداك، ربع الحساب بالكثير، لما نزول السوق شغّال والنزلة جديدة." }));
   return wrap;
+}
+
+// Lab 2 (FINAL2.md section 8, Dec 26): chip brake light, event card, AI-debt and Musk-sale context.
+const HOLI = new Set(["2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31", "2027-06-18", "2027-07-05"]);
+const isSess = (d) => { const w = new Date(d + "T12:00:00Z").getUTCDay(); return w > 0 && w < 6 && !HOLI.has(d); };
+const addDay = (d, n) => new Date(Date.parse(d + "T12:00:00Z") + n * DAY).toISOString().slice(0, 10);
+function nextSess(d, k = 1) { let x = d; while (k > 0) { x = addDay(x, 1); if (isSess(x)) k--; } return x; }
+// the two events of the quarter; reaction = first session after the news
+const EVENTS2 = [
+  { id: "deliv-q4-26", name: "تسليمات الربع الرابع", news: "2027-01-02", react: "2027-01-04", unit: "ألف", conf: false, when: "السبت 2 يناير متوقع، أول جلسة الاثنين 4 يناير" },
+  { id: "eps-q4-26", name: "نتائج الربع الرابع (الربح المعدّل للسهم)", news: "2027-01-27", react: "2027-01-28", unit: "$", conf: false, when: "الأربعاء 27 يناير بعد الإغلاق متوقع (TipRanks تقول 3 فبراير)، ردة الفعل الخميس 28" },
+];
+function eventCard() {
+  const h = box(sym).hist, today = nyDay(Date.now());
+  const ev = EVENTS2.find((e) => nextSess(e.react, 9) >= today); if (!ev) return null;
+  const drv = drivers().find((x) => x.id === ev.id) || {};
+  const c = drv.consensus || {}, tes = (c.alt || []).find((x) => /تسلا/.test(x.who) && x.value != null);
+  const cons = tes ? { v: tes.value, src: tes.who, d: tes.date } : { v: c.value, src: c.src, d: c.date };
+  const my = (mine.priced && mine.priced[ev.id]) || {}; const act = drv.actual != null ? +(drv.actual.value ?? drv.actual) : (my.actual != null && my.actual !== "" ? +my.actual : null);
+  const beat = act == null || cons.v == null ? null : act > cons.v;
+  let up = null; if (h && h.c) { const d = histDays(h), i = d.indexOf(ev.react); if (i > 0) up = h.c[i] > h.c[i - 1]; }
+  const buy = nextSess(ev.react), sell = nextSess(buy, 9), yes = (v) => (v == null ? "ينتظر" : v ? "نعم" : "لا");
+  const go = beat && up;
+  return el("div", { style: "margin-top:10px" }, el("h3", { textContent: "صفقة الحدث: " + ev.name }),
+    el("div", { className: "row3 grid" },
+      card("الموعد", ev.react, ev.when + (ev.conf ? "" : " · تسلا ما أكدت")),
+      card("الإجماع اللي نقيس عليه", cons.v != null ? (ev.unit === "$" ? n2(cons.v) : n2(cons.v, 0) + " " + ev.unit) : "—", `${cons.src || ""} · ${cons.d || ""}${tes ? "" : (ev.id.startsWith("deliv") ? " · إجماع تسلا الرسمي ينزل 28-31 ديسمبر ويحل محله" : " · إجماع تسلا ينزل قبل النتائج بحوالي 3 أيام")}`),
+      card("فاق الإجماع؟", yes(beat), act != null ? `الفعلي ${ev.unit === "$" ? n2(act) : n2(act, 0)}` : "ينعرف يوم الخبر", { tone: beat ? "up" : beat === false ? "down" : "" }),
+      card("قفل طالع يوم ردة الفعل؟", yes(up), `إغلاق ${ev.react} مقابل اليوم اللي قبله`, { tone: up ? "up" : up === false ? "down" : "" }),
+      card("الشراء والبيع", `${buy} · ${sell}`, `شراء افتتاح ${buy}، بيع إغلاق ${sell} (10 جلسات) · بس لو الاثنين نعم`, { tone: go ? "up" : "" })),
+    el("div", { className: "muted", textContent: "عقد سنتين 10% داخل السعر، ربع الحساب بالكثير. 27 من 32 على تسلا، ومو على الأسهم الثانية، فجزء منه ممكن حظ: المتوقع 2-4 نقاط بالسنة. طلع بدون ما يفوق: ولا شي. نزل: ولا شي إلا لو قفل تحت الخط. لو عندك عقد الخطة لا تبيعه يوم الحدث." }));
+}
+let chips = null;
+async function loadChips() {
+  try { const s = await S.chart(get, "SMH", "1y", "1d"), c = s.c.filter(Number.isFinite); const hi = Math.max(...c), last = c[c.length - 1]; chips = { last, hi, line: hi * 0.8, on: last <= hi * 0.8, at: Date.now() }; } catch (e) { /* keep */ }
+}
+function brakeCard() {
+  const b = chips; if (!b) return card("فرملة الشرائح", "—", "أجيب SMH…");
+  return card("فرملة الشرائح (SMH)", b.on ? "شغّالة" : "طافية", `SMH ${n2(b.last)} مقابل 80% من أعلى إغلاق بسنة: ${n2(b.line, 1)} (القمة ${n2(b.hi)}) · لو اخترتها: وهي شغّالة عقد واحد بالكل (ربع الحساب)، صفقة الحدث ضمنه. خطتك الحين باقية على أمرين`, { tone: b.on ? "down" : "" });
+}
+function contextLines2() {
+  const out = ["ديون الذكاء الاصطناعي (سياق بس): إنفاق الشركات الخمس الكبيرة 116% من تدفقها التشغيلي (الربع الثالث 2026، كان 63% قبل سنة) · فرق سندات Baa ‏1.6 والإنذار عند 2.0 · أسهم معدات الشرائح متأخرة عن الشرائح 8% في 63 جلسة: شغّال (أرقام المختبر 26 ديسمبر)."];
+  const m = (mine.smart && mine.smart[sym]) || { i: [] }, since = nyDay(Date.now() - 183 * DAY);
+  const num = (s) => parseFloat(String(s || "").replace(/[^\d.]/g, "")) || 0;
+  const ms = (m.i || []).filter((r) => /musk elon/i.test(r.who) && /sale/i.test(r.tx) && r.day >= since && num(r.val) >= 1e8);
+  if (ms.length) out.push(`إيلون باع ${n2(num(ms[0].val) / 1e6, 0)} مليون$ في ${ms[0].day}: بعدها بـ6 شهور كان السهم أقل 5 من 5 مرات، 4 منها في 2021-22. سياق بس.`);
+  return out;
 }
 
 function paintPlan(a) {
@@ -685,13 +733,13 @@ function paintPlan(a) {
   box_.append(el("div", { className: "row3 grid", style: "margin-top:8px" }, ...cards));
   box_.append(el("div", { className: "verdict", style: "margin-top:8px", textContent: "المتوقع 10-15% بالسنة على الحساب بنص الحجم · الاختبار على الماضي 27%. نص الحساب بالكثير، وبدون ستوب." }));
   box_.append(accountPanel());
-  // small context: headwind, next dated events, event-jump flag
+  const evc = eventCard(); if (evc) box_.append(evc);
+  // small context: headwind, next dated events, AI debt, Musk sales (the event card replaced the 5% jump flag)
   const ctx = [];
   if (headwind) ctx.push(`الرياح الكلية (الدولار والفايدة فوق قبل 63 جلسة): ${headwind.on ? "شغّالة" : "طافية"} · الدولار ${pct(headwind.dxChg, 1)} والفايدة ${headwind.rateChg > 0 ? "+" : ""}${n2(headwind.rateChg, 2)} نقطة. سياق بس، مو فلتر.`);
   const today = nyDay(Date.now()), nextEv = PLAN_EVENTS.filter((e) => e.d >= today).slice(0, 3);
   if (nextEv.length) ctx.push("الجاي: " + nextEv.map((e) => `${e.d} ${e.name}`).join(" · "));
-  const h = box(sym).hist;
-  if (h && h.c) { const d = histDays(h); for (const e of PLAN_EVENTS.filter((x) => x.jump)) { const i = d.indexOf(e.d); if (i > 0 && h.c.length - 1 - i < 10 && h.c[i] / h.c[i - 1] - 1 >= 0.05) ctx.push(`قفزة حدث ${pct(h.c[i] / h.c[i - 1] - 1, 1)} في ${e.d}: فكرة صغيرة اختيارية، شراء افتتاح اليوم اللي بعده وتمسك 10 جلسات (22 من 31 عقد ربحت)`); } }
+  ctx.push(...contextLines2());
   if (ctx.length) box_.append(el("div", { className: "muted", style: "margin-top:6px" }, ...ctx.flatMap((t, k) => [k ? el("br") : null, t])));
   if (o && o.leapsIV) box_.append(el("div", { className: "muted", textContent: `IV عقود السنتين الحين ${pct(o.leapsIV, 1).replace("+", "")}. انخفاض IV مو إشارة شراء (اختبار المختبر)، والفرق بنقطة IV حوالي 1.4% من السعر.` }));
   if (!lc) { box_.append(el("div", { className: "muted", textContent: "سلسلة الأوبشنز لسه ما وصلت." })); return; }
