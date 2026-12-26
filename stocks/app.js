@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=3.1";
-import * as S from "./sources.js?v=3.1";
+import * as C from "./calc.js?v=3.2";
+import * as S from "./sources.js?v=3.2";
 
-const VERSION = "3.1", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "3.2", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=3.1")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=3.2")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -164,6 +164,7 @@ const jobs = {
       await sleep(150);
     }
     await loadHeadwind();
+    await loadMarket2();
   } },
   priced: { every: () => 30 * MIN, run: async () => { await loadPriced(true); await loadSmart(true); await loadFunds(true); await loadLab(true); } },   // research file from the site
   finviz: { every: () => HOUR, run: async (s) => { box(s).fv = { v: await S.finviz(get, s), at: Date.now() }; mergeSmart(s); } },
@@ -633,6 +634,34 @@ async function loadHeadwind() {
     headwind = { on: dxChg > 0 && rateChg > 0, dxChg, rateChg, at: Date.now() };
   } catch (e) { /* context only */ }
 }
+// Whole account (FINAL.md section 8, Dec 26): half the Tesla plan, half (and all Tesla money while it
+// waits) in the S&P fund while SPY closes above its 200-day average, short Treasury bills under it.
+// Market lights: SPY 10% under its 1-year high close, and the S&P's 2-year high 90 sessions old or less.
+let mk2 = null;
+async function loadMarket2() {
+  try {
+    const s = await S.chart(get, "SPY", "2y", "1d"), n = await S.chart(get, "NVDA", "1y", "1d");
+    const sc = s.c.filter(Number.isFinite), nc = n.c.filter(Number.isFinite);
+    const last = sc[sc.length - 1], sma200 = sc.slice(-200).reduce((a, b) => a + b, 0) / Math.min(200, sc.length);
+    const hi1 = Math.max(...sc.slice(-252)); let hi2 = 0, hi2i = 0; sc.forEach((v, i) => { if (v >= hi2) { hi2 = v; hi2i = i; } });
+    const nvLast = nc[nc.length - 1], nvHi = Math.max(...nc);
+    mk2 = { spy: last, sma200, hi1, fallLine: hi1 * 0.9, fall: last / hi1 - 1, age: sc.length - 1 - hi2i, nv: nvLast, nvHi, nvLine: nvHi * 0.5, at: Date.now() };
+  } catch (e) { /* keep the last copy */ }
+}
+function accountPanel() {
+  const m = mk2; if (!m) return el("div", { className: "muted", textContent: "أضواء السوق: أجيب بيانات S&P وإنفيديا…" });
+  const idle = m.spy > m.sma200, fallOn = m.spy <= m.fallLine, fresh = m.age <= 90, nvOn = fallOn && fresh && m.nv <= m.nvLine;
+  const wrap = el("div", { style: "margin-top:10px" }, el("h3", { textContent: "الحساب كامل" }),
+    el("div", { className: "verdict", textContent: "نص الحساب لخطة تسلا، ونص لصندوق S&P أو أذونات الخزينة (وفلوس تسلا وهي تنتظر نفس الشي). المتوقع 12-17% بالسنة، وأسوأ نزول بالطريق حوالي 45%." }),
+    el("div", { className: "row3 grid", style: "margin-top:8px" },
+      card("الفلوس الفاضية", idle ? "صندوق S&P" : "أذونات الخزينة", `SPY ${n2(m.spy)} مقابل متوسط 200 يوم ${n2(m.sma200)} (${pct(m.spy / m.sma200 - 1, 1)}) · تُباع لما تحتاجها تسلا`, { tone: idle ? "up" : "" }),
+      card("نزول السوق", fallOn ? "شغّال" : "طافي", `SPY ${pct(m.fall, 1)} عن أعلى إغلاق بسنة ${n2(m.hi1)} · الخط عند -10%: ${n2(m.fallLine, 1)}`, { tone: fallOn ? "down" : "" }),
+      card("نزلة جديدة؟", fresh ? "نعم" : "لا", `${m.age} جلسة من أعلى إغلاق للـS&P بسنتين · شغّال لين 90 جلسة. يمنع الشراء المتأخر داخل سوق هابط قديم، بس ما يحمي لو الانهيار بدأ الحين`, { tone: fresh ? "up" : "" }),
+      card("خط إنفيديا", nvOn ? "مضوي" : "طافي", `${n2(m.nvLine, 1)} = نص أعلى إغلاق بسنة (${n2(m.nvHi)}) · السعر ${n2(m.nv)} · يضوي بس لما ضوئين السوق شغّالين. مو أفضل من أي يوم لإنفيديا، ربع الحساب بالكثير، وخسرت 93% في 2002 و2008`, { tone: nvOn ? "up" : "" })),
+    el("div", { className: "muted", textContent: "السهم الثاني ما صمد بالاختبار: نزول السوق هو اللي يسوي الربح، مو اختيار السهم النازل. لو تبي مركز ثاني: كول سنتين على صندوق ناسداك، ربع الحساب بالكثير، لما نزول السوق شغّال والنزلة جديدة." }));
+  return wrap;
+}
+
 function paintPlan(a) {
   const box_ = $("plan"); if (!box_) return;
   const p = planOf();
@@ -655,6 +684,7 @@ function paintPlan(a) {
   if (ne && L && a.price > L.line) cards.push(card(`نزول ناسداك اللي يوصل ${n2(L.line, 0)} (تقدير)`, pct(ne.ndx, 1), `حساسية تسلا لناسداك آخر ${ne.n} أسبوع ${n2(ne.beta, 2)} · لو ما فيه خبر خاص بتسلا`));
   box_.append(el("div", { className: "row3 grid", style: "margin-top:8px" }, ...cards));
   box_.append(el("div", { className: "verdict", style: "margin-top:8px", textContent: "المتوقع 10-15% بالسنة على الحساب بنص الحجم · الاختبار على الماضي 27%. نص الحساب بالكثير، وبدون ستوب." }));
+  box_.append(accountPanel());
   // small context: headwind, next dated events, event-jump flag
   const ctx = [];
   if (headwind) ctx.push(`الرياح الكلية (الدولار والفايدة فوق قبل 63 جلسة): ${headwind.on ? "شغّالة" : "طافية"} · الدولار ${pct(headwind.dxChg, 1)} والفايدة ${headwind.rateChg > 0 ? "+" : ""}${n2(headwind.rateChg, 2)} نقطة. سياق بس، مو فلتر.`);
@@ -1022,7 +1052,7 @@ function paintSignals(a) {
   const h = box(sym).hist;
   $("signalsAt").textContent = `نتيجة مختبر الأفكار ${lab.updated}، من اختباراتنا على أسعار ياهو لين إغلاق 24 ديسمبر. العقود قبل سبتمبر 2024 محسوبة بنموذج.`;
   root.replaceChildren();
-  const VT = { "نفع": "up", "أفضل توازن": "up", "واعد، صغير": "up", "فشل": "down", "حظ": "down", "ضعيف": "down" };
+  const VT = { "نفع، بحد": "up",  "نفع": "up", "أفضل توازن": "up", "واعد، صغير": "up", "فشل": "down", "حظ": "down", "ضعيف": "down" };
   const t = el("table", { className: "tbl" }, el("tr", {}, ...["#", "الفكرة", "النتيجة", ""].map((v) => el("th", { textContent: v }))));
   for (const x of lab.ideas) t.append(el("tr", {}, el("td", { textContent: String(x.rank) }), el("td", { textContent: x.name, style: "text-align:right;white-space:normal" }), el("td", { textContent: x.v, className: VT[x.v] || "" }), el("td", { textContent: x.note, className: "muted", style: "white-space:normal" })));
   const s = lab.sure, st = el("table", { className: "tbl" }, el("tr", {}, ...s.head.map((v) => el("th", { textContent: v }))));
