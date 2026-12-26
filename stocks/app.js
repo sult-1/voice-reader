@@ -1147,7 +1147,7 @@ function paintFunds(a) {
     const tt = el("table", { className: "tbl" }, el("tr", {}, ...["إنفيديا نزلت 54% من قمتها في", "أعلى ارتداد خلال 4 شهور", "أسوأ نزول خلال 4 شهور", "بعد 4 شهور", "بعد سنة"].map((x) => el("th", { textContent: x }))));
     for (const x of funds.nvda54) tt.append(el("tr", {}, el("td", { textContent: x.d }), ...[x.best, x.worst, x.m4, x.y1].map((v) => el("td", { textContent: pct(v / 100, 0), className: tone(v) }))));
     w.append(el("h3", { textContent: "إنفيديا عند مستوى 110 (54% تحت القمة) تاريخياً" }), el("div", { style: "overflow:auto" }, tt),
-      el("div", { className: "muted", textContent: `الارتداد جا 5 من 5 خلال 4 شهور، واللي ما باع فيه كان خسران 3 من 5 بعد 4 شهور. أسلوبك (تبيع في الارتداد) هو اللي نفع هنا.` }));
+      el("div", { className: "muted", textContent: (funds.nvda54note || "") + " واللي ما باع في الارتداد كان خسران 3 من 5 بعد 4 شهور." }));
   }
 
   // ---- funds
