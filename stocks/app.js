@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=4.5";
-import * as S from "./sources.js?v=4.5";
+import * as C from "./calc.js?v=4.6";
+import * as S from "./sources.js?v=4.6";
 
-const VERSION = "4.5", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "4.6", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=4.5")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=4.6")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -255,6 +255,7 @@ function analyze() {
       target: f["Target Price"], recom: f["Recom"], pe: f["P/E"], fpe: f["Forward P/E"], cap: f["Market Cap"], inst: f["Inst Own"], insider: f["Insider Own"],
       rsi: num(f["RSI (14)"]), at: b.fv.at };
   }
+  if (b.opt && b.opt.quote && b.opt.quote.regularMarketTime) optRefT = b.opt.quote.regularMarketTime * 1000;
   if (b.opt && b.opt.chains) b.sum = optionsSummary(b.opt, out.price || (b.opt.quote && b.opt.quote.regularMarketPrice));
   out.opt = b.sum || null;
   if (b.opt && b.opt.quote) out.yBeta = b.opt.quote.beta ?? null;
@@ -263,7 +264,10 @@ function analyze() {
 function rolling(a, n) { const out = []; let s = 0; for (let i = 0; i < a.length; i++) { s += a[i] || 0; if (i >= n) s -= a[i - n] || 0; out.push(i >= n - 1 ? s / n : null); } return out; }
 
 const rate = () => (Number(mine.settings.rate) || 4) / 100;
-const yearsTo = (dateSec) => Math.max((dateSec * 1000 + 21 * HOUR - Date.now()) / (365 * DAY), 0);   // expiry close ~4 PM NY
+// time to expiry counts from when the option prices were set (the last close when the market is shut), not from now:
+// counting from now on a weekend or holiday shortens the time while the prices stay put, which lifts IV (same as the lab's DoltHub rows)
+let optRefT = null;
+const yearsTo = (dateSec) => Math.max((dateSec * 1000 + 21 * HOUR - Math.min(optRefT || Date.now(), Date.now())) / (365 * DAY), 0);   // expiry close ~4 PM NY
 function legRows(ch, S0, type) {
   const T = yearsTo(ch.date), r = rate();
   return (type === "C" ? ch.calls : ch.puts).map((x) => {
