@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=4.2";
-import * as S from "./sources.js?v=4.2";
+import * as C from "./calc.js?v=4.3";
+import * as S from "./sources.js?v=4.3";
 
-const VERSION = "4.2", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "4.3", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=4.2")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=4.3")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -773,7 +773,7 @@ function hisPlanPanel(a) {
 // Tesla and with the S&P now (63 sessions) against the usual (two years), how that link moved over
 // the year, its swings now against its year, and a table of how the main ones connect to each other.
 // Facts only: no pick. Verdicts from the statistics lab come from stocks/drivers.json when it exists.
-let params = null, paramsAt = 0, labDrivers = null, linksBad = [];
+let openLink = null, params = null, paramsAt = 0, labDrivers = null, linksBad = [];
 const LK = {};                       // id -> { d: [NY days], c: [closes], at }
 async function loadParams(force) {
   if (params && !force && Date.now() - paramsAt < 30 * MIN) return params;
@@ -827,9 +827,9 @@ function linkStats() {
     const roll = []; for (let e = Math.max(70, n - 252); e <= n; e += 5) { const x = corrOf(tr, r, e - 63, e); roll.push(x ? x.r : null); }
     const vol = (a, b) => { const v = sd(r.slice(a, b)); return v == null ? null : v * Math.sqrt(252); };
     const v20 = vol(n - 20, n), vols = []; for (let e = n - 252; e <= n; e += 5) if (e > 21) vols.push(vol(e - 20, e));
-    rows[p.id] = { p, last, d1: prevOwn != null ? (k ? last - prevOwn : last / prevOwn - 1) : null, m1: ch(21), y1: ch(252), cT, cTa, cS, cSa, roll, v20, vMed: median(vols), spark: c.slice(-252), r };
+    rows[p.id] = { p, c, last, d1: prevOwn != null ? (k ? last - prevOwn : last / prevOwn - 1) : null, m1: ch(21), y1: ch(252), cT, cTa, cS, cSa, roll, v20, vMed: median(vols), spark: c.slice(-252), r };
   }
-  return { days, tr, rows, at: Math.max(0, ...Object.values(LK).map((x) => x.at)) };
+  return { days, tc, tr, rows, at: Math.max(0, ...Object.values(LK).map((x) => x.at)) };
 }
 function sparkSvg(v, w = 110, h = 26, zero = false) {
   const x = v.map((a, i) => [i, a]).filter((a) => a[1] != null); if (x.length < 3) return "";
@@ -883,7 +883,7 @@ function paintLinks(a) {
       el("div", { className: "scroll" }, t)));
   }
   // every parameter, by group
-  const head = ["المعامل", "القيمة", "اليوم", "شهر", "سنة", "مع تسلا: الحين / المعتاد", "مع S&P: الحين / المعتاد", "بيتا تسلا له", "تذبذبه: الحين / وسيط السنة", "سنته", "ارتباطه مع تسلا بالسنة", "اختبار فرض العدم"];
+  const head = ["المعامل", "اختبار فرض العدم", "القيمة", "اليوم", "شهر", "سنة", "مع تسلا: الحين / المعتاد", "مع S&P: الحين / المعتاد", "بيتا تسلا له", "تذبذبه: الحين / وسيط السنة", "سنته"];
   for (const g of params.groups) {
     const ps = params.params.filter((p) => p.group === g.id); if (!ps.length) continue;
     const t = el("table", { className: "tbl links" }, el("tr", {}, ...head.map((h) => el("th", { textContent: h }))));
@@ -891,22 +891,28 @@ function paintLinks(a) {
       const x = L.rows[p.id];
       if (!x) { t.append(el("tr", {}, el("td", { textContent: p.name, style: "text-align:right" }), el("td", { colSpan: head.length - 1, className: "muted", textContent: LK[p.id] ? "بيانات قليلة" : "ما وصل بعد" }))); continue; }
       const k = p.kind === "level", fmtC = (v) => (v == null ? "—" : k ? (v > 0 ? "+" : "") + n2(v, 2) : pct(v, 1));
-      const lc = labCell(p), vTxt = lc.t;
-      const sp = el("td"); sp.innerHTML = sparkSvg(x.spark); const rl = el("td"); rl.innerHTML = sparkSvg(x.roll, 110, 26, true);
-      t.append(el("tr", {},
-        el("td", { textContent: p.name, style: "text-align:right;white-space:normal" }),
+      const lc = labCell(p), lab = labOf(p), short = lab && lab.tsla ? lab.tsla.verdict_ar + (lab.tsla.now && lab.tsla.now.unusual ? " · غير معتاد الحين" : "") : "ما انختبر بعد";
+      const sp = el("td"); sp.innerHTML = sparkSvg(x.spark);
+      const tr = el("tr", { className: "click", title: "اضغط للرسم" },
+        el("td", { textContent: "▸ " + p.name, style: "text-align:right;white-space:normal" }),
+        el("td", { textContent: short, title: lc.t, className: lc.c }),
         el("td", { textContent: n2(x.last, x.last >= 1000 ? 0 : 2) }),
         el("td", { textContent: fmtC(x.d1), className: tone(x.d1) }), el("td", { textContent: fmtC(x.m1), className: tone(x.m1) }), el("td", { textContent: fmtC(x.y1), className: tone(x.y1) }),
         el("td", { textContent: `${rTxt(x.cT)} / ${rTxt(x.cTa)}`, title: linkWord(x.cT, x.cTa) }),
         el("td", { textContent: `${rTxt(x.cS)} / ${rTxt(x.cSa)}`, title: linkWord(x.cS, x.cSa) }),
         el("td", { textContent: x.cT && !k ? n2(x.cT.beta, 2) : "—" }),
         el("td", { textContent: x.v20 == null ? "—" : k ? `${n2(x.v20, 2)} / ${n2(x.vMed, 2)}` : `${pct(x.v20, 0).replace("+", "")} / ${pct(x.vMed, 0).replace("+", "")}`, className: x.v20 && x.vMed && x.v20 > x.vMed * 1.3 ? "down" : "" }),
-        sp, rl,
-        el("td", { textContent: vTxt, className: lc.c, style: "white-space:normal" })));
+        sp);
+      const open = openLink === p.id;
+      const dr = el("tr", { style: open ? "" : "display:none" }, el("td", { colSpan: head.length, style: "white-space:normal;text-align:right" }));
+      if (open) dr.firstChild.append(linkDetail(p, x, L));
+      tr.onclick = () => { const on = dr.style.display === "none"; openLink = on ? p.id : null; dr.style.display = on ? "" : "none"; if (on && !dr.firstChild.firstChild) dr.firstChild.append(linkDetail(p, x, L)); tr.firstChild.textContent = (on ? "▾ " : "▸ ") + p.name; };
+      if (open) tr.firstChild.textContent = "▾ " + p.name;
+      t.append(tr, dr);
     }
     root.append(el("div", { className: "panel" }, el("h2", { textContent: g.name }), el("div", { className: "scroll" }, t)));
   }
-  root.append(el("div", { className: "muted", textContent: "الحين = آخر 63 جلسة، المعتاد = سنتين، على تغيرات يومية (الفايدة بالنقاط). الارتباط يقيس الحركة مع بعض بنفس اليوم، مو مين يسبق مين، ومو سبب. «بيتا تسلا له» = كم تتحرك تسلا لكل 1% منه بآخر 63 جلسة. اختبار فرض العدم يجي من مختبر الإحصاء لما يجهز. لإضافة معامل: سطر جديد في params.json." }));
+  root.append(el("div", { className: "muted", textContent: "الحين = آخر 63 جلسة، المعتاد = سنتين، على تغيرات يومية (الفايدة بالنقاط). الارتباط يقيس الحركة مع بعض بنفس اليوم، مو مين يسبق مين، ومو سبب. «بيتا تسلا له» = كم تتحرك تسلا لكل 1% منه بآخر 63 جلسة. اضغط على أي معامل يطلع رسم سعره مقابل تسلا وارتباطه بالسنين وبالأيام الهادية والمتوترة. لإضافة معامل: سطر جديد في params.json." }));
 }
 
 // ---------------------------------------- lab 4 statistics on the links page (Dec 27) --
@@ -985,12 +991,12 @@ function lab4Blocks(a, L) {
   const S5 = (tg, s) => M.size.models.find((m) => m.target === tg && m.sessions === s);
   const tw = S5("TSLA", 5), mw = S5("MKT", 5);
   if (tw && mw) {
-    const t = el("table", { className: "tbl" }, el("tr", {}, ...["", "نص الأيام ضمن", "8 من 10 ضمن", "9 من 10 ضمن", "صدق بالتأكيد (9 من 10)"].map((h) => el("th", { textContent: h }))));
+    const t = el("table", { className: "tbl" }, el("tr", {}, ...["", "نص المرات ضمن", "8 من 10 ضمن", "9 من 10 ضمن", "صدق بالتأكيد (9 من 10)"].map((h) => el("th", { textContent: h }))));
     for (const m of M.size.models) t.append(el("tr", {}, el("td", { textContent: `${m.target === "TSLA" ? "تسلا" : "السوق"}، ${m.sessions === 5 ? "أسبوع" : "شهر"}`, style: "text-align:right" }), el("td", { textContent: "±" + m.range_pct["50"] + "%" }), el("td", { textContent: "±" + m.range_pct["80"] + "%" }), el("td", { textContent: "±" + m.range_pct["90"] + "%" }), el("td", { textContent: m.coverage_check["90"] + "%" })));
     const ec = el("table", { className: "tbl" }, el("tr", {}, ...["اليوم", "عدد الأيام", "الحركة الوسط", "من 2019", "فوق 5%"].map((h) => el("th", { textContent: h }))));
     for (const d of M.event_clock.days) ec.append(el("tr", {}, el("td", { textContent: d.ar, style: "text-align:right" }), el("td", { textContent: d.n }), el("td", { textContent: d.median_move + "%" }), el("td", { textContent: d.since2019 + "%" }), el("td", { textContent: d.over5 + "%" })));
     blocks.push(el("div", { className: "panel" }, el("h2", { textContent: "حجم الحركة المتوقع" }),
-      top(`الأسبوع الجاي: نص الأيام تتحرك تسلا ضمن ±${tw.range_pct["50"]}% والسوق ضمن ±${mw.range_pct["50"]}%. الحجم بس، مو الاتجاه. الأحداث الجاية: ${M.event_clock.next.map((e) => `${e.date} ${e.ar} (${e.status})`).join("، ")}.`),
+      top(`الأسبوع الجاي: بنص الأسابيع تكون حركة تسلا ضمن ±${tw.range_pct["50"]}% والسوق ضمن ±${mw.range_pct["50"]}%. الحجم بس، مو الاتجاه. الأحداث الجاية: ${M.event_clock.next.map((e) => `${e.date} ${e.ar} (${e.status})`).join("، ")}.`),
       fold("التفاصيل وساعة الأحداث", false, el("div", { className: "scroll" }, t),
         el("div", { className: "muted", textContent: `محسوب على ${M.asof}. أسبوع فيه التسليمات تذبذبه حوالي ${Math.round(M.size.tesla_week_with_deliveries_vol * 100)}% بالسنة، وأسبوع فيه النتائج ${Math.round(M.size.tesla_week_with_results_vol * 100)}%. حدود تسلا كانت أضيق من الواقع شوي بالتأكيد (9 من 10 طلعت 86%).` }),
         el("h3", { textContent: "ساعة الأحداث: حركة تسلا بيوم الحدث" }), el("div", { className: "scroll" }, ec))));
@@ -1026,6 +1032,7 @@ function lab4Blocks(a, L) {
   const proven = ds.filter((x) => ["held", "new"].includes(x.tsla.verdict)), rest = ds.filter((x) => !["held", "new"].includes(x.tsla.verdict));
   blocks.push(el("div", { className: "panel" }, el("h2", { textContent: "كل معامل: مثبت أو صدفة" }),
     top(`${proven.length} من ${ds.length} معامل ثبت ارتباطها مع تسلا بنفس اليوم (ثابت أو جديد من 2019)، والباقي ضعيف أو راح أو صدفة. ولا واحد يسبق اتجاه تسلا.`),
+    el("div", { className: "muted", textContent: `فوق مكتوب ${L4.drivers.counts.TSLA.held} من ${ds.length - (L4.drivers.counts.TSLA.contaminated || 0)}: هذي الثابتة بس، بدون ${L4.drivers.counts.TSLA.contaminated || 0} صناديق فيها تسلا نفسها. هنا ${proven.length} = الثابتة و${L4.drivers.counts.TSLA.new || 0} جديدة من 2019، من كل الـ${ds.length}.` }),
     fold(`المثبت (${proven.length})`, false, mk(proven)), fold(`ضعيف أو راح أو صدفة (${rest.length})`, false, mk(rest)),
     el("div", { className: "muted", textContent: "ثابت = نجح بالبحث وبالتأكيد. جديد = ما كان قبل 2019 وصار بعدها. راح = كان وراح. «فيه تسلا» = الصندوق نفسه فيه تسلا فما يفسرها. الأثر = كم تتحرك تسلا بالمتوسط لكل خطوة منه بكل السنين. «خلال السنين» = ارتباط 126 جلسة آخر كل شهر من 2011." })));
   // 6. how many parameters help
@@ -1043,6 +1050,59 @@ function lab4Blocks(a, L) {
     fold("الإضافات الجاية وشروط الدخول والخروج", false, el("div", { className: "scroll" }, nx), el("h3", { textContent: "شروط الدخول" }), li(LG.rules_ar.enter, (x) => x), el("h3", { textContent: "شروط الخروج" }), li(LG.rules_ar.drop, (x) => x), el("div", { className: "muted", textContent: LG.rules_ar.cap })),
     fold("المستعمل وتحت المراقبة واللي طلع", false, el("h3", { textContent: "المستعمل" }), li(LG.in_use, (x) => `${x.ar}: ${x.use}`), el("h3", { textContent: "تحت المراقبة" }), li(LG.watch, (x) => `${x.ar}: ${x.why}`), el("h3", { textContent: "طلع" }), li(LG.out, (x) => `${x.ar}: ${x.why}`))));
   return blocks;
+}
+
+// a plain line chart for the detail row: series [{ v, label, color }], first/last x labels
+function lineChart(series, x0, x1, opts = {}) {
+  const w = 640, h = 190, pl = 44, pr = 10, pt = 10, pb = 22;
+  const all = series.flatMap((s) => s.v.filter((a) => a != null && Number.isFinite(a)));
+  if (all.length < 3) return "";
+  let lo = Math.min(...all), hi = Math.max(...all);
+  if (opts.zero) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+  if (hi === lo) hi = lo + 1;
+  const n = Math.max(...series.map((s) => s.v.length));
+  const X = (i) => pl + (i / Math.max(n - 1, 1)) * (w - pl - pr), Y = (a) => pt + (1 - (a - lo) / (hi - lo)) * (h - pt - pb);
+  const fmt = opts.fmt || ((a) => n2(a, 2));
+  let g = `<line x1="${pl}" x2="${w - pr}" y1="${Y(hi)}" y2="${Y(hi)}" class="gl"/><line x1="${pl}" x2="${w - pr}" y1="${Y(lo)}" y2="${Y(lo)}" class="gl"/>`;
+  if (opts.zero) g += `<line x1="${pl}" x2="${w - pr}" y1="${Y(0)}" y2="${Y(0)}" class="sz"/>`;
+  g += `<text x="${pl - 4}" y="${Y(hi) + 4}" text-anchor="end">${fmt(hi)}</text><text x="${pl - 4}" y="${Y(lo) + 4}" text-anchor="end">${fmt(lo)}</text>`;
+  g += `<text x="${pl}" y="${h - 4}">${x0}</text><text x="${w - pr}" y="${h - 4}" text-anchor="end">${x1}</text>`;
+  for (const s of series) {
+    let d = "", pen = false;
+    s.v.forEach((a, i) => { if (a == null || !Number.isFinite(a)) { pen = false; return; } d += (pen ? "L" : "M") + X(i).toFixed(1) + " " + Y(a).toFixed(1); pen = true; });
+    g += `<path d="${d}" style="fill:none;stroke:${s.color};stroke-width:1.6"/>`;
+  }
+  const leg = series.map((s) => `<span style="display:inline-block;width:10px;height:3px;background:${s.color};margin:0 4px 2px"></span>${s.label}`).join(" &nbsp; ");
+  return `<div class="muted" style="margin:4px 0">${leg}</div><svg class="lc" viewBox="0 0 ${w} ${h}" style="width:100%;max-width:${w}px">${g}</svg>`;
+}
+function linkDetail(p, x, L) {
+  const box = el("div", { className: "detail" });
+  const base = (arr) => { const f = arr.find((a) => a != null && a > 0); return arr.map((a) => (a != null && f ? (a / f) * 100 : null)); };
+  const k = p.kind === "level";
+  const h1 = lineChart(k ? [{ v: x.c, label: p.name, color: "#e08a00" }] : [{ v: base(L.tc), label: "تسلا", color: "var(--acc)" }, { v: base(x.c), label: p.name, color: "#e08a00" }], L.days[0], L.days[L.days.length - 1], { fmt: (a) => n2(a, k ? 2 : 0) });
+  box.append(el("h3", { textContent: k ? "مستواه آخر سنتين" : "سعره مقابل تسلا، آخر سنتين (100 = البداية)" }));
+  const c1 = el("div"); c1.innerHTML = h1; box.append(c1);
+  const lab = labOf(p), H = L4 && L4.history;
+  if (lab && H && (H.tsla[lab.id] || H.mkt[lab.id])) {
+    const tv = (H.tsla[lab.id] || []).map((v) => (v == null ? null : v / 100)), mv = (H.mkt[lab.id] || []).map((v) => (v == null ? null : v / 100));
+    const ser = [{ v: tv, label: "مع تسلا", color: "var(--acc)" }]; if (mv.some((a) => a != null)) ser.push({ v: mv, label: "مع السوق", color: "#8a59d6" });
+    box.append(el("h3", { textContent: "ارتباطه بالسنين (126 جلسة، آخر كل شهر)" }));
+    const c2 = el("div"); c2.innerHTML = lineChart(ser, H.dates[0], H.dates[H.dates.length - 1], { zero: true }); box.append(c2);
+  } else {
+    box.append(el("h3", { textContent: "ارتباطه مع تسلا خلال السنة (63 جلسة)" }));
+    const c2 = el("div"); c2.innerHTML = lineChart([{ v: x.roll, label: "مع تسلا", color: "var(--acc)" }], "قبل سنة", "الحين", { zero: true }); box.append(c2);
+  }
+  if (lab && lab.tsla) {
+    const s = lab.tsla, rg = s.regime || {}, ch = s.change || {};
+    box.append(el("div", { className: "row3 grid" },
+      card("بأيام هادية / متوترة", `${n2(rg.calm, 2)} / ${n2(rg.tense, 2)}`, "ارتباطه مع تسلا · الهادي والمتوتر حسب VIX مقابل وسط سنته، معروف من اليوم اللي قبل"),
+      card("تسلا قرب قمتها / نازلة 20%+", `${n2(rg.near_high, 2)} / ${n2(rg.fallen20, 2)}`, "ارتباطه مع تسلا"),
+      card("الحين مقابل المعتاد", s.now ? n2(s.now.corr126, 2) : "—", s.now ? `المعتاد ${n2(s.now.usual_lo, 2)} لـ${n2(s.now.usual_hi, 2)}${s.now.unusual ? " · غير معتاد" : ""}` : ""),
+      card("تغيرت قوة العلاقة؟", ch.changed ? "نعم" : "لا", ch.changed ? `حوالي ${ch.around}: من ${n2(ch.before, 2)}% لـ${n2(ch.after, 2)}% لكل ${lab.unit}` : "")),
+      el("div", { textContent: s.line || "", style: "margin-top:6px" }),
+      el("div", { className: "muted", textContent: `${s.verdict_ar} · ارتباط بكل السنين ${n2(s.corr.all, 2)} (90%: ${n2(s.corr.lo, 2)} لـ${n2(s.corr.hi, 2)}) · p بعد التصحيح ${s.p.check_adj < 0.001 ? "أقل من 0.001" : n2(s.p.check_adj, 3)} · ${s.n.days} يوم. ما يسبق اتجاه تسلا.` }));
+  } else box.append(el("div", { className: "muted", textContent: "هالمعامل ما انختبر بعد في مختبر الإحصاء." }));
+  return box;
 }
 
 function paintPlan(a) {
