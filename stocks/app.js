@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=4.8";
-import * as S from "./sources.js?v=4.8";
+import * as C from "./calc.js?v=4.9";
+import * as S from "./sources.js?v=4.9";
 
-const VERSION = "4.8", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "4.9", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -27,7 +27,7 @@ const nyDay = (ms) => new Date(ms).toLocaleDateString("en-CA", { timeZone: "Amer
 const dateOf = (sec) => new Date(sec * 1000).toISOString().slice(0, 10);
 const tone = (x) => (x > 0 ? "up" : x < 0 ? "down" : "");
 // keep numbers and dates whole inside right-to-left text: each signed number or percent, and each date, in its own left-to-right island
-const iso = (s) => String(s).replace(/[\u200e\u200f]?[+\-]?\d[\d.,]*%?/g, (m) => "\u2066" + m.replace(/[\u200e\u200f]/g, "") + "\u2069");
+const iso = (s) => String(s).replace(/[\u200e\u200f]?[+\-]?\d[\d.,]*(?:-\d[\d.,]*)?%?/g, (m) => "\u2066" + m.replace(/[\u200e\u200f]/g, "") + "\u2069");
 const nbd = (s) => String(s).replace(/(\d{4})-(\d{2})-(\d{2})/g, "\u2066$1\u2011$2\u2011$3\u2069");
 
 // --------------------------------------------------------------- storage --
@@ -111,7 +111,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=4.8")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=4.9")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
