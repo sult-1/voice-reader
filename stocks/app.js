@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=4.3";
-import * as S from "./sources.js?v=4.3";
+import * as C from "./calc.js?v=4.4";
+import * as S from "./sources.js?v=4.4";
 
-const VERSION = "4.3", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "4.4", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=4.3")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=4.4")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -1073,7 +1073,7 @@ function lineChart(series, x0, x1, opts = {}) {
     g += `<path d="${d}" style="fill:none;stroke:${s.color};stroke-width:1.6"/>`;
   }
   const leg = series.map((s) => `<span style="display:inline-block;width:10px;height:3px;background:${s.color};margin:0 4px 2px"></span>${s.label}`).join(" &nbsp; ");
-  return `<div class="muted" style="margin:4px 0">${leg}</div><svg class="lc" viewBox="0 0 ${w} ${h}" style="width:100%;max-width:${w}px">${g}</svg>`;
+  return `<div class="muted" style="margin:4px 0">${leg}</div><svg class="lc" viewBox="0 0 ${w} ${h}" style="width:100%;max-width:${w}px;direction:ltr">${g}</svg>`;
 }
 function linkDetail(p, x, L) {
   const box = el("div", { className: "detail" });
@@ -1098,7 +1098,7 @@ function linkDetail(p, x, L) {
       card("بأيام هادية / متوترة", `${n2(rg.calm, 2)} / ${n2(rg.tense, 2)}`, "ارتباطه مع تسلا · الهادي والمتوتر حسب VIX مقابل وسط سنته، معروف من اليوم اللي قبل"),
       card("تسلا قرب قمتها / نازلة 20%+", `${n2(rg.near_high, 2)} / ${n2(rg.fallen20, 2)}`, "ارتباطه مع تسلا"),
       card("الحين مقابل المعتاد", s.now ? n2(s.now.corr126, 2) : "—", s.now ? `المعتاد ${n2(s.now.usual_lo, 2)} لـ${n2(s.now.usual_hi, 2)}${s.now.unusual ? " · غير معتاد" : ""}` : ""),
-      card("تغيرت قوة العلاقة؟", ch.changed ? "نعم" : "لا", ch.changed ? `حوالي ${ch.around}: من ${n2(ch.before, 2)}% لـ${n2(ch.after, 2)}% لكل ${lab.unit}` : "")),
+      card("تغيرت قوة العلاقة؟", ch.changed ? "نعم" : "لا", ch.changed ? `حوالي ${ch.around}: من ${n2(ch.before, 2)}% لـ${n2(ch.after, 2)}% ${lab.unit}` : "")),
       el("div", { textContent: s.line || "", style: "margin-top:6px" }),
       el("div", { className: "muted", textContent: `${s.verdict_ar} · ارتباط بكل السنين ${n2(s.corr.all, 2)} (90%: ${n2(s.corr.lo, 2)} لـ${n2(s.corr.hi, 2)}) · p بعد التصحيح ${s.p.check_adj < 0.001 ? "أقل من 0.001" : n2(s.p.check_adj, 3)} · ${s.n.days} يوم. ما يسبق اتجاه تسلا.` }));
   } else box.append(el("div", { className: "muted", textContent: "هالمعامل ما انختبر بعد في مختبر الإحصاء." }));
