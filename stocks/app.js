@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=3.7";
-import * as S from "./sources.js?v=3.7";
+import * as C from "./calc.js?v=3.8";
+import * as S from "./sources.js?v=3.8";
 
-const VERSION = "3.7", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "3.8", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=3.7")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=3.8")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -771,12 +771,12 @@ function hisPlanPanel(a) {
 // Tesla and with the S&P now (63 sessions) against the usual (two years), how that link moved over
 // the year, its swings now against its year, and a table of how the main ones connect to each other.
 // Facts only: no pick. Verdicts from the statistics lab come from stocks/drivers.json when it exists.
-let params = null, paramsAt = 0, drivers = null;
+let params = null, paramsAt = 0, labDrivers = null;
 const LK = {};                       // id -> { d: [NY days], c: [closes], at }
 async function loadParams(force) {
   if (params && !force && Date.now() - paramsAt < 30 * MIN) return params;
   try { const r = await fetch("params.json?t=" + Date.now(), { cache: "no-store" }); if (r.ok) { params = await r.json(); paramsAt = Date.now(); } } catch (e) { /* keep */ }
-  try { const r = await fetch("drivers.json?t=" + Date.now(), { cache: "no-store" }); if (r.ok) drivers = await r.json(); } catch (e) { /* not there yet */ }
+  try { const r = await fetch("drivers.json?t=" + Date.now(), { cache: "no-store" }); if (r.ok) labDrivers = await r.json(); } catch (e) { /* not there yet */ }
   return params;
 }
 async function fetchLinks() {
@@ -845,7 +845,7 @@ function linkWord(now, usual) {
   return Math.abs(d) < 0.15 ? "مثل المعتاد" : d > 0 ? "أقوى من المعتاد" : "أضعف من المعتاد";
 }
 function verdictOf(id) {
-  const x = drivers && (Array.isArray(drivers.params) ? drivers.params.find((q) => q.id === id) : drivers[id]);
+  const x = labDrivers && (Array.isArray(labDrivers.params) ? labDrivers.params.find((q) => q.id === id) : labDrivers[id]);
   return x || null;
 }
 function paintLinks(a) {
