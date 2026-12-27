@@ -1,0 +1,5 @@
+{
+  "about": "One row per session: the cause the news gave for Tesla's own move that day. Written by a session that read the news, never by keywords. date = New York trading day; kind = one of lab5 kinds; why = short Arabic line; src = one https source; conf = A two sources, B one, C fits by date or nothing found. Newest row wins for a date. Rows here override lab5/own_days.json.",
+  "kinds": ["results", "deliveries", "company_news", "analyst_or_media", "regulator_or_court", "index_or_flow", "capital_or_insider", "musk_act", "stage_event", "demand_data", "politics_or_policy", "spillover", "none_found"],
+  "rows": []
+}
