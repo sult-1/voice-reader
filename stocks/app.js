@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=4.7";
-import * as S from "./sources.js?v=4.7";
+import * as C from "./calc.js?v=4.8";
+import * as S from "./sources.js?v=4.8";
 
-const VERSION = "4.7", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "4.8", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -26,6 +26,9 @@ const ago = (ms) => { if (!ms) return "—"; const m = Math.round((Date.now() - 
 const nyDay = (ms) => new Date(ms).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
 const dateOf = (sec) => new Date(sec * 1000).toISOString().slice(0, 10);
 const tone = (x) => (x > 0 ? "up" : x < 0 ? "down" : "");
+// keep numbers and dates whole inside right-to-left text: each signed number or percent, and each date, in its own left-to-right island
+const iso = (s) => String(s).replace(/[\u200e\u200f]?[+\-]?\d[\d.,]*%?/g, (m) => "\u2066" + m.replace(/[\u200e\u200f]/g, "") + "\u2069");
+const nbd = (s) => String(s).replace(/(\d{4})-(\d{2})-(\d{2})/g, "\u2066$1\u2011$2\u2011$3\u2069");
 
 // --------------------------------------------------------------- storage --
 let dbP = null;
@@ -108,7 +111,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=4.7")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=4.8")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -697,7 +700,7 @@ function eventCard() {
       card("الإجماع اللي نقيس عليه", cons.v != null ? (ev.unit === "$" ? n2(cons.v) : n2(cons.v, 0) + " " + ev.unit) : "—", `${cons.src || ""} · ${cons.d || ""}${tes ? "" : (ev.id.startsWith("deliv") ? " · إجماع تسلا الرسمي ينزل 28-31 ديسمبر ويحل محله" : " · إجماع تسلا ينزل قبل النتائج بحوالي 3 أيام")}`),
       card("فاق الإجماع؟", yes(beat), act != null ? `الفعلي ${ev.unit === "$" ? n2(act) : n2(act, 0)}` : "ينعرف يوم الخبر", { tone: beat ? "up" : beat === false ? "down" : "" }),
       card("قفل طالع يوم ردة الفعل؟", yes(up), `إغلاق ${ev.react} مقابل اليوم اللي قبله`, { tone: up ? "up" : up === false ? "down" : "" }),
-      card("الشراء والبيع", `${buy} · ${sell}`, `شراء ${buy} من 5:45 لين 6:15 مساء الرياض، بيع ${sell} من 7:30 لين 11 مساء الرياض (الجلسة العاشرة) · بس لو الاثنين نعم`, { tone: go ? "up" : "" })),
+      card("الشراء والبيع", nbd(`${buy} · ${sell}`), `شراء ${nbd(buy)} من 5:45 لين 6:15 مساء الرياض، بيع ${nbd(sell)} من 7:30 لين 11 مساء الرياض (الجلسة العاشرة) · بس لو الاثنين نعم`, { tone: go ? "up" : "" })),
     el("div", { className: "muted", textContent: `كول 350 (لو تسلا بين 380 و405، وإلا 10% تحت السعر)، شراء ${ws.buy}، بيع ${ws.sell} مهما كان السعر. 27 من 32 على تسلا ومو على الأسهم الثانية، فالمتوقع 2-4 نقاط بالسنة. طلع بدون ما يفوق: ولا شي. نزل: ولا شي إلا لو قفل تحت الخط. لو عندك عقد الخطة لا تبيعه يوم الحدث.` }),
     eventCases({ react: ev.react, beat }) || "");
 }
@@ -752,10 +755,10 @@ function hisPlanPanel(a) {
   const dist = (lv) => (price ? `${pct(lv / price - 1, 1)} من السعر` : "—");
   const t = el("table", { className: "tbl" }, el("tr", {}, ...["سعر السهم في ديسمبر", "لو شريت على 350 (كول 330)", "لو شريت على 370 (كول 350)"].map((x) => el("th", { textContent: x }))));
   for (const r of [["500", "حوالي 90 ألف", "حوالي 82 ألف"], ["400", "حوالي 57 ألف", "حوالي 50 ألف"], ["350", "حوالي 42 ألف", "حوالي 41 ألف"], ["300", "حوالي 29 ألف", "حوالي 24 ألف"]])
-    t.append(el("tr", {}, ...r.map((v) => el("td", { textContent: v }))));
+    t.append(el("tr", {}, ...r.map((v) => el("td", { textContent: iso(v) }))));
   const h = el("table", { className: "tbl" }, el("tr", {}, ...["نفس الصفقة بالماضي (كول سنتين، شراء بنزلة مارس-أبريل، بيع ديسمبر)", "النتيجة"].map((x) => el("th", { textContent: x }))));
   for (const r of [["2019-2026، أمر 12% تحت إغلاق فبراير", "ربحت 6 من 8، الوسط +81%"], ["الخسارتين", "2022 ‏-68%، و2026 ‏-23%"], ["أكبر ربح", "2020 ‏+962%"], ["شراء بأي يوم بأبريل، 2019-2026", "6 من 8، الوسط +58%"], ["شراء بأي يوم بأبريل، 2011-2026", "9 من 16، الوسط +20% (2022 ‏-85%، 2016 ‏-66%)"], ["قبل 2019", "أمر 12% تنفذ بس في 2014 و2018"]])
-    h.append(el("tr", {}, el("td", { textContent: r[0], style: "text-align:right;white-space:normal" }), el("td", { textContent: r[1] })));
+    h.append(el("tr", {}, el("td", { textContent: iso(r[0]), style: "text-align:right;white-space:normal" }), el("td", { textContent: iso(r[1]) })));
   return el("div", {},
     el("div", { className: "verdict", textContent: "تشتري أقل منطقة في أبريل 2027 بكل المحفظة على 370 أو 350، وتبيع في ديسمبر 2027 لما تجي أخبار نزول الفايدة، وأوبتموس يتسعّر 20%، وأمريكا تقفل 15 ولاية مغطية بالكامل." }),
     el("div", { className: "row3 grid", style: "margin-top:8px" },
@@ -1278,7 +1281,7 @@ function eventCases(ev) {
     el("h3", { textContent: "الأرباح والتسليمات: الحالات الأربع" }),
     el("div", { className: "verdict", textContent: `${A.ar}: تسلا نفسها كملت بنفس الاتجاه ${A.same_way_pct}% من ${A.days} مرة خلال 21 جلسة (مؤشر تاريخي، غير مثبت). ${Dg.ar}: ${Dg.same_way_pct}% من ${Dg.days} مرة.` }),
     now ? el("div", { style: "font-weight:700;margin-top:4px", textContent: now }) : el("div", { className: "muted", textContent: "الحالة هالمرة تنعرف بعد الرقم ويوم رد الفعل." }),
-    el("div", { className: "muted", textContent: "المواعيد الجاية: " + E.next.map((x) => `${x.date} ${x.ar} (${x.status})`).join(" · ") }),
+    el("div", { className: "muted", textContent: "المواعيد الجاية: " + E.next.map((x) => `${nbd(x.date)} ${x.ar} (${x.status})`).join(" · ") }),
     fold("التفاصيل وحدوده", false, el("div", { className: "scroll" }, t),
       el("div", { className: "muted", textContent: `ثبت في الثلاث فترات (${A.by_period["2011-18"]}% و${A.by_period["2019-22"]}% و${A.by_period["2023-26"]}%)، ومراجع مستقل طلع ${E.review.own_code.replace(" against ", " مقابل ").replace(", gap p", "، p")}. حدوده: انكتب بعد ما شفنا البيانات (مع تصحيح كل الاختبارات p حوالي 0.14)، ولو شلنا ميل تسلا الصاعد نفسه p ‏${E.review.minus_intercept_p}، وبدون 2013 و2020 p ‏${E.review.without_2013_2020_p}. ${E.live.note_ar}.` }),
       fold("آخر 16 حدث", false, el("div", { className: "scroll" }, H))));
@@ -1293,15 +1296,15 @@ function reasonsBlock() {
     const done = c.now.filter((x) => x.status !== "هدف"), goal = c.now.filter((x) => x.status === "هدف");
     const hist = Object.entries(c.series || {}).map(([k, rows]) => {
       const t = el("table", { className: "tbl" }, el("tr", {}, ...["التاريخ", SER_AR[k] || k, "الحالة"].map((h) => el("th", { textContent: h }))));
-      for (const r of rows.slice().reverse()) t.append(el("tr", {}, el("td", { textContent: r[0] }), el("td", { textContent: VAL_AR[r[1]] || (k === "cars" ? (+r[1]).toLocaleString("en") : r[1]), style: "white-space:normal" }), el("td", { textContent: ST_AR[r[2]] || r[2] })));
+      for (const r of rows.slice().reverse()) t.append(el("tr", {}, el("td", { textContent: nbd(r[0]) }), el("td", { textContent: VAL_AR[r[1]] || (k === "cars" ? (+r[1]).toLocaleString("en") : r[1]), style: "white-space:normal" }), el("td", { textContent: ST_AR[r[2]] || r[2] })));
       return el("div", { className: "scroll" }, t);
     });
     return el("div", { className: "card" },
       el("div", { style: "font-weight:700", textContent: c.ar }),
-      ...done.map((x) => el("div", { textContent: `${x.ar}: ${x.value}`, title: x.status }, el("span", { className: "muted", textContent: ` (${x.date} · ${x.status})` }))),
-      ...goal.map((x) => el("div", { className: "muted", textContent: `الهدف، مو اللي صار: ${x.ar} ${x.value} (${x.date})` })),
+      ...done.map((x) => el("div", { textContent: `${x.ar}: ${iso(x.value)}`, title: x.status }, el("span", { className: "muted", textContent: ` (${nbd(x.date)} · ${x.status})` }))),
+      ...goal.map((x) => el("div", { className: "muted", textContent: `الهدف، مو اللي صار: ${x.ar} ${x.value} (${nbd(x.date)})` })),
       c.note ? el("div", { className: "muted", textContent: c.note }) : "",
-      c.next && c.next.length ? el("div", { className: "muted", textContent: "الجاي: " + c.next.map((x) => `${x.date || "بدون تاريخ"} ${x.ar} (${x.status})`).join(" · ") }) : "",
+      c.next && c.next.length ? el("div", { className: "muted", textContent: "الجاي: " + c.next.map((x) => `${x.date ? nbd(x.date) : "بدون تاريخ"} ${x.ar} (${x.status})`).join(" · ") }) : "",
       hist.length ? fold("التاريخ", false, ...hist) : "");
   });
   return el("div", {}, el("div", { className: "row3 grid" }, ...cardsEl),
