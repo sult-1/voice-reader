@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=4.1";
-import * as S from "./sources.js?v=4.1";
+import * as C from "./calc.js?v=4.2";
+import * as S from "./sources.js?v=4.2";
 
-const VERSION = "4.1", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "4.2", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=4.1")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=4.2")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -1076,7 +1076,7 @@ function paintPlan(a) {
   const more = fold("العقود لكل مستوى والتفاصيل", false); box_.append(more);
   // small context: headwind, next dated events, AI debt, Musk sales (the event card replaced the 5% jump flag)
   const ctx = [];
-  if (headwind) ctx.push(`الرياح الكلية (الدولار والفايدة فوق قبل 63 جلسة): ${headwind.on ? "شغّالة" : "طافية"} · الدولار ${pct(headwind.dxChg, 1)} والفايدة ${headwind.rateChg > 0 ? "+" : ""}${n2(headwind.rateChg, 2)} نقطة. سياق بس، مو فلتر. انعاد حسابه 27 ديسمبر بعد تصحيح تواريخ الدولار والفايدة: نفس النتيجة، ضعيف.`);
+  if (headwind) ctx.push(`الرياح الكلية (الدولار والفايدة فوق قبل 63 جلسة): ${headwind.on ? "شغّالة" : "طافية"} · الدولار ${pct(headwind.dxChg, 1)} والفايدة ${headwind.rateChg > 0 ? "+" : ""}${n2(headwind.rateChg, 2)} نقطة. سياق بس، مو فلتر. انعاد حسابه 27 ديسمبر بعد تصحيح التواريخ: نفس النتيجة، ضعيف، شغّالة من 25 سبتمبر. تسلا وهي شغّالة من 2019 ‏-39% بالسنة، وهي طافية +96%.`);
   const today = nyDay(Date.now()), nextEv = PLAN_EVENTS.filter((e) => e.d >= today).slice(0, 3);
   if (nextEv.length) ctx.push("الجاي: " + nextEv.map((e) => `${e.d} ${e.name}`).join(" · "));
   ctx.push(...contextLines2());
