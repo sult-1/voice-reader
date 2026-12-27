@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=3.6";
-import * as S from "./sources.js?v=3.6";
+import * as C from "./calc.js?v=3.7";
+import * as S from "./sources.js?v=3.7";
 
-const VERSION = "3.6", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "3.7", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=3.6")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=3.7")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -168,6 +168,7 @@ const jobs = {
     await loadChips();
   } },
   priced: { every: () => 30 * MIN, run: async () => { await loadPriced(true); await loadSmart(true); await loadFunds(true); await loadLab(true); } },   // research file from the site
+  links: { every: () => (live() ? 30 * MIN : 6 * HOUR), run: async () => { await fetchLinks(); } },
   finviz: { every: () => HOUR, run: async (s) => { box(s).fv = { v: await S.finviz(get, s), at: Date.now() }; mergeSmart(s); } },
   news: { every: () => 15 * MIN, run: async (s) => {
     const words = { TSLA: "Tesla OR TSLA OR Musk" }[s] || s;
@@ -176,7 +177,7 @@ const jobs = {
     if (r.errs.length) throw new Error(r.errs.join("، ") + " ما ردّت");
   } },
 };
-const NAMES = { watch: "الصناديق والفرص (ياهو)", hist: "التاريخ الكامل (ياهو)", priced: "وش مسعّر السوق", intra: "السعر اللحظي (ياهو)", daily: "التاريخ اليومي (ياهو)", market: "السوق (ياهو)", options: "سلسلة الأوبشنز (ياهو)", finviz: "فينفيز", news: "الأخبار" };
+const NAMES = { links: "البيانات المرتبطة (ياهو)", watch: "الصناديق والفرص (ياهو)", hist: "التاريخ الكامل (ياهو)", priced: "وش مسعّر السوق", intra: "السعر اللحظي (ياهو)", daily: "التاريخ اليومي (ياهو)", market: "السوق (ياهو)", options: "سلسلة الأوبشنز (ياهو)", finviz: "فينفيز", news: "الأخبار" };
 const lastTry = {};
 let busy = false;
 async function tick(force) {
@@ -350,6 +351,7 @@ function paint() {
   if ($("tab-smart").classList.contains("on")) paintSmart(a);
   if ($("tab-falls").classList.contains("on")) paintFalls(a);
   if ($("tab-funds").classList.contains("on")) paintFunds(a);
+  if ($("tab-links").classList.contains("on")) paintLinks(a);
   if ($("tab-signals").classList.contains("on")) paintSignals(a);
   if ($("tab-calc").classList.contains("on")) paintCalcChoices(a, true);
 }
@@ -762,6 +764,146 @@ function hisPlanPanel(a) {
       card("نزول الفايدة", "لسه رفع", "الفيدرالي رفع في 9 ديسمبر 2026 لـ4.00-4.25%، ووسط توقعاته 4.6% آخر 2027 و4.1% آخر 2028. العقود الآجلة تشوف القمة حوالي سبتمبر 2027 (Globicus، ديسمبر 2026)"),
       card("أوبتموس 20%", "الحين 12%", "مورغان ستانلي: هدف 440، أوبتموس فيه 53 (12%). أوبتموس 20% والباقي نفسه = حوالي 484 (حسابنا، ديسمبر 2026)"),
       card("15 ولاية مغطية", "2 الحين", "بدون سائق في تكساس وفلوريدا بس (Benzinga، 18 ديسمبر 2026)")));
+}
+
+// ------------------------------------------------ البيانات المرتبطة (Dec 27) --
+// Every parameter in params.json, live through the bridge: value, moves, its own year, its link with
+// Tesla and with the S&P now (63 sessions) against the usual (two years), how that link moved over
+// the year, its swings now against its year, and a table of how the main ones connect to each other.
+// Facts only: no pick. Verdicts from the statistics lab come from stocks/drivers.json when it exists.
+let params = null, paramsAt = 0, drivers = null;
+const LK = {};                       // id -> { d: [NY days], c: [closes], at }
+async function loadParams(force) {
+  if (params && !force && Date.now() - paramsAt < 30 * MIN) return params;
+  try { const r = await fetch("params.json?t=" + Date.now(), { cache: "no-store" }); if (r.ok) { params = await r.json(); paramsAt = Date.now(); } } catch (e) { /* keep */ }
+  try { const r = await fetch("drivers.json?t=" + Date.now(), { cache: "no-store" }); if (r.ok) drivers = await r.json(); } catch (e) { /* not there yet */ }
+  return params;
+}
+async function fetchLinks() {
+  const P = await loadParams(true); if (!P) throw new Error("ملف المعاملات ما وصل");
+  const bad = [];
+  for (const p of P.params) {
+    try {
+      const c = await S.chart(get, p.sym, "2y", "1d"), d = [], cl = [];
+      c.t.forEach((t, i) => { if (Number.isFinite(c.c[i])) { const day = nyDay(t * 1000); if (d.length && d[d.length - 1] === day) cl[cl.length - 1] = c.c[i]; else { d.push(day); cl.push(c.c[i]); } } });
+      if (Number.isFinite(c.meta && c.meta.regularMarketPrice) && cl.length) cl[cl.length - 1] = c.meta.regularMarketPrice;
+      LK[p.id] = { d, c: cl, at: Date.now() };
+    } catch (e) { bad.push(p.name); }
+    await sleep(120);
+  }
+  if (bad.length) throw new Error("ما وصل: " + bad.join("، "));
+}
+// closes of a series on Tesla's trading days (last close on or before each day)
+function onDays(s, days) {
+  const out = new Array(days.length).fill(null); let j = 0, last = null;
+  for (let i = 0; i < days.length; i++) { while (j < s.d.length && s.d[j] <= days[i]) { last = s.c[j]; j++; } out[i] = last; }
+  return out;
+}
+const rets = (c, kind) => c.map((v, i) => (i && v != null && c[i - 1] != null && (kind === "level" || (v > 0 && c[i - 1] > 0)) ? (kind === "level" ? v - c[i - 1] : Math.log(v / c[i - 1])) : null));
+function corrOf(x, y, from, to) {
+  let n = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+  for (let i = Math.max(from, 0); i < to; i++) { const a = x[i], b = y[i]; if (a == null || b == null) continue; n++; sx += a; sy += b; sxx += a * a; syy += b * b; sxy += a * b; }
+  if (n < 15) return null;
+  const cv = sxy - sx * sy / n, vx = sxx - sx * sx / n, vy = syy - sy * sy / n;
+  return vx > 0 && vy > 0 ? { r: cv / Math.sqrt(vx * vy), beta: cv / vy, n } : null;
+}
+const sd = (x) => { const v = x.filter((a) => a != null); if (v.length < 5) return null; const m = v.reduce((s, a) => s + a, 0) / v.length; return Math.sqrt(v.reduce((s, a) => s + (a - m) ** 2, 0) / (v.length - 1)); };
+const median = (x) => { const v = x.filter(Number.isFinite).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : null; };
+function linkStats() {
+  const t = box(sym).daily; if (!t || !params) return null;
+  const days = [], tc = [];
+  t.t.forEach((x, i) => { if (Number.isFinite(t.c[i])) { const day = nyDay(x * 1000); if (days.length && days[days.length - 1] === day) tc[tc.length - 1] = t.c[i]; else { days.push(day); tc.push(t.c[i]); } } });
+  const n = days.length; if (n < 120) return null;
+  const tr = rets(tc, "price"), spy = LK.spy ? rets(onDays(LK.spy, days), "price") : null;
+  const rows = {};
+  for (const p of params.params) {
+    const s = LK[p.id]; if (!s || s.c.length < 30) continue;
+    const c = onDays(s, days), r = rets(c, p.kind), last = s.c[s.c.length - 1], k = p.kind === "level";
+    const ch = (back) => { const i = n - 1 - back; return i >= 0 && c[i] != null ? (k ? last - c[i] : last / c[i] - 1) : null; };
+    const prevOwn = s.c.length > 1 ? s.c[s.c.length - 2] : null;
+    const cT = corrOf(tr, r, n - 63, n), cTa = corrOf(tr, r, 1, n), cS = spy ? corrOf(spy, r, n - 63, n) : null, cSa = spy ? corrOf(spy, r, 1, n) : null;
+    const roll = []; for (let e = Math.max(70, n - 252); e <= n; e += 5) { const x = corrOf(tr, r, e - 63, e); roll.push(x ? x.r : null); }
+    const vol = (a, b) => { const v = sd(r.slice(a, b)); return v == null ? null : v * Math.sqrt(252); };
+    const v20 = vol(n - 20, n), vols = []; for (let e = n - 252; e <= n; e += 5) if (e > 21) vols.push(vol(e - 20, e));
+    rows[p.id] = { p, last, d1: prevOwn != null ? (k ? last - prevOwn : last / prevOwn - 1) : null, m1: ch(21), y1: ch(252), cT, cTa, cS, cSa, roll, v20, vMed: median(vols), spark: c.slice(-252), r };
+  }
+  return { days, tr, rows, at: Math.max(0, ...Object.values(LK).map((x) => x.at)) };
+}
+function sparkSvg(v, w = 110, h = 26, zero = false) {
+  const x = v.map((a, i) => [i, a]).filter((a) => a[1] != null); if (x.length < 3) return "";
+  let lo = Math.min(...x.map((a) => a[1])), hi = Math.max(...x.map((a) => a[1]));
+  if (zero) { lo = Math.min(lo, -0.1); hi = Math.max(hi, 0.1); } if (hi === lo) hi = lo + 1;
+  const X = (i) => (i / (v.length - 1)) * w, Y = (a) => h - 2 - ((a - lo) / (hi - lo)) * (h - 4);
+  const d = x.map((a, j) => (j ? "L" : "M") + X(a[0]).toFixed(1) + " " + Y(a[1]).toFixed(1)).join("");
+  const z = zero ? `<line x1="0" x2="${w}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" class="sz"/>` : "";
+  return `<svg class="spk" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${z}<path d="${d}"/></svg>`;
+}
+const rTxt = (x) => (x ? n2(x.r, 2) : "—");
+function linkWord(now, usual) {
+  if (!now || !usual) return "";
+  const d = now.r - usual.r;
+  return Math.abs(d) < 0.15 ? "مثل المعتاد" : d > 0 ? "أقوى من المعتاد" : "أضعف من المعتاد";
+}
+function verdictOf(id) {
+  const x = drivers && (Array.isArray(drivers.params) ? drivers.params.find((q) => q.id === id) : drivers[id]);
+  return x || null;
+}
+function paintLinks(a) {
+  const root = $("linksBox"); if (!root) return;
+  root.replaceChildren();
+  if (!params) { root.append(el("div", { className: "muted", textContent: "أجيب ملف المعاملات…" })); return; }
+  const L = linkStats();
+  $("linksAt").textContent = L && L.at ? `آخر تحديث للبيانات: ${tRiyadh(L.at)} · ${Object.keys(LK).length} من ${params.params.length} معامل وصل` : "أجيب البيانات من ياهو عبر الجسر… (حوالي دقيقة أول مرة)";
+  // Tesla itself
+  if (a && a.price) {
+    const o = a.opt || {};
+    root.append(el("div", { className: "panel" }, el("h2", { textContent: "تسلا نفسها" }), el("div", { className: "row3 grid" },
+      card("السعر", n2(a.price), `اليوم ${pct(a.chg)}`, { tone: tone(a.chg) }),
+      card("الحجم مقابل المتوسط", a.relVolPace != null ? n2(a.relVolPace) + "x" : n2(a.relVol) + "x", `متوسط 50 يوم ${big(a.avgVol50)}`),
+      card("بيتا مقابل S&P", n2(a.beta1y), `سنة · 6 شهور ${n2(a.beta6m)}`),
+      card("التذبذب التاريخي 30 يوم", pct(a.hv30, 1).replace("+", ""), `20 يوم ${pct(a.hv20, 1).replace("+", "")}`),
+      card("IV الأوبشنز", o.iv30 ? pct(o.iv30, 1).replace("+", "") : "—", `30 يوم · عقود السنتين ${o.leapsIV ? pct(o.leapsIV, 1).replace("+", "") : "—"}`),
+      card("بوت/كول (حجم)", n2(o.pcVol), `مراكز مفتوحة ${n2(o.pcOI)}`),
+      card("RSI 14", n2(a.rsi, 1), ""),
+      card("الفائدة القصيرة", (a.fv && a.fv.shortFloat) || "—", "فينفيز"))));
+  }
+  if (!L) { root.append(el("div", { className: "muted", textContent: "أنتظر بيانات تسلا اليومية…" })); return; }
+  // how they connect: correlation table of the main ones (63 sessions)
+  const M = params.params.filter((p) => p.matrix && L.rows[p.id]);
+  if (M.length > 2) {
+    const ser = [["تسلا", L.tr], ...M.map((p) => [p.name.replace(/ \(.*\)$/, ""), L.rows[p.id].r])], n = L.days.length;
+    const t = el("table", { className: "tbl heat" }, el("tr", {}, el("th"), ...ser.map(([nm]) => el("th", { textContent: nm }))));
+    for (const [nm, x] of ser) t.append(el("tr", {}, el("th", { textContent: nm }), ...ser.map(([, y]) => { const c = corrOf(x, y, n - 63, n), v = c ? c.r : null;
+      return el("td", { textContent: v == null ? "—" : n2(v, 2), style: v == null ? "" : `background:${v >= 0 ? `rgba(20,160,90,${Math.min(Math.abs(v), 1) * 0.55})` : `rgba(210,60,60,${Math.min(Math.abs(v), 1) * 0.55})`}` }); })));
+    root.append(el("div", { className: "panel" }, el("h2", { textContent: "كيف يرتبطون ببعض (آخر 63 جلسة)" }),
+      el("div", { className: "muted", textContent: "الرقم من -1 لـ+1: قرب +1 يتحركون مع بعض، قرب -1 عكس بعض، قرب 0 ما فيه علاقة. الأخضر مع، والأحمر عكس. يومي، على أيام تداول تسلا." }),
+      el("div", { className: "scroll" }, t)));
+  }
+  // every parameter, by group
+  const head = ["المعامل", "القيمة", "اليوم", "شهر", "سنة", "مع تسلا: الحين / المعتاد", "مع S&P: الحين / المعتاد", "بيتا تسلا له", "تذبذبه: الحين / وسيط السنة", "سنته", "ارتباطه مع تسلا بالسنة", "اختبار فرض العدم"];
+  for (const g of params.groups) {
+    const ps = params.params.filter((p) => p.group === g.id); if (!ps.length) continue;
+    const t = el("table", { className: "tbl links" }, el("tr", {}, ...head.map((h) => el("th", { textContent: h }))));
+    for (const p of ps) {
+      const x = L.rows[p.id];
+      if (!x) { t.append(el("tr", {}, el("td", { textContent: p.name, style: "text-align:right" }), el("td", { colSpan: head.length - 1, className: "muted", textContent: LK[p.id] ? "بيانات قليلة" : "ما وصل بعد" }))); continue; }
+      const k = p.kind === "level", fmtC = (v) => (v == null ? "—" : k ? (v > 0 ? "+" : "") + n2(v, 2) : pct(v, 1));
+      const ver = verdictOf(p.id), vTxt = ver ? [ver.verdict_ar || ver.verdict || "", ver.p_adj != null ? `p بعد التصحيح ${n2(ver.p_adj, 3)}` : "", ver.n != null ? `${ver.n} حالة` : ""].filter(Boolean).join(" · ") : "ما انختبر بعد";
+      const sp = el("td"); sp.innerHTML = sparkSvg(x.spark); const rl = el("td"); rl.innerHTML = sparkSvg(x.roll, 110, 26, true);
+      t.append(el("tr", {},
+        el("td", { textContent: p.name, style: "text-align:right;white-space:normal" }),
+        el("td", { textContent: n2(x.last, x.last >= 1000 ? 0 : 2) }),
+        el("td", { textContent: fmtC(x.d1), className: tone(x.d1) }), el("td", { textContent: fmtC(x.m1), className: tone(x.m1) }), el("td", { textContent: fmtC(x.y1), className: tone(x.y1) }),
+        el("td", { textContent: `${rTxt(x.cT)} / ${rTxt(x.cTa)}`, title: linkWord(x.cT, x.cTa) }),
+        el("td", { textContent: `${rTxt(x.cS)} / ${rTxt(x.cSa)}`, title: linkWord(x.cS, x.cSa) }),
+        el("td", { textContent: x.cT && !k ? n2(x.cT.beta, 2) : "—" }),
+        el("td", { textContent: x.v20 == null ? "—" : k ? `${n2(x.v20, 2)} / ${n2(x.vMed, 2)}` : `${pct(x.v20, 0).replace("+", "")} / ${pct(x.vMed, 0).replace("+", "")}`, className: x.v20 && x.vMed && x.v20 > x.vMed * 1.3 ? "down" : "" }),
+        sp, rl,
+        el("td", { textContent: vTxt, className: "muted", style: "white-space:normal" })));
+    }
+    root.append(el("div", { className: "panel" }, el("h2", { textContent: g.name }), el("div", { className: "scroll" }, t)));
+  }
+  root.append(el("div", { className: "muted", textContent: "الحين = آخر 63 جلسة، المعتاد = سنتين، على تغيرات يومية (الفايدة بالنقاط). الارتباط يقيس الحركة مع بعض بنفس اليوم، مو مين يسبق مين، ومو سبب. «بيتا تسلا له» = كم تتحرك تسلا لكل 1% منه بآخر 63 جلسة. اختبار فرض العدم يجي من مختبر الإحصاء لما يجهز. لإضافة معامل: سطر جديد في params.json." }));
 }
 
 function paintPlan(a) {
@@ -1649,6 +1791,7 @@ function showTab(name) {
   if (name === "smart") paintSmart(analyze());
   if (name === "falls") paintFalls(analyze());
   if (name === "funds") paintFunds(analyze());
+  if (name === "links") { paintLinks(analyze()); if (!params) loadParams().then(() => paintLinks(analyze())); }
   if (name === "signals") paintSignals(analyze());
 }
 for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => showTab(b.dataset.tab);

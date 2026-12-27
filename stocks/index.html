@@ -43,6 +43,7 @@ svg .lc{fill:none;stroke:var(--acc);stroke-width:2}svg .l50{fill:none;stroke:#e0
 svg .tk{fill:var(--mute);font-size:12px;text-anchor:end}
 .scroll{overflow-x:auto}
 .tbl{border-collapse:collapse;width:100%;font-size:13px;direction:ltr}
+.spk path{fill:none;stroke:var(--acc);stroke-width:1.4}.spk .sz{stroke:#999;stroke-width:.6;stroke-dasharray:2 2}.heat td,.heat th{font-size:11px;padding:3px 4px;text-align:center}.links td{white-space:nowrap}
 .tbl th,.tbl td{border-bottom:1px solid var(--line);padding:5px 7px;text-align:center;white-space:nowrap}
 .tbl th{position:sticky;top:0;background:var(--paper);font-weight:600}
 .tbl tr.itm td{background:var(--accbg)}
@@ -64,7 +65,7 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 </head>
 <body>
 <div class="top">
-  <h1>لوحة الأسهم <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 3.6</small></h1>
+  <h1>لوحة الأسهم <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 3.7</small></h1>
   <div class="row" style="margin:0">
     <select id="ticker" aria-label="السهم"></select>
     <button id="refresh" title="يجيب كل شي من جديد الحين">↻ حدّث البيانات</button>
@@ -82,6 +83,7 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
   <div class="panel"><div id="head"></div><div id="status" class="muted"></div><div id="note" class="muted"></div><div id="fails" class="muted bad"></div></div>
   <div class="tabs">
     <button data-tab="board" class="on">اللوحة</button>
+    <button data-tab="links">البيانات المرتبطة</button>
     <button data-tab="priced">وش مسعّر السوق</button>
     <button data-tab="smart">الفلوس الذكية</button>
     <button data-tab="signals">الأفكار المختبرة</button>
@@ -102,6 +104,12 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="panel"><h2>السوق <span id="marketAt" class="muted"></span></h2><div class="market" id="market"></div></div>
   </section>
 
+  <section class="tab" id="tab-links">
+    <div class="panel"><h2>البيانات المرتبطة بتسلا والسوق</h2>
+      <div class="muted">كل معامل نقدر نجيبه من ياهو: قيمته وحركته، وارتباطه مع تسلا ومع S&amp;P الحين مقابل المعتاد، وكيف تغير ارتباطه خلال السنة، وتذبذبه. أرقام بس، بدون اقتراح.</div>
+      <div id="linksAt" class="muted"></div></div>
+    <div id="linksBox"></div>
+  </section>
   <section class="tab" id="tab-priced">
     <div class="panel"><h2>وش مسعّر السوق</h2>
       <div class="muted">لكل محرّك: الإجماع المنشور، وتقديرنا لللي مسعّره السهم فعلاً (تقدير مو رقم منشور، ومعه طريقته)، وتوقعك، والفعلي لما يطلع. الحكم يقارن الفعلي بالاثنين: ممكن يهزم الإجماع ويبقى تحت المسعّر.</div>
@@ -201,6 +209,6 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="panel muted">اللوحة تقرأ بس. ما تشتري ولا تبيع ولا تعدّل أي أمر في أي موقع.</div>
   </section>
 </div>
-<script type="module" src="app.js?v=3.6"></script>
+<script type="module" src="app.js?v=3.7"></script>
 </body>
 </html>
