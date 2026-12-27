@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=3.9";
-import * as S from "./sources.js?v=3.9";
+import * as C from "./calc.js?v=4.0";
+import * as S from "./sources.js?v=4.0";
 
-const VERSION = "3.9", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "4.0", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=3.9")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=4.0")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -773,12 +773,12 @@ function hisPlanPanel(a) {
 // Tesla and with the S&P now (63 sessions) against the usual (two years), how that link moved over
 // the year, its swings now against its year, and a table of how the main ones connect to each other.
 // Facts only: no pick. Verdicts from the statistics lab come from stocks/drivers.json when it exists.
-let params = null, paramsAt = 0, labDrivers = null;
+let params = null, paramsAt = 0, labDrivers = null, linksBad = [];
 const LK = {};                       // id -> { d: [NY days], c: [closes], at }
 async function loadParams(force) {
   if (params && !force && Date.now() - paramsAt < 30 * MIN) return params;
   try { const r = await fetch("params.json?t=" + Date.now(), { cache: "no-store" }); if (r.ok) { params = await r.json(); paramsAt = Date.now(); } } catch (e) { /* keep */ }
-  try { const r = await fetch("drivers.json?t=" + Date.now(), { cache: "no-store" }); if (r.ok) labDrivers = await r.json(); } catch (e) { /* not there yet */ }
+  await loadLab4(force); addLabParams();
   return params;
 }
 async function fetchLinks() {
@@ -793,7 +793,7 @@ async function fetchLinks() {
     } catch (e) { bad.push(p.name); }
     await sleep(120);
   }
-  if (bad.length) throw new Error("ما وصل: " + bad.join("، "));
+  linksBad = bad;
 }
 // closes of a series on Tesla's trading days (last close on or before each day)
 function onDays(s, days) {
@@ -855,7 +855,7 @@ function paintLinks(a) {
   root.replaceChildren();
   if (!params) { root.append(el("div", { className: "muted", textContent: "أجيب ملف المعاملات…" })); return; }
   const L = linkStats();
-  $("linksAt").textContent = L && L.at ? `آخر تحديث للبيانات: ${tRiyadh(L.at)} · ${Object.keys(LK).length} من ${params.params.length} معامل وصل` : "أجيب البيانات من ياهو عبر الجسر… (حوالي دقيقة أول مرة)";
+  $("linksAt").textContent = L && L.at ? `آخر تحديث للبيانات: ${tRiyadh(L.at)} · ${Object.keys(LK).length} من ${params.params.length} معامل وصل${linksBad.length ? ` · ما وصل: ${linksBad.join("، ")}` : ""}` : "أجيب البيانات من ياهو عبر الجسر… (حوالي دقيقة أول مرة)";
   // Tesla itself
   if (a && a.price) {
     const o = a.opt || {};
@@ -869,6 +869,7 @@ function paintLinks(a) {
       card("RSI 14", n2(a.rsi, 1), ""),
       card("الفائدة القصيرة", (a.fv && a.fv.shortFloat) || "—", "فينفيز"))));
   }
+  root.append(...lab4Blocks(a, L));
   if (!L) { root.append(el("div", { className: "muted", textContent: "أنتظر بيانات تسلا اليومية…" })); return; }
   // how they connect: correlation table of the main ones (63 sessions)
   const M = params.params.filter((p) => p.matrix && L.rows[p.id]);
@@ -890,7 +891,7 @@ function paintLinks(a) {
       const x = L.rows[p.id];
       if (!x) { t.append(el("tr", {}, el("td", { textContent: p.name, style: "text-align:right" }), el("td", { colSpan: head.length - 1, className: "muted", textContent: LK[p.id] ? "بيانات قليلة" : "ما وصل بعد" }))); continue; }
       const k = p.kind === "level", fmtC = (v) => (v == null ? "—" : k ? (v > 0 ? "+" : "") + n2(v, 2) : pct(v, 1));
-      const ver = verdictOf(p.id), vTxt = ver ? [ver.verdict_ar || ver.verdict || "", ver.p_adj != null ? `p بعد التصحيح ${n2(ver.p_adj, 3)}` : "", ver.n != null ? `${ver.n} حالة` : ""].filter(Boolean).join(" · ") : "ما انختبر بعد";
+      const lc = labCell(p), vTxt = lc.t;
       const sp = el("td"); sp.innerHTML = sparkSvg(x.spark); const rl = el("td"); rl.innerHTML = sparkSvg(x.roll, 110, 26, true);
       t.append(el("tr", {},
         el("td", { textContent: p.name, style: "text-align:right;white-space:normal" }),
@@ -901,11 +902,147 @@ function paintLinks(a) {
         el("td", { textContent: x.cT && !k ? n2(x.cT.beta, 2) : "—" }),
         el("td", { textContent: x.v20 == null ? "—" : k ? `${n2(x.v20, 2)} / ${n2(x.vMed, 2)}` : `${pct(x.v20, 0).replace("+", "")} / ${pct(x.vMed, 0).replace("+", "")}`, className: x.v20 && x.vMed && x.v20 > x.vMed * 1.3 ? "down" : "" }),
         sp, rl,
-        el("td", { textContent: vTxt, className: "muted", style: "white-space:normal" })));
+        el("td", { textContent: vTxt, className: lc.c, style: "white-space:normal" })));
     }
     root.append(el("div", { className: "panel" }, el("h2", { textContent: g.name }), el("div", { className: "scroll" }, t)));
   }
   root.append(el("div", { className: "muted", textContent: "الحين = آخر 63 جلسة، المعتاد = سنتين، على تغيرات يومية (الفايدة بالنقاط). الارتباط يقيس الحركة مع بعض بنفس اليوم، مو مين يسبق مين، ومو سبب. «بيتا تسلا له» = كم تتحرك تسلا لكل 1% منه بآخر 63 جلسة. اختبار فرض العدم يجي من مختبر الإحصاء لما يجهز. لإضافة معامل: سطر جديد في params.json." }));
+}
+
+// ---------------------------------------- lab 4 statistics on the links page (Dec 27) --
+// Files copied from tesla/lab4/board into stocks/lab4 (see that folder's SCHEMA.md). Facts only.
+let L4 = null;   // { drivers, model, history }
+async function loadLab4(force) {
+  if (L4 && !force) return L4;
+  try {
+    const f = (n) => fetch(`lab4/${n}.json?t=` + Date.now(), { cache: "no-store" }).then((r) => (r.ok ? r.json() : null));
+    const [d, m, h] = await Promise.all([f("drivers"), f("model"), f("history")]);
+    if (d && m) L4 = { drivers: d, model: m, history: h };
+  } catch (e) { /* keep */ }
+  return L4;
+}
+const L4_REDO = new Set(["DXY", "EUR", "JPY", "CNY", "WTI", "BRENT", "GASO", "NATGAS", "GOLD", "COPPER", "ALUM", "FF_FUT"]);
+function labOf(p) {
+  if (!L4) return null;
+  const ds = L4.drivers.drivers;
+  return p.labId ? ds.find((x) => x.id === p.labId) : ds.find((x) => x.ticker === p.sym);
+}
+const VERD_TONE = { held: "up", new: "up", weak: "", faded: "", "not shown": "down", "no useful effect": "down", contaminated: "down" };
+function labCell(p) {
+  const x = labOf(p); if (!x || !x.tsla) return { t: "ما انختبر بعد", c: "muted" };
+  const s = x.tsla, bits = [s.verdict_ar, `p بعد التصحيح ${s.p.check_adj < 0.001 ? "أقل من 0.001" : n2(s.p.check_adj, 3)}`, `${s.n.days} يوم`];
+  if (s.now && s.now.unusual) bits.push("العلاقة الحين غير معتادة");
+  if (x.has_tesla) bits.push("فيه تسلا");
+  return { t: bits.join(" · "), c: VERD_TONE[s.verdict] || "" };
+}
+// lab drivers we don't fetch yet come in as live parameters (plain Yahoo tickers only)
+function addLabParams() {
+  if (!L4 || !params || params._lab) return;
+  const have = new Set(params.params.map((p) => p.sym)), gs = new Set(params.groups.map((g) => g.id));
+  for (const x of L4.drivers.drivers) {
+    if (!x.live || !x.ticker || /[/,]|^-$|\s/.test(x.ticker) || have.has(x.ticker)) continue;
+    const gid = "lab:" + x.group; if (!gs.has(gid)) { params.groups.push({ id: gid, name: x.group + " (من المختبر)" }); gs.add(gid); }
+    params.params.push({ id: "lab_" + x.id, sym: x.ticker, name: x.ar, group: gid, kind: x.kind === "نسبة" ? "price" : "level", labId: x.id });
+    have.add(x.ticker);
+  }
+  params._lab = true;
+}
+function attribution(L) {
+  const A = L4 && L4.model.attribution; if (!A) return null; if (!L) return { stored: A.last_days, A };
+  const bySym = {}; for (const p of params.params) if (L.rows[p.id]) bySym[p.sym] = L.rows[p.id].r;
+  const need = ["QQQ", "SPY", "IWM", "RSP", "SMH", "NIO", "XPEV", "LI", "LCID", "PLTR", "COIN"];
+  if (need.some((s) => !bySym[s])) return { stored: A.last_days, A };
+  const out = [], n = L.days.length;
+  for (let i = Math.max(1, n - 10); i < n; i++) {
+    const t = L.tr[i], g = (s) => bySym[s][i]; if (t == null || need.some((s) => g(s) == null)) continue;
+    const ndx = (g("QQQ") - 0.0389 * t) / (1 - 0.0389), mc = (g("SPY") - 0.016 * t) / (1 - 0.016);
+    const x = { NDX_exT: ndx, SMH: g("SMH"), IWM: g("IWM"), RSP_rel: g("RSP") - mc, CNEV: (g("NIO") + g("XPEV") + g("LI")) / 3, LCID: g("LCID"), PLTR: g("PLTR"), COIN: g("COIN") };
+    const parts = {}; let fit = A.const;
+    for (const [k, b] of Object.entries(A.coef)) { const v = b * x[k], gr = A.groups_ar[k]; parts[gr] = (parts[gr] || 0) + v * 100; fit += v; }
+    out.push({ date: L.days[i], tesla: (Math.exp(t) - 1) * 100, parts, own: (t - fit) * 100 });
+  }
+  return { live: out, A };
+}
+function lab4Blocks(a, L) {
+  const M = L4 && L4.model; if (!M) return [el("div", { className: "muted", textContent: "نتائج المختبر ما وصلت." })];
+  const blocks = [];
+  const top = (t) => el("div", { className: "verdict", textContent: t });
+  blocks.push(el("div", { className: "panel" }, el("h2", { textContent: "وش طلع من اختبار فرض العدم" }),
+    ...M.headlines_ar.map((h) => el("div", { textContent: "• " + h })),
+    el("div", { className: "muted", textContent: `المختبر حسبها على بيانات لين ${M.asof}. البحث 2010-2018 والتأكيد 2019-2026، وكل قيمة p مصححة لكثرة التجارب. ارتباط بنفس اليوم، مو سبب ومو توقع.` })));
+  // 1. today's split
+  const at = attribution(L);
+  if (at) {
+    const rows = at.live && at.live.length ? at.live : at.stored, last = rows[rows.length - 1], gn = Object.keys(last.parts);
+    const t = el("table", { className: "tbl" }, el("tr", {}, ...["اليوم", "تسلا", ...gn, "تسلا نفسها"].map((h) => el("th", { textContent: h }))));
+    for (const r of rows.slice().reverse()) t.append(el("tr", {}, el("td", { textContent: r.date }), el("td", { textContent: pct(r.tesla / 100, 1), className: tone(r.tesla) }), ...gn.map((g) => el("td", { textContent: pct((r.parts[g] || 0) / 100, 1) })), el("td", { textContent: pct(r.own / 100, 1), className: tone(r.own) })));
+    const mainPart = gn.reduce((b, g) => (Math.abs(last.parts[g]) > Math.abs(last.parts[b]) ? g : b), gn[0]);
+    blocks.push(el("div", { className: "panel" }, el("h2", { textContent: "وش فسّر حركة تسلا" }),
+      top(`آخر يوم (${last.date}): تسلا ${pct(last.tesla / 100, 1)}، أكبر جزء من «${mainPart}» ${pct(last.parts[mainPart] / 100, 1)}، وتسلا نفسها ${pct(last.own / 100, 1)}. بالمتوسط ثلث حركتها اليومية يتفسر بالباقي (32% على بيانات ما شافها النموذج).`),
+      fold("آخر 10 أيام", false, el("div", { className: "scroll" }, t), el("div", { className: "muted", textContent: `${at.live && at.live.length ? "محسوبة حية من أسعار ياهو" : "من ملف المختبر"} بمعاملات آخر 504 جلسة. 45% داخل العينة و38% من يونيو 2022 أرقام متفائلة لأن المعاملات الثمانية انختارت بعد ما شفنا البيانات، فالرقم الأصدق 32%.` }))));
+  }
+  // 2. size of the coming moves + event clock
+  const S5 = (tg, s) => M.size.models.find((m) => m.target === tg && m.sessions === s);
+  const tw = S5("TSLA", 5), mw = S5("MKT", 5);
+  if (tw && mw) {
+    const t = el("table", { className: "tbl" }, el("tr", {}, ...["", "نص الأيام ضمن", "8 من 10 ضمن", "9 من 10 ضمن", "صدق بالتأكيد (9 من 10)"].map((h) => el("th", { textContent: h }))));
+    for (const m of M.size.models) t.append(el("tr", {}, el("td", { textContent: `${m.target === "TSLA" ? "تسلا" : "السوق"}، ${m.sessions === 5 ? "أسبوع" : "شهر"}`, style: "text-align:right" }), el("td", { textContent: "±" + m.range_pct["50"] + "%" }), el("td", { textContent: "±" + m.range_pct["80"] + "%" }), el("td", { textContent: "±" + m.range_pct["90"] + "%" }), el("td", { textContent: m.coverage_check["90"] + "%" })));
+    const ec = el("table", { className: "tbl" }, el("tr", {}, ...["اليوم", "عدد الأيام", "الحركة الوسط", "من 2019", "فوق 5%"].map((h) => el("th", { textContent: h }))));
+    for (const d of M.event_clock.days) ec.append(el("tr", {}, el("td", { textContent: d.ar, style: "text-align:right" }), el("td", { textContent: d.n }), el("td", { textContent: d.median_move + "%" }), el("td", { textContent: d.since2019 + "%" }), el("td", { textContent: d.over5 + "%" })));
+    blocks.push(el("div", { className: "panel" }, el("h2", { textContent: "حجم الحركة المتوقع" }),
+      top(`الأسبوع الجاي: نص الأيام تتحرك تسلا ضمن ±${tw.range_pct["50"]}% والسوق ضمن ±${mw.range_pct["50"]}%. الحجم بس، مو الاتجاه. الأحداث الجاية: ${M.event_clock.next.map((e) => `${e.date} ${e.ar} (${e.status})`).join("، ")}.`),
+      fold("التفاصيل وساعة الأحداث", false, el("div", { className: "scroll" }, t),
+        el("div", { className: "muted", textContent: `محسوب على ${M.asof}. أسبوع فيه التسليمات تذبذبه حوالي ${Math.round(M.size.tesla_week_with_deliveries_vol * 100)}% بالسنة، وأسبوع فيه النتائج ${Math.round(M.size.tesla_week_with_results_vol * 100)}%. حدود تسلا كانت أضيق من الواقع شوي بالتأكيد (9 من 10 طلعت 86%).` }),
+        el("h3", { textContent: "ساعة الأحداث: حركة تسلا بيوم الحدث" }), el("div", { className: "scroll" }, ec))));
+  }
+  // 3. fear table
+  const vixNow = LK.vix ? LK.vix.c[LK.vix.c.length - 1] : null;
+  const vt = el("table", { className: "tbl" }, el("tr", {}, ...["VIX", "عدد الأيام", "السوق طلع 5% خلال شهر", "نزل 5%", "متوسط الشهر"].map((h) => el("th", { textContent: h }))));
+  let vRow = null;
+  for (const r of M.odds.market_by_fear) { const [lo, hi] = r.vix.split("-").map(Number), on = vixNow != null && vixNow >= lo && vixNow < hi; if (on) vRow = r;
+    vt.append(el("tr", { style: on ? "font-weight:700;background:var(--accbg)" : "" }, el("td", { textContent: r.vix === "30-99" ? "فوق 30" : r.vix }), el("td", { textContent: r.days }), el("td", { textContent: r.up5 + "%" }), el("td", { textContent: r.down5 + "%" }), el("td", { textContent: pct(r.mean21 / 100, 1) }))); }
+  blocks.push(el("div", { className: "panel" }, el("h2", { textContent: "الخوف والسوق بعده" }),
+    top(vRow ? `VIX الحين ${n2(vixNow, 1)}: بأيام مثله طلع السوق 5% خلال شهر في ${vRow.up5}% منها ونزل 5% في ${vRow.down5}%.` : "أنتظر قيمة VIX."),
+    fold("الجدول", false, el("div", { className: "scroll" }, vt), el("div", { className: "muted", textContent: "الأيام متداخلة، فهي مو حالات مستقلة. سطر فوق 30 جا من حوالي 16 موجة خوف بس. من 2010." }))));
+  // 4. his levels, as measurements
+  const H = M.odds.his_levels;
+  if (H) {
+    const t = el("table", { className: "tbl" }, el("tr", {}, ...["المستوى", "المسافة", "لمسه قبل 30 أبريل", "قفل تحته في أبريل", "بأيام نازلة 12-28% عن القمة: لمسه / قفل بأبريل"].map((h) => el("th", { textContent: h }))));
+    for (const lv of ["370", "350", "330", "300"]) { const r = H[lv], ln = H.like_now_12_28_under_high[lv]; t.append(el("tr", {}, el("td", { textContent: lv }), el("td", { textContent: a && a.price ? pct(+lv / a.price - 1, 1) : r.drop + "%" }), el("td", { textContent: `${r.touch_by_apr30.all}%` }), el("td", { textContent: `${r.close_at_or_under_in_april.all}%` }), el("td", { textContent: `${ln.by_apr30.pct}% / ${ln.april.pct}%` }))); }
+    blocks.push(el("div", { className: "panel" }, el("h2", { textContent: "مستوياتك بالتاريخ (قياس، مو توقع)" }),
+      top(`بكل أيام تسلا من 2010، من سعر مثل الحين: لمست 370 قبل 30 أبريل في ${H["370"].touch_by_apr30.all}% منها، و350 في ${H["350"].touch_by_apr30.all}%.`),
+      fold("الجدول", false, el("div", { className: "scroll" }, t), el("div", { className: "muted", textContent: `من ${M.asof} (393.52، تحت قمة السنتين ${Math.abs(H.now_dd)}%). أدنى أبريل مقابل اليوم بالتاريخ (10، 25، 50، 75، 90%): ${H.april_low_vs_today_pct.all.join("، ")}%. ولا معامل حسّن هالنسب للنزلات.` }))));
+  }
+  // 5. every lab parameter: proven apart from chance
+  const ds = L4.drivers.drivers.filter((x) => x.tsla), hist = L4.history;
+  const mk = (list) => { const t = el("table", { className: "tbl links" }, el("tr", {}, ...["المعامل", "المجموعة", "النتيجة", "الارتباط (90%)", "الأثر على تسلا", "p بعد التصحيح", "الأيام", "الحين", "خلال السنين"].map((h) => el("th", { textContent: h }))));
+    for (const x of list.sort((u, v) => Math.abs(v.tsla.corr.all) - Math.abs(u.tsla.corr.all))) { const s = x.tsla, sp = el("td");
+      if (hist && hist.tsla[x.id]) sp.innerHTML = sparkSvg(hist.tsla[x.id].map((v) => (v == null ? null : v / 100)), 110, 26, true);
+      t.append(el("tr", {}, el("td", { textContent: x.ar + (x.has_tesla ? " (فيه تسلا)" : "") + (L4_REDO.has(x.id) ? "" : ""), style: "text-align:right;white-space:normal" }), el("td", { textContent: x.group, className: "muted" }),
+        el("td", { textContent: s.verdict_ar, className: VERD_TONE[s.verdict] || "" }), el("td", { textContent: `${n2(s.corr.all, 2)} (${n2(s.corr.lo, 2)} لـ${n2(s.corr.hi, 2)})` }),
+        el("td", { textContent: s.move ? `${n2(s.move.per_unit_all, 2)}% ${x.unit}` : "—", style: "white-space:normal" }), el("td", { textContent: s.p.check_adj < 0.001 ? "<0.001" : n2(s.p.check_adj, 3) }), el("td", { textContent: s.n.days }),
+        el("td", { textContent: s.now ? `${n2(s.now.corr126, 2)}${s.now.unusual ? " غير معتاد" : ""}` : "—", className: s.now && s.now.unusual ? "down" : "" }), sp)); }
+    return el("div", { className: "scroll" }, t); };
+  const proven = ds.filter((x) => ["held", "new"].includes(x.tsla.verdict)), rest = ds.filter((x) => !["held", "new"].includes(x.tsla.verdict));
+  blocks.push(el("div", { className: "panel" }, el("h2", { textContent: "كل معامل: مثبت أو صدفة" }),
+    top(`${proven.length} من ${ds.length} معامل ثبت ارتباطها مع تسلا بنفس اليوم (ثابت أو جديد من 2019)، والباقي ضعيف أو راح أو صدفة. ولا واحد يسبق اتجاه تسلا.`),
+    fold(`المثبت (${proven.length})`, false, mk(proven)), fold(`ضعيف أو راح أو صدفة (${rest.length})`, false, mk(rest)),
+    el("div", { className: "muted", textContent: "ثابت = نجح بالبحث وبالتأكيد. جديد = ما كان قبل 2019 وصار بعدها. راح = كان وراح. «فيه تسلا» = الصندوق نفسه فيه تسلا فما يفسرها. الأثر = كم تتحرك تسلا بالمتوسط لكل خطوة منه بكل السنين. «خلال السنين» = ارتباط 126 جلسة آخر كل شهر من 2011." })));
+  // 6. how many parameters help
+  const K = M.k_curves, kr = el("table", { className: "tbl" }, el("tr", {}, ...["السؤال", "انختبر", "أفضل عدد", "النتيجة عنده", "لو حطينا الكل", "اللي دخل أول"].map((h) => el("th", { textContent: h }))));
+  for (const k of Object.values(K)) { let bi = 0; k.score.forEach((v, i) => { if (v > k.score[bi]) bi = i; }); kr.append(el("tr", {}, el("td", { textContent: k.ar, style: "text-align:right" }), el("td", { textContent: k.tested }), el("td", { textContent: k.k[bi] }), el("td", { textContent: n2(k.score[bi], 1) }), el("td", { textContent: n2(k.all, 1) }), el("td", { textContent: (k.top || []).slice(0, 4).join("، "), className: "muted" }))); }
+  blocks.push(el("div", { className: "panel" }, el("h2", { textContent: "كم معامل ينفع" }),
+    top("من 1 لـ5 معاملات تساعد، وبعد 5 إلى 8 الزيادة ترفع الخطأ. لاتجاه تسلا: معامل واحد بالكثير، وبعده كل زيادة تضر."),
+    fold("الجدول", false, el("div", { className: "scroll" }, kr), el("div", { className: "muted", textContent: "النتيجة = كم نقطة تحسّن على بيانات ما شافها النموذج (أعلى أحسن، والسالب أسوأ من بدون معاملات). القياس بالترتيب على بيانات التدريب بس، وجنبه نفس المنحنى بمعاملات مخلوطة بالوقت للمقارنة." }))));
+  // 7. the ledger
+  const LG = M.ledger, li = (arr, f) => el("div", {}, ...arr.map((x) => el("div", { textContent: "• " + f(x) })));
+  const nx = el("table", { className: "tbl" }, el("tr", {}, ...["", "المعامل", "المصدر", "التكلفة", "شرط دخوله"].map((h) => el("th", { textContent: h }))));
+  for (const x of LG.next) nx.append(el("tr", {}, el("td", { textContent: x.n }), el("td", { textContent: x.ar, style: "text-align:right;white-space:normal" }), el("td", { textContent: x.source, style: "white-space:normal" }), el("td", { textContent: x.cost }), el("td", { textContent: x.proof, style: "white-space:normal" })));
+  blocks.push(el("div", { className: "panel" }, el("h2", { textContent: "سجل المعاملات: المستعمل، تحت المراقبة، الجاي" }),
+    top(`${LG.in_use.length} معامل مستعمل الحين، ${LG.watch.length} تحت المراقبة، و${LG.next.length} مرشحة للإضافة بشروط.`),
+    fold("الإضافات الجاية وشروط الدخول والخروج", false, el("div", { className: "scroll" }, nx), el("h3", { textContent: "شروط الدخول" }), li(LG.rules_ar.enter, (x) => x), el("h3", { textContent: "شروط الخروج" }), li(LG.rules_ar.drop, (x) => x), el("div", { className: "muted", textContent: LG.rules_ar.cap })),
+    fold("المستعمل وتحت المراقبة واللي طلع", false, el("h3", { textContent: "المستعمل" }), li(LG.in_use, (x) => `${x.ar}: ${x.use}`), el("h3", { textContent: "تحت المراقبة" }), li(LG.watch, (x) => `${x.ar}: ${x.why}`), el("h3", { textContent: "طلع" }), li(LG.out, (x) => `${x.ar}: ${x.why}`))));
+  return blocks;
 }
 
 function paintPlan(a) {
@@ -939,7 +1076,7 @@ function paintPlan(a) {
   const more = fold("العقود لكل مستوى والتفاصيل", false); box_.append(more);
   // small context: headwind, next dated events, AI debt, Musk sales (the event card replaced the 5% jump flag)
   const ctx = [];
-  if (headwind) ctx.push(`الرياح الكلية (الدولار والفايدة فوق قبل 63 جلسة): ${headwind.on ? "شغّالة" : "طافية"} · الدولار ${pct(headwind.dxChg, 1)} والفايدة ${headwind.rateChg > 0 ? "+" : ""}${n2(headwind.rateChg, 2)} نقطة. سياق بس، مو فلتر.`);
+  if (headwind) ctx.push(`الرياح الكلية (الدولار والفايدة فوق قبل 63 جلسة): ${headwind.on ? "شغّالة" : "طافية"} · الدولار ${pct(headwind.dxChg, 1)} والفايدة ${headwind.rateChg > 0 ? "+" : ""}${n2(headwind.rateChg, 2)} نقطة. سياق بس، مو فلتر. انعاد حسابه 27 ديسمبر بعد تصحيح تواريخ الدولار والفايدة: نفس النتيجة، ضعيف.`);
   const today = nyDay(Date.now()), nextEv = PLAN_EVENTS.filter((e) => e.d >= today).slice(0, 3);
   if (nextEv.length) ctx.push("الجاي: " + nextEv.map((e) => `${e.d} ${e.name}`).join(" · "));
   ctx.push(...contextLines2());
