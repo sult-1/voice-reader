@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=4.4";
-import * as S from "./sources.js?v=4.4";
+import * as C from "./calc.js?v=4.5";
+import * as S from "./sources.js?v=4.5";
 
-const VERSION = "4.4", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "4.5", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=4.4")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=4.5")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -320,7 +320,7 @@ function recordDay() {
   const o = a.opt || {}, m = (s) => mkt.rows[s] && mkt.rows[s].p;
   const row = { d: day, close: r2(a.price), chg: r4(a.chg), vol: a.vol, avg50: Math.round(a.avgVol50 || 0) || null, rsi: r2(a.rsi), sma50: r2(a.sma50), sma200: r2(a.sma200),
     beta: r2(a.beta1y), hv30: r4(a.hv30), iv30: r4(o.iv30), ivL: r4(o.leapsIV), pcV: r2(o.pcVol), pcOI: r2(o.pcOI), mp: o.per && o.per.find((e) => e.days >= 1)?.maxPain || null,
-    gex: o.gex ? Math.round(o.gex / 1e6) : null, cOI: o.co || null, pOI: o.po || null, cV: o.cv || null, pV: o.pv || null, sf: a.fv ? a.fv.shortFloat : null, vix: r2(m("^VIX")), spx: r2(m("^GSPC")), ndx: r2(m("^IXIC")), tnx: r2(m("^TNX")), brent: r2(m("BZ=F")), dxy: r2(m("DX-Y.NYB")) };
+    gex: o.gex ? Math.round(o.gex / 1e6) : null, cOI: o.co || null, pOI: o.po || null, cV: o.cv || null, pV: o.pv || null, sf: a.fv ? a.fv.shortFloat : null, vix: r2(m("^VIX")), spx: r2(m("^GSPC")), ndx: r2(m("^IXIC")), tnx: r2(m("^TNX")), brent: r2(m("BZ=F")), ...(() => { const t = trialNow(o.iv30); return t ? { ov: r4(t.ov), tv: r4(t.v) } : { ov: null, tv: null }; })(), dxy: r2(m("DX-Y.NYB")) };
   const i = rows.findIndex((x) => x.d === day);
   if (i >= 0) { for (const k in row) if (row[k] == null && rows[i][k] != null) row[k] = rows[i][k]; rows[i] = row; } else rows.push(row);
   rows.sort((x, y) => (x.d < y.d ? -1 : 1));
@@ -969,6 +969,17 @@ function attribution(L) {
   }
   return { live: out, A };
 }
+function trialBlock(a) {
+  const T = L4 && L4.model.size.tesla_month_with_options; if (!T) return null;
+  const iv = a && a.opt && a.opt.iv30, t = trialNow(iv), rec = trialRecord(), n = Math.min(rec.done.length, 60);
+  const r50 = t ? (t.r50 * 100).toFixed(1) : T.range_pct["50"], r90 = t ? (t.r90 * 100).toFixed(1) : T.range_pct["90"];
+  return el("div", { style: "margin-top:8px;padding:8px;border:1px dashed var(--line);border-radius:8px" },
+    el("div", { style: "font-weight:700", textContent: `حجم شهر تسلا مع تذبذب العقود (تحت التجربة): بنص الشهور ضمن ±${r50}%، و9 من 10 ضمن ±${r90}%${t ? "" : " (أرقام المختبر، ما وصل IV حي)"}.` }),
+    el("div", { textContent: `${T.line_ar} على بيانات ما شافها رفع التفسير من ${T.r2_oos.in_use}% إلى ${T.r2_oos.with_options}%، وكان بدونه نص الشهور ضمن ±10.4%.` }),
+    el("div", { className: "muted", textContent: `حدّه: تاريخه من ${T.since} بس، والفرق في 2026 صغير. IV30 الحين ${iv ? pct(iv, 1).replace("+", "") : "—"}${t ? ` · نموذج السهم لحاله ${pct(t.ov, 1).replace("+", "")}` : ""}.` }),
+    el("div", { textContent: `التجربة الحية: ${n} من ${T.trial_sessions} جلسة انحسبت (انسجل ${rec.logged} يوم، وكل يوم ينحسب بعد 21 جلسة). ما فيه حكم قبل ${T.trial_sessions}.${rec.done.length >= T.trial_sessions ? ` النتيجة: ${rec.done.filter((x) => x.inside).length} من ${rec.done.length} شهر طلع داخل نص المدى (المفروض حوالي النص).` : ""}` }),
+    el("div", { className: "muted", textContent: "اليوم اللي ما تنفتح فيه اللوحة ما ينحسب، لأن تذبذب العقود اليومي ما نقدر نجيبه من ياهو بأثر رجعي بدون ما نشوف المستقبل." }));
+}
 function lab4Blocks(a, L) {
   const M = L4 && L4.model; if (!M) return [el("div", { className: "muted", textContent: "نتائج المختبر ما وصلت." })];
   const blocks = [];
@@ -999,7 +1010,8 @@ function lab4Blocks(a, L) {
       top(`الأسبوع الجاي: بنص الأسابيع تكون حركة تسلا ضمن ±${tw.range_pct["50"]}% والسوق ضمن ±${mw.range_pct["50"]}%. الحجم بس، مو الاتجاه. الأحداث الجاية: ${M.event_clock.next.map((e) => `${e.date} ${e.ar} (${e.status})`).join("، ")}.`),
       fold("التفاصيل وساعة الأحداث", false, el("div", { className: "scroll" }, t),
         el("div", { className: "muted", textContent: `محسوب على ${M.asof}. أسبوع فيه التسليمات تذبذبه حوالي ${Math.round(M.size.tesla_week_with_deliveries_vol * 100)}% بالسنة، وأسبوع فيه النتائج ${Math.round(M.size.tesla_week_with_results_vol * 100)}%. حدود تسلا كانت أضيق من الواقع شوي بالتأكيد (9 من 10 طلعت 86%).` }),
-        el("h3", { textContent: "ساعة الأحداث: حركة تسلا بيوم الحدث" }), el("div", { className: "scroll" }, ec))));
+        el("h3", { textContent: "ساعة الأحداث: حركة تسلا بيوم الحدث" }), el("div", { className: "scroll" }, ec)),
+      trialBlock(a)));
   }
   // 3. fear table
   const vixNow = LK.vix ? LK.vix.c[LK.vix.c.length - 1] : null;
@@ -1046,9 +1058,9 @@ function lab4Blocks(a, L) {
   const nx = el("table", { className: "tbl" }, el("tr", {}, ...["", "المعامل", "المصدر", "التكلفة", "شرط دخوله"].map((h) => el("th", { textContent: h }))));
   for (const x of LG.next) nx.append(el("tr", {}, el("td", { textContent: x.n }), el("td", { textContent: x.ar, style: "text-align:right;white-space:normal" }), el("td", { textContent: x.source, style: "white-space:normal" }), el("td", { textContent: x.cost }), el("td", { textContent: x.proof, style: "white-space:normal" })));
   blocks.push(el("div", { className: "panel" }, el("h2", { textContent: "سجل المعاملات: المستعمل، تحت المراقبة، الجاي" }),
-    top(`${LG.in_use.length} معامل مستعمل الحين، ${LG.watch.length} تحت المراقبة، و${LG.next.length} مرشحة للإضافة بشروط.`),
+    top(`${LG.in_use.length} معامل مستعمل الحين، ${(LG.trial || []).length} تحت التجربة، ${LG.watch.length} تحت المراقبة، ${LG.out.length} طلعت، و${LG.next.length} باقية مرشحة للإضافة بشروط.`),
     fold("الإضافات الجاية وشروط الدخول والخروج", false, el("div", { className: "scroll" }, nx), el("h3", { textContent: "شروط الدخول" }), li(LG.rules_ar.enter, (x) => x), el("h3", { textContent: "شروط الخروج" }), li(LG.rules_ar.drop, (x) => x), el("div", { className: "muted", textContent: LG.rules_ar.cap })),
-    fold("المستعمل وتحت المراقبة واللي طلع", false, el("h3", { textContent: "المستعمل" }), li(LG.in_use, (x) => `${x.ar}: ${x.use}`), el("h3", { textContent: "تحت المراقبة" }), li(LG.watch, (x) => `${x.ar}: ${x.why}`), el("h3", { textContent: "طلع" }), li(LG.out, (x) => `${x.ar}: ${x.why}`))));
+    fold("المستعمل وتحت المراقبة واللي طلع", false, el("h3", { textContent: "المستعمل" }), li(LG.in_use, (x) => `${x.ar}: ${x.use}`), ...(LG.trial && LG.trial.length ? [el("h3", { textContent: "تحت التجربة" }), li(LG.trial, (x) => `${x.ar}: ${x.use}. ${x.why}`)] : []), el("h3", { textContent: "تحت المراقبة" }), li(LG.watch, (x) => `${x.ar}: ${x.why}`), el("h3", { textContent: "طلع" }), li(LG.out, (x) => `${x.ar}: ${x.why}`))));
   return blocks;
 }
 
@@ -1103,6 +1115,35 @@ function linkDetail(p, x, L) {
       el("div", { className: "muted", textContent: `${s.verdict_ar} · ارتباط بكل السنين ${n2(s.corr.all, 2)} (90%: ${n2(s.corr.lo, 2)} لـ${n2(s.corr.hi, 2)}) · p بعد التصحيح ${s.p.check_adj < 0.001 ? "أقل من 0.001" : n2(s.p.check_adj, 3)} · ${s.n.days} يوم. ما يسبق اتجاه تسلا.` }));
   } else box.append(el("div", { className: "muted", textContent: "هالمعامل ما انختبر بعد في مختبر الإحصاء." }));
   return box;
+}
+
+// Trial (lab 4, round 2): Tesla's month size from its own-volatility model and the options' IV30.
+// The own model needs daily open/high/low/close; it is logged once a day in the summary row (ov, tv).
+function ownVol21() {
+  const M = L4 && L4.model && L4.model.size && L4.model.size.models.find((m) => m.target === "TSLA" && m.sessions === 21), d = box(sym).daily;
+  if (!M || !d || !d.c || d.c.length < 70) return null;
+  const gk = [];
+  for (let i = 1; i < d.c.length; i++) { const o = d.o[i], h = d.h[i], l = d.l[i], c = d.c[i], p = d.c[i - 1];
+    if (![o, h, l, c, p].every((x) => Number.isFinite(x) && x > 0)) continue;
+    gk.push(Math.log(o / p) ** 2 + Math.log(h / c) * Math.log(h / o) + Math.log(l / c) * Math.log(l / o)); }
+  const own = (n) => { const s = gk.slice(-n); if (s.length < n) return null; const m = s.reduce((a, b) => a + b, 0) / n; return m > 0 ? 0.5 * Math.log(252 * m) : null; };
+  const x = [1, own(1), own(5), own(21), own(63)]; if (x.some((v) => v == null)) return null;
+  return Math.exp(M.b.reduce((s, b, i) => s + b * x[i], 0));
+}
+function trialNow(iv30) {
+  const T = L4 && L4.model.size.tesla_month_with_options, ov = ownVol21();
+  if (!T || !ov || !Number.isFinite(iv30) || iv30 <= 0) return null;
+  const v = Math.sqrt(ov * iv30), f = Math.sqrt(21 / 252);
+  return { ov, v, r50: T.multipliers["50"] * v * f, r80: T.multipliers["80"] * v * f, r90: T.multipliers["90"] * v * f };
+}
+function trialRecord() {
+  const rows = (days[sym] || []).filter((r) => Number.isFinite(r.tv)), h = box(sym).hist, T = L4 && L4.model.size.tesla_month_with_options;
+  if (!h || !T) return { logged: rows.length, done: [] };
+  const dd = histDays(h), done = [];
+  for (const r of rows) { const i = dd.indexOf(r.d); if (i < 0 || i + 21 >= dd.length) continue;
+    const move = Math.abs(h.c[i + 21] / h.c[i] - 1), r50 = T.multipliers["50"] * r.tv * Math.sqrt(21 / 252);
+    done.push({ d: r.d, move, r50, inside: move <= r50 }); }
+  return { logged: rows.length, done };
 }
 
 function paintPlan(a) {
