@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=4.0";
-import * as S from "./sources.js?v=4.0";
+import * as C from "./calc.js?v=4.1";
+import * as S from "./sources.js?v=4.1";
 
-const VERSION = "4.0", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "4.1", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -108,7 +108,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=4.0")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=4.1")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -1030,7 +1030,7 @@ function lab4Blocks(a, L) {
     el("div", { className: "muted", textContent: "ثابت = نجح بالبحث وبالتأكيد. جديد = ما كان قبل 2019 وصار بعدها. راح = كان وراح. «فيه تسلا» = الصندوق نفسه فيه تسلا فما يفسرها. الأثر = كم تتحرك تسلا بالمتوسط لكل خطوة منه بكل السنين. «خلال السنين» = ارتباط 126 جلسة آخر كل شهر من 2011." })));
   // 6. how many parameters help
   const K = M.k_curves, kr = el("table", { className: "tbl" }, el("tr", {}, ...["السؤال", "انختبر", "أفضل عدد", "النتيجة عنده", "لو حطينا الكل", "اللي دخل أول"].map((h) => el("th", { textContent: h }))));
-  for (const k of Object.values(K)) { let bi = 0; k.score.forEach((v, i) => { if (v > k.score[bi]) bi = i; }); kr.append(el("tr", {}, el("td", { textContent: k.ar, style: "text-align:right" }), el("td", { textContent: k.tested }), el("td", { textContent: k.k[bi] }), el("td", { textContent: n2(k.score[bi], 1) }), el("td", { textContent: n2(k.all, 1) }), el("td", { textContent: (k.top || []).slice(0, 4).join("، "), className: "muted" }))); }
+  for (const k of Object.values(K).filter((x) => x && Array.isArray(x.score))) { let bi = 0; k.score.forEach((v, i) => { if (v > k.score[bi]) bi = i; }); kr.append(el("tr", {}, el("td", { textContent: k.ar, style: "text-align:right" }), el("td", { textContent: k.tested }), el("td", { textContent: k.k[bi] }), el("td", { textContent: n2(k.score[bi], 1) }), el("td", { textContent: n2(k.all, 1) }), el("td", { textContent: (k.top || []).slice(0, 4).join("، "), className: "muted" }))); }
   blocks.push(el("div", { className: "panel" }, el("h2", { textContent: "كم معامل ينفع" }),
     top("من 1 لـ5 معاملات تساعد، وبعد 5 إلى 8 الزيادة ترفع الخطأ. لاتجاه تسلا: معامل واحد بالكثير، وبعده كل زيادة تضر."),
     fold("الجدول", false, el("div", { className: "scroll" }, kr), el("div", { className: "muted", textContent: "النتيجة = كم نقطة تحسّن على بيانات ما شافها النموذج (أعلى أحسن، والسالب أسوأ من بدون معاملات). القياس بالترتيب على بيانات التدريب بس، وجنبه نفس المنحنى بمعاملات مخلوطة بالوقت للمقارنة." }))));
