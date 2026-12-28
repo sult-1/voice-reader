@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const W = await import("./web.js" + Q);
-export const VERSION = "1.7", NEED_CORE = "1.1";
+export const VERSION = "1.8", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", tab: "new", books: [], run: null, alt: { books: [], run: null }, joined: [] }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -26,6 +26,7 @@ addEventListener("message", (e) => {
   if (d.bf === "hello") { link = d.v; paintLink(); }
   if (d.bf === "res" || d.bf === "reply") { const f = wait.get(d.id); if (f) { wait.delete(d.id); f(d); } }
   if (d.bf === "note") onNote(d.text);
+  if (d.bf === "dbg") { (window.bfLog = window.bfLog || []).push(d.text); if (window.bfLog.length > 60) window.bfLog.shift(); }
 });
 const post = (m) => new Promise((r) => { const id = Date.now().toString(36) + "-" + (++seq); wait.set(id, r); postMessage({ ...m, id }, location.origin); });
 let running = false, stopped = false;
@@ -86,7 +87,7 @@ function numberOf(title) { const a = C.norm(C.mainTitle(title)).replace(/^(?:the
 const splitNum = (l) => { const m = /^\s*(\d{1,4})(?:\s*[.\-):]\s*|\s+)(?=\S)(.+)$/.exec(l); return m ? { n: +m[1], x: m[2].trim() } : { n: null, x: l.trim() }; };
 function prompt(group, cands, round) {
   const L = [];
-  L.push("You are helping one reader extend a personal list of deep science books. Every book must be FREE and LEGAL: the author, a university or the publisher offers the COMPLETE book as one PDF file. Search the web to confirm each book and its address before you list it.");
+  L.push("You are helping one reader extend a personal list of deep science books. Every book must be FREE and LEGAL: the author, a university or the publisher offers the COMPLETE book as one PDF file. Work in two steps. Step 1: search the web, several searches for each field, such as \"<topic> graduate textbook free pdf\", \"<topic> open access textbook 2022\", \"<topic> lecture notes book pdf professor site\", and open the results. Step 2: list only books whose own page you found in those searches. Never invent a title or an address.");
   L.push("", "Rules:");
   L.push(`- Edition or last update in ${S.minYear} or later, ${GOOD_YEAR} or later preferred. Give the newest free edition and its true year.`);
   L.push("- University level or above; prefer advanced undergraduate and graduate textbooks or monographs with real mathematics, methods or evidence. No popular science, no school level, no thin introductions.");
@@ -106,7 +107,7 @@ function prompt(group, cands, round) {
     const have = R().books.filter((b) => b.s === g.id && b.state === "ok").map((b) => b.t); if (have.length) L.push("  Already accepted, do not repeat: " + have.join("; "));
   }
   L.push("", "Reader's list (do not repeat):", titlesOf(known()).join("\n"));
-  L.push("", 'Reply with ONE code block and nothing else: one JSON object per line, no array, no comments. Keys: "s" field id from the brackets above; "t" exact title in English; "a" array of authors; "e" edition or version, "" if none; "y" year of that edition; "p" publisher or university; "u" the book\'s official page; "d" direct address of the complete PDF, "" if unknown; "lv" one of "grad","advanced","undergrad"; "ar" the title in Arabic; "x" what the book teaches and why it is worth reading, in 2 short simple Arabic sentences.');
+  L.push("", 'End your reply with ONE code block: one JSON object per line, no array, no comments. A few short lines about your searches may come before it. Keys: "s" field id from the brackets above; "t" exact title in English; "a" array of authors; "e" edition or version, "" if none; "y" year of that edition; "p" publisher or university; "u" the book\'s official page; "d" direct address of the complete PDF, "" if unknown; "lv" one of "grad","advanced","undergrad"; "ar" the title in Arabic; "x" what the book teaches and why it is worth reading, in 2 short simple Arabic sentences.');
   L.push("Do not write anything about copyright, licences, permissions or terms of use, not in the fields and not around the code block. The list is for one person's private study.");
   if (round > 1) L.push("The earlier proposals failed the check, so verify each address with a search this time.");
   return L.join("\n");

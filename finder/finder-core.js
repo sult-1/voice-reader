@@ -7,7 +7,7 @@
 // It never runs in the factory's Gemini tabs or his own, and shares no storage with the factory.
 var bookFinderCore = function (GM) {
   "use strict";
-  const V = "1.2";
+  const V = "1.3";
   const GEMINI = "https://gemini.google.com/app#bsum-check-bookfinder";   // "bsum-check" keeps the factory's tool from taking this tab for its books
   const jget = (k) => { try { return JSON.parse(GM.get(k, "null")); } catch (e) { return null; } };
   const jset = (k, v) => GM.set(k, JSON.stringify(v));
@@ -102,10 +102,12 @@ var bookFinderCore = function (GM) {
   const tempOn = () => $$("button").some((b) => /turn off temporary chat/i.test(label(b))) || $$("h1, h2, p, span, div").some((e) => !e.children.length && outside(e) && !e.closest("button, [role=tooltip], .cdk-overlay-container") && shown(e) && /just stopping by|temporary chats? (?:don.t|do not|won.t)|المحادثات المؤقتة لا/i.test(e.textContent || ""));
   async function openChat() {
     dbg("worker " + !!worker + ", hidden " + document.hidden);
-    if (!(await until(editor, 40000))) return "ما فتح جيميناي (يمكن يبي تسجيل دخول)";
+    // Gemini builds its page late in a tab nobody has looked at yet: give it time, then ask to be shown once
+    if (!(await until(editor, 45000))) return "ما فتح جيميناي (يمكن يبي تسجيل دخول)";
     if (!fresh()) { const b = newChatButton(); if (!b) return "ما لقيت زر المحادثة الجديدة"; b.click(); if (!(await until(() => fresh() && editor(), 15000))) return "المحادثة الجديدة ما فتحت"; await sleep(1200); }
     dbg("editor yes, fresh " + fresh());
-    if (!tempOn()) { const b = await until(tempBtn, 10000); if (b) { b.click(); await until(tempOn, 8000); await sleep(1000); } }
+    if (!tempOn()) { const b = await until(tempBtn, 10000); if (b) { dbg("temp button"); b.click(); await until(tempOn, 8000); await sleep(1000); } }
+    dbg("temp " + tempOn() + ", hidden " + document.hidden);
     return tempOn() ? null : "ما قدرت أشغل المحادثة العابرة";
   }
   const GOOD = /\b(neon|helium)\b/i;
@@ -133,12 +135,14 @@ var bookFinderCore = function (GM) {
     return GOOD.test(modelNow()) ? null : "الموديل ما تبدّل لـNeon ولا Helium";
   }
   async function send(text) {
+    dbg("typing, hidden " + document.hidden);
     const ed = editor(); if (!ed) return false;
     ed.focus();
     document.execCommand("selectAll", false, null);
     document.execCommand("insertText", false, text);
     await sleep(1000);
     if (edText().length < Math.min(200, text.length / 2)) return false;
+    dbg("typed " + edText().length);
     const asked = $$("user-query").length;
     for (let i = 0; i < 20; i++) {
       const b = $$("button").find(isSend);
