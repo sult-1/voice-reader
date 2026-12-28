@@ -7,7 +7,7 @@
 // It never runs in the factory's Gemini tabs or his own, and shares no storage with the factory.
 var bookFinderCore = function (GM) {
   "use strict";
-  const V = "1.3";
+  const V = "1.4";
   const GEMINI = "https://gemini.google.com/app#bsum-check-bookfinder";   // "bsum-check" keeps the factory's tool from taking this tab for its books
   const jget = (k) => { try { return JSON.parse(GM.get(k, "null")); } catch (e) { return null; } };
   const jset = (k, v) => GM.set(k, JSON.stringify(v));
@@ -75,6 +75,17 @@ var bookFinderCore = function (GM) {
     w.postMessage([0, 0]); w.postMessage([-1, 3000]);
   } catch (e) { worker = null; }
   try { if (navigator.locks) navigator.locks.request("bookfinder-gemini-" + Math.random().toString(36).slice(2), () => new Promise(() => {})); } catch (e) { /* older Chrome */ }
+  // Gemini moves between chats on animation frames, and Chrome gives a tab in the background none, so a
+  // new chat hung until he looked at the tab. In this tab only, frames keep coming from the timers above.
+  try {
+    const raf = W.requestAnimationFrame.bind(W), caf = W.cancelAnimationFrame.bind(W), off = new Set(); let fid = 1e9;
+    W.requestAnimationFrame = (cb) => {
+      if (W.document.visibilityState === "visible") return raf(cb);
+      const id = ++fid, run = W.Zone && W.Zone.current && W.Zone.current.wrap ? W.Zone.current.wrap(cb, "bookfinder") : cb;
+      later(() => { if (!off.delete(id)) run(W.performance.now()); }, 16); return id;
+    };
+    W.cancelAnimationFrame = (id) => { if (id > 1e9) off.add(id); else caf(id); };
+  } catch (e) { /* the tab works when it is shown */ }
   const later = (fn, ms) => { const id = ++seq; const run = () => { if (due.delete(id)) fn(); }; due.set(id, { at: Date.now() + ms, run }); NT(run, ms); if (worker) worker.postMessage([id, ms]); };
   GM.on("pulse", () => { const n = Date.now(); for (const f of [...due.values()]) if (f.at <= n) f.run(); tick(); });
   const sleep = (ms) => new Promise((r) => later(r, ms));
@@ -103,7 +114,7 @@ var bookFinderCore = function (GM) {
   async function openChat() {
     dbg("worker " + !!worker + ", hidden " + document.hidden);
     // Gemini builds its page late in a tab nobody has looked at yet: give it time, then ask to be shown once
-    if (!(await until(editor, 45000))) return "ما فتح جيميناي (يمكن يبي تسجيل دخول)";
+    if (!(await until(editor, 25000))) return "ما فتح جيميناي (يمكن يبي تسجيل دخول)";
     if (!fresh()) { const b = newChatButton(); if (!b) return "ما لقيت زر المحادثة الجديدة"; b.click(); if (!(await until(() => fresh() && editor(), 15000))) return "المحادثة الجديدة ما فتحت"; await sleep(1200); }
     dbg("editor yes, fresh " + fresh());
     if (!tempOn()) { const b = await until(tempBtn, 10000); if (b) { dbg("temp button"); b.click(); await until(tempOn, 8000); await sleep(1000); } }
@@ -179,7 +190,11 @@ var bookFinderCore = function (GM) {
   async function run(job) {
     note("أفتح محادثة عابرة");
     let bad = await openChat();
-    if (bad) return answer(job.id, { err: bad });
+    if (bad) {   // a fresh load of our own tab gets it going again; three times at most
+      const j = jget("job"); if (!j || j.id !== job.id) return;
+      if ((j.n || 0) < 3) { j.n = (j.n || 0) + 1; jset("job", j); dbg("reload " + j.n + ": " + bad); history.replaceState(history.state, "", "/app#bsum-check-bookfinder"); await sleep(300); location.reload(); await sleep(60000); return; }
+      return answer(job.id, { err: bad });
+    }
     bad = await pickModel();
     if (bad && /^LIMIT/.test(bad)) return answer(job.id, { err: "limit", until: resetTime(bad) });
     if (bad) return answer(job.id, { err: bad });
