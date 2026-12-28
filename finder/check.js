@@ -215,7 +215,12 @@ export async function checkBook(b, deps, opt) {
     const r = await open(b.u, deps.get);
     if ((r.status === 200 || r.status === 206) && r.buf && !isPdf(r.buf)) { const text = pageText(decode(r.buf, r.headers)); if (titleIn(b.t, text) >= 0.7) page = { u: r.url, text, au: authorIn(b.a, text), site: decode(r.buf, r.headers) }; }
   }
-   f.page = page && page.u;
+  // a book that has a site to itself (intro.quantecon.org): the site's first page is its page
+  if (pdf && !page && kind(pdf.u) !== "academic") {
+    const home = new URL("/", pdf.link).href, r = done.has(home) ? {} : await open(home, deps.get);
+    if (r.status === 200 && r.buf && !isPdf(r.buf)) { const h = decode(r.buf, r.headers), text = pageText(h); if (titleIn(b.t, text) >= 0.9 && authorIn(b.a, text)) page = { u: r.url, text, au: true, site: h }; }
+  }
+  f.page = page && page.u;
   const parts = page && page.html ? chapterLinks(page.html, page.u) : [];
   // one chapter of a book that comes as chapter files isn't the book, however long it is
   const nameOf = (u) => decodeURIComponent(u.replace(/[?#].*$/, "").split("/").pop());

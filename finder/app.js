@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const W = await import("./web.js" + Q);
-export const VERSION = "3.4", NEED_CORE = "1.1";
+export const VERSION = "3.5", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", tab: "new", books: [], run: null, alt: { books: [], run: null }, joined: [] }, JSON.parse(localStorage.getItem(KEY) || "{}"));
