@@ -21,6 +21,20 @@ export function pagesOf(html, base) {
   }
   return [...out].map(([u, t]) => ({ u, t }));
 }
+/** Links that lie under this page's own address, in order (a section's articles). */
+export function under(html, base) {
+  const doc = new DOMParser().parseFromString(html, "text/html"), B = new URL(base), dir = B.pathname.replace(/\/$/, "") + "/", out = new Map();
+  for (const a of doc.querySelectorAll("a[href]")) {
+    let u; try { u = new URL(a.getAttribute("href"), base); } catch (e) { continue; } const t = (a.textContent || "").replace(/\s+/g, " ").trim();
+    if (u.origin !== B.origin || !u.pathname.startsWith(dir) || !t || t.length > 200 || /\.\w{3,4}$/.test(u.pathname)) continue; u.hash = ""; u.search = ""; if (!out.has(u.href)) out.set(u.href, t);
+  }
+  return [...out].map(([u, t]) => ({ u, t }));
+}
+/** The pages of one branch: a site's contents page also links the author, the shop, the news. */
+export function branch(list) {
+  const key = (x) => new URL(x.u).pathname.split("/").slice(0, 3).join("/"), n = {}; for (const x of list) n[key(x)] = (n[key(x)] || 0) + 1;
+  const top = Object.entries(n).sort((a, b) => b[1] - a[1])[0]; return top && top[1] >= list.length * 0.6 ? list.filter((x) => key(x) === top[0]) : list;
+}
 /** One web page as clean book text: no scripts, menus or styles, every address made whole. */
 export function clean(buf, headers, url) {
   const doc = new DOMParser().parseFromString(decode(buf, headers), "text/html"), e = pick(doc); if (!e) return null;

@@ -126,7 +126,10 @@ export async function paper(get) {
     await out();
   }
   return {
-    async add(title, body, one) { inner = !!one; newPage(); marks.push({ t: title, at: doc.getPageCount() - 1 }); if (title) { const h = document.createElement("h1"); h.textContent = title; const s = document.createElement("div"); s.append(h); await flow(s, {}); } await flow(body, {}); },
+    async add(title, body, one) {
+      inner = !!one;
+      const src = [...new Set([...body.querySelectorAll("img[src]")].map((i) => i.getAttribute("src")))]; await Promise.all([1, 2, 3, 4, 5, 6].map(async () => { while (src.length) await picture(src.shift()); }));   // pictures come together, not one after another
+      newPage(); marks.push({ t: title, at: doc.getPageCount() - 1 }); if (title) { const h = document.createElement("h1"); h.textContent = title; const s = document.createElement("div"); s.append(h); await flow(s, {}); } await flow(body, {}); },
     async save(title, author) {
       doc.setTitle(title); if (author) doc.setAuthor(author);
       const c = doc.context, root = c.nextRef(), refs = marks.map(() => c.nextRef());

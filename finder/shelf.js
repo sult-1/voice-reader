@@ -78,6 +78,8 @@ const gone = async (dir, name) => { try { await dir.removeEntry(name); } catch (
 // ------------------------------------------------------- fetching one --
 const REFUSED = (s) => (s === 404 || s === 410 ? "رابط ملفه ميت" : [401, 403, 429, 503].includes(s) ? "موقعه ما يعطي الملف للأداة" : s ? "موقعه رد بخطأ " + s : "موقعه ما رد");
 async function whole(u, get, stop) {   // the whole file, three tries when the line breaks
+  const p = await get(u, { range: [0, 2047], timeout: 45000, max: 4e6 }); if (p.status >= 400 && p.status !== 416) return p;   // a site that refuses says so at once
+  if (!p.status && p.err !== "big") { const again = await get(u, { range: [0, 2047], timeout: 45000, max: 4e6 }); if (!again.status && again.err !== "big") return again; }
   let r = null; for (let i = 0; i < 3 && !stop(); i++) { r = await get(u, { timeout: 600000, max: 900e6 }); if (r.status || r.err === "big") break; } return r || { status: 0 };
 }
 /**
@@ -90,17 +92,19 @@ export async function bring(e, src, dirs, deps) {
   if (src.web) {
     const T = await import("./typeset.js" + Q); say("أقرأ فهرسه", 0);
     const r = await get(src.web, { timeout: 120000, max: 60e6 }); if (r.status !== 200 || !r.buf) return { st: "miss", why: REFUSED(r.status) };
-    let list = W.pagesOf(C.decode(r.buf, r.headers), r.url || src.web); const one = list.length < 3 && r.buf.byteLength > 3e5; if (one) list = [{ u: r.url || src.web, t: e.t }]; else if (list.length < 3) return { st: "miss", why: "ما لقيت فهرس لصفحات الموقع" };
-    const P = await T.paper(get); let got = 0; const lost = [];
-    for (let i = 0; i < list.length && i < 900; i++) {
-      if (stop()) return null; say(`صفحة ${i + 1} من ${list.length}`, i / list.length);
-      const q = one ? r : await get(list[i].u, { timeout: 60000 }), b = q.status === 200 && q.buf ? W.clean(q.buf, q.headers, q.url || list[i].u) : null;
-      if (!b) { lost.push(list[i].t); continue; } await P.add(one ? "" : list[i].t, b, one); got++;
-      if (!one) await new Promise((s) => setTimeout(s, 350));   // his site is not hurried
+    let list = W.branch(W.pagesOf(C.decode(r.buf, r.headers), r.url || src.web)); const one = list.length < 3 && r.buf.byteLength > 3e5; if (one) list = [{ u: r.url || src.web, t: e.t }]; else if (list.length < 3) return { st: "miss", why: "ما لقيت فهرس لصفحات الموقع" };
+    const P = await T.paper(get); let got = 0, i = 0; const lost = [], seen = new Set(list.map((x) => x.u)), queue = [...list];
+    while (queue.length && i < 1500) {   // a page is followed at once by the pages under it, so the book keeps its order
+      const x = queue.shift(); i++; if (stop()) return null; say(`صفحة ${i} من ${i + queue.length}: ${x.t}`, i / (i + queue.length));
+      let q = r; if (!one) { for (let k = 0; k < 2; k++) { q = await get(x.u, { timeout: 60000 }); if (q.status) break; } }
+      const ok = q.status === 200 && q.buf, b = ok ? W.clean(q.buf, q.headers, q.url || x.u) : null;
+      if (!b) { lost.push(x.t); continue; }
+      if (!one) { const kids = W.under(C.decode(q.buf, q.headers), q.url || x.u).filter((k) => !seen.has(k.u)); kids.forEach((k) => seen.add(k.u)); queue.unshift(...kids); }
+      await P.add(one ? "" : x.t, b, one); got++; if (!one) await new Promise((s) => setTimeout(s, 400));   // his site is not hurried
     }
     if (!got) return { st: "miss", why: "ولا صفحة انفتحت" };
     say("أكتب الملف", 1); const o = await P.save(e.t, (e.a || []).join(", ")); file = new File([o.bytes], name, { type: "application/pdf" }); own = true;
-    if (lost.length > list.length * 0.03) gap = `ناقصه ${lost.length} من ${list.length} صفحة ما انفتحت`;
+    if (lost.length > i * 0.03) gap = `ناقصه ${lost.length} من ${i} صفحة ما انفتحت`;
   } else if (src.files.length === 1) {
     say("أنزّل ملفه", 0.1); const r = await whole(src.files[0].u, get, stop); if (stop()) return null;
     if (r.err === "big") return { st: "miss", why: "ملفه أكبر من 900 ميقا" };
