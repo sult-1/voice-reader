@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=4.9";
-import * as S from "./sources.js?v=4.9";
+import * as C from "./calc.js?v=5.0";
+import * as S from "./sources.js?v=5.0";
 
-const VERSION = "4.9", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "5.0", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -111,7 +111,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=4.9")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=5.0")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -761,10 +761,7 @@ function hisPlanPanel(a) {
     h.append(el("tr", {}, el("td", { textContent: iso(r[0]), style: "text-align:right;white-space:normal" }), el("td", { textContent: iso(r[1]) })));
   return el("div", {},
     el("div", { className: "verdict", textContent: "تشتري أقل منطقة في أبريل 2027 بكل المحفظة على 370 أو 350، وتبيع في ديسمبر 2027 لما تجي أخبار نزول الفايدة، وأوبتموس يتسعّر 20%، وأمريكا تقفل 15 ولاية مغطية بالكامل." }),
-    el("div", { className: "row3 grid", style: "margin-top:8px" },
-      card("السعر الحين", price ? n2(price) : "—", "تسلا"),
-      card("المسافة لـ370", dist(370), "شراء بكل المحفظة"),
-      card("المسافة لـ350", dist(350), "شراء بكل المحفظة")),
+    changedPanel(a),
     el("h3", { textContent: "قيمة الحساب في ديسمبر (50 ألف = 4 عقود)" }), el("div", { className: "scroll" }, t),
     el("div", { className: "muted", textContent: "4 عقود هي اللي تشتريها 50 ألف، مو توصية. تقدير بلاك شولز على IV ‏46% بعد 8 شهور." }),
     el("h3", { textContent: "نفس الصفقة بالماضي" }), el("div", { className: "scroll" }, h),
@@ -1309,6 +1306,41 @@ function reasonsBlock() {
   });
   return el("div", {}, el("div", { className: "row3 grid" }, ...cardsEl),
     el("div", { className: "muted", textContent: `${R.rule_ar}. قراءات لين ${R.asof}، بدون حكم على خطتك. تنحدّث: الفايدة بعد كل قرار للفيد، التسليمات 2-4 يناير، FSD وأوبتيموس مع الأرباح حوالي 27 يناير، والولايات لما تفتح مدينة جديدة.` }));
+}
+
+// What changed since the previous session (Dec 28): one compact card beside his plan that gathers what the
+// page already has: distance to 370/350, market vs Tesla's own move and its cause, new dated readings for
+// his reasons, the next dated events, the month's usual move, and the board's own options log (count shown).
+function changedPanel(a) {
+  const S_ = ownSplit(), rows = S_ ? S_.rows : [], x = rows[rows.length - 1], prev = rows.length > 1 ? rows[rows.length - 2].date : null;
+  const today = nyDay(Date.now()), L = [];
+  const li = (label, text, extra) => el("div", { style: "margin:3px 0" }, el("b", { textContent: label + ": " }), text, extra || "");
+  if (a && a.price) L.push(li("السعر", `${n2(a.price)} (${iso(pct(a.chg, 1))} من الإغلاق اللي قبل). المسافة لـ370 ${iso(pct(370 / a.price - 1, 1))}، ولـ350 ${iso(pct(350 / a.price - 1, 1))}.`));
+  if (x) {
+    const big = x.z != null && Math.abs(x.z) >= 2, c = causeOf(x.date);
+    L.push(li(`آخر جلسة ${nbd(x.date)}`, `السوق ${iso(sg(x.market))} وتسلا نفسها ${iso(sg(x.own))}${big ? "، يوم كبير" : `، تحت خط اليوم الكبير ±${S_.line ? S_.line.toFixed(1) : "—"}%`}.${c ? ` السبب اللي ذكرته المصادر: ${c.why}` : big ? " ما انكتب سببه بعد." : ""}`));
+  } else L.push(li("آخر جلسة", "أجيب أسعار السوق للتقسيم…"));
+  const R = L5 && L5.rs;
+  if (R) {
+    const since = prev || today, news = [];
+    for (const c of R.cards) {
+      const ds = [...c.now.filter((n) => n.status !== "غير معروف").map((n) => n.date), ...Object.values(c.series || {}).flat().map((r) => r[0])].filter((d) => d && d > since);
+      if (ds.length) news.push(`${c.ar} (${nbd(ds.sort().pop())})`);
+    }
+    L.push(li("أسباب خطتك", news.length ? "قراءة جديدة: " + news.join("، ") + "." : `ما فيه قراءة جديدة من ${nbd(since)}. آخر تحديث للقراءات ${nbd(R.asof)}.`));
+  }
+  const nx = [];
+  for (const e of EVENTS2) if (e.react >= today) nx.push({ d: e.news, t: e.name + (e.conf ? "" : " (متوقع)") });
+  if (R) for (const c of R.cards) for (const n of c.next || []) if (n.date && n.date >= today) nx.push({ d: n.date, t: `${n.ar} (${n.status})` });
+  const seen = new Set(), nx2 = nx.sort((p, q) => (p.d < q.d ? -1 : 1)).filter((n) => !seen.has(n.d + n.t) && seen.add(n.d + n.t)).slice(0, 3);
+  if (nx2.length) L.push(li("الجاي", nx2.map((n) => `${nbd(n.d)} ${n.t}`).join(" · ")));
+  const t = trialNow(a && a.opt && a.opt.iv30), T = L4 && L4.model.size.tesla_month_with_options;
+  if (t) L.push(li("حركة الشهر المعتادة", `بنص الشهور ضمن ±${(t.r50 * 100).toFixed(1)}% (تحت التجربة، مع تذبذب العقود)`));
+  else if (T) L.push(li("حركة الشهر المعتادة", `بنص الشهور ضمن ±${T.range_pct["50"]}% (أرقام المختبر)`));
+  const lg = (days[sym] || []).filter((r) => Number.isFinite(r.iv30) || Number.isFinite(r.pcV)), last = lg[lg.length - 1];
+  if (last) L.push(li("سجل العقود في اللوحة", `IV30 ${last.iv30 != null ? iso(pct(last.iv30, 1).replace("+", "")) : "—"} · بوت/كول حجماً ${last.pcV ?? "—"} ومراكز ${last.pcOI ?? "—"} (${nbd(last.d)}). عندنا ${lg.length} يوم بس، فما فيه حكم من التاريخ قبل 60 يوم.`));
+  return el("div", { className: "card", style: "margin-top:8px" }, el("div", { style: "font-weight:700;margin-bottom:4px", textContent: "وش تغيّر من الجلسة اللي قبل" }), ...L,
+    el("div", { className: "muted", textContent: "أرقام وأخبار بس. التفاصيل تحت: تقسيم الحركة، وقراءات الأسباب، وبطاقة الحدث." }));
 }
 
 function paintPlan(a) {
