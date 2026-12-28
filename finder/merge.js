@@ -28,7 +28,7 @@ export async function merge(parts, title, author, get, onStep, stopped) {
   for (let i = 0; i < parts.length; i++) {
     if (stopped && stopped()) return null;
     onStep && onStep(i + 1, parts.length, parts[i].t);
-    let r = null; for (let k = 0; k < 2 && !(r && (r.status === 404 || (r.status === 200 && r.buf))) && !(stopped && stopped()); k++) r = await get(parts[i].u, { timeout: 420000 });   // one chapter can be 240 MB
+    let r = null; for (let k = 0; k < 2 && !(r && (r.status === 404 || (r.status === 200 && r.buf))) && !(stopped && stopped()); k++) r = await get(parts[i].u, { timeout: 420000, max: 400e6 });   // one chapter can be 240 MB
     if (stopped && stopped()) return null;
     if (!(r.status === 200 || r.status === 206) || !r.buf || !isPdf(r.buf)) { missing.push(parts[i].t + (r.status === 404 ? " (رابطه ميت في موقع الكاتب)" : " (ما نزل)")); continue; }
     size += r.buf.byteLength; if (size > 900e6) throw new Error("الفصول أكبر من 900 ميقا");
