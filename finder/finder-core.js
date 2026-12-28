@@ -7,7 +7,7 @@
 // It never runs in the factory's Gemini tabs or his own, and shares no storage with the factory.
 var bookFinderCore = function (GM) {
   "use strict";
-  const V = "1.0";
+  const V = "1.1";
   const GEMINI = "https://gemini.google.com/app#bsum-check-bookfinder";   // "bsum-check" keeps the factory's tool from taking this tab for its books
   const jget = (k) => { try { return JSON.parse(GM.get(k, "null")); } catch (e) { return null; } };
   const jset = (k, v) => GM.set(k, JSON.stringify(v));
@@ -48,6 +48,7 @@ var bookFinderCore = function (GM) {
       if (d.bf === "stop") { GM.del("job"); GM.set("bye", Date.now()); setTimeout(() => { try { if (tab && !tab.closed) tab.close(); } catch (x) { /* it closes itself */ } tab = null; }, 1500); }
     });
     GM.on("reply", (k, o, v) => { if (v) { const r = jget("reply"); if (r) say({ bf: "reply", id: r.id, text: r.text, err: r.err, until: r.until, model: r.model }); } });
+    GM.on("dbg", (k, o, v) => { if (v) say({ bf: "dbg", text: String(v) }); });
     GM.on("note", (k, o, v) => { if (v) say({ bf: "note", text: String(v) }); });
     // Chrome slows a tab in the background; a stored value changing still reaches it at once.
     try {
@@ -61,8 +62,19 @@ var bookFinderCore = function (GM) {
   // ================================================== our own Gemini tab ==
   const W = GM.W || window;
   const NT = window.setTimeout.bind(window);
-  const due = new Map(); let seq = 0;
-  const later = (fn, ms) => { const id = ++seq; const run = () => { if (due.delete(id)) fn(); }; due.set(id, { at: Date.now() + ms, run }); NT(run, ms); };
+  const due = new Map(); let seq = 0, worker = null;
+  // This tab opens in the background, where Chrome slows a page's own timers to one a minute. A
+  // worker's timers keep time, and a held lock keeps Chrome from freezing the tab.
+  try {
+    let url = URL.createObjectURL(new Blob(["onmessage=function(e){var d=e.data;setTimeout(function(){postMessage(d[0])},d[1])}"], { type: "text/javascript" }));
+    try { const tt = window.trustedTypes || W.trustedTypes; if (tt) url = tt.createPolicy("bookfinder-timer", { createScriptURL: (u) => u }).createScriptURL(url); } catch (e) { /* plain address */ }
+    const w = new Worker(url);
+    w.onmessage = (e) => { if (e.data === 0) { worker = w; return; } if (e.data === -1) { w.postMessage([-1, 3000]); return tick(); } const f = due.get(e.data); if (f) f.run(); };
+    w.onerror = () => { worker = null; };
+    w.postMessage([0, 0]); w.postMessage([-1, 3000]);
+  } catch (e) { worker = null; }
+  try { if (navigator.locks) navigator.locks.request("bookfinder-gemini-" + Math.random().toString(36).slice(2), () => new Promise(() => {})); } catch (e) { /* older Chrome */ }
+  const later = (fn, ms) => { const id = ++seq; const run = () => { if (due.delete(id)) fn(); }; due.set(id, { at: Date.now() + ms, run }); NT(run, ms); if (worker) worker.postMessage([id, ms]); };
   GM.on("pulse", () => { const n = Date.now(); for (const f of [...due.values()]) if (f.at <= n) f.run(); tick(); });
   const sleep = (ms) => new Promise((r) => later(r, ms));
   async function until(fn, ms, step) { const end = Date.now() + ms; for (;;) { let v = null; try { v = fn(); } catch (e) { v = null; } if (v) return v; if (Date.now() > end) return null; await sleep(step || 400); } }
@@ -88,8 +100,10 @@ var bookFinderCore = function (GM) {
   const tempBtn = () => $$("button").find((b) => b.closest("temp-chat-button") || /gemini_chat_temp/.test(iconOf(b)) || /turn (on|off) temporary chat/i.test(label(b)));
   const tempOn = () => $$("button").some((b) => /turn off temporary chat/i.test(label(b))) || $$("h1, h2, p, span, div").some((e) => !e.children.length && outside(e) && !e.closest("button, [role=tooltip], .cdk-overlay-container") && shown(e) && /just stopping by|temporary chats? (?:don.t|do not|won.t)|المحادثات المؤقتة لا/i.test(e.textContent || ""));
   async function openChat() {
+    dbg("worker " + !!worker + ", hidden " + document.hidden);
     if (!(await until(editor, 40000))) return "ما فتح جيميناي (يمكن يبي تسجيل دخول)";
     if (!fresh()) { const b = newChatButton(); if (!b) return "ما لقيت زر المحادثة الجديدة"; b.click(); if (!(await until(() => fresh() && editor(), 15000))) return "المحادثة الجديدة ما فتحت"; await sleep(1200); }
+    dbg("editor yes, fresh " + fresh());
     if (!tempOn()) { const b = await until(tempBtn, 10000); if (b) { b.click(); await until(tempOn, 8000); await sleep(1000); } }
     return tempOn() ? null : "ما قدرت أشغل المحادثة العابرة";
   }
@@ -150,6 +164,7 @@ var bookFinderCore = function (GM) {
   const box = document.createElement("div");
   box.id = "bf-panel"; box.dir = "rtl";
   box.style.cssText = "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;background:#14323a;color:#fff;font:13px system-ui,sans-serif;padding:8px 14px;border-radius:10px;max-width:420px";
+  const dbg = (t) => GM.set("dbg", Date.now() + " " + t);
   const note = (t) => { box.textContent = "باحث الكتب " + V + ": " + t; GM.set("note", t); };
   document.body.appendChild(box);
   box.textContent = "باحث الكتب " + V + ": هذا تبويبه، وينقفل لحاله إذا خلص";
