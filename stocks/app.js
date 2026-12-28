@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=5.3";
-import * as S from "./sources.js?v=5.3";
+import * as C from "./calc.js?v=5.4";
+import * as S from "./sources.js?v=5.4";
 
-const VERSION = "5.3", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "5.4", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -111,7 +111,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=5.3")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=5.4")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -202,6 +202,31 @@ async function tick(force) {
 }
 // a small copy so the page opens with numbers before the first fetch (no option chains: too big)
 function slimCache() { const b = D[sym]; return { daily: b.daily, intra: b.intra, fv: b.fv, news: b.news, mkt, idx, opt: b.opt && { at: b.opt.at, dates: b.opt.dates, quote: b.opt.quote, sum: b.sum } }; }
+
+// ---- saved prices for a page without the bridge (Dec 28): stocks/snapshot.json, market data only ----
+// Built on the PC page while live (window.__boardSnap), read by a board session in his Chrome and committed.
+// It is only as fresh as its date: the page labels it «آخر أسعار محفوظة» and never shows it as live.
+let SNAP = null;
+const snapNow = () => !!(box(sym).daily && box(sym).daily.snap);
+function snapshotOf() {
+  const d = box(sym).daily; if (!d || !d.c || d.snap) return null;
+  const n = d.c.length, k = Math.max(0, n - 260), a = analyze(), S_ = ownSplit();
+  const t = d.t.slice(k), c = d.c.slice(k).map(r2), v = d.v.slice(Math.max(0, n - 60)).map((x) => (x ? Math.round(x / 1000) : 0));
+  const mk = {}; for (const [s] of MARKET) { const r = mkt.rows[s]; if (r && Number.isFinite(r.p)) mk[s] = [r2(r.p), r2(r.prev), Math.round((r.t || 0) / 1000)]; }
+  return { v: 1, sym, at: Math.round(Date.now() / 1000), t0: t[0], dt: t.slice(1).map((x, i) => Math.round((x - t[i]) / 86400)), c, vol: v, mk,
+    sp: S_ ? { line: S_.line && +S_.line.toFixed(2), rows: S_.rows.slice(-10).map((r) => [r.date, +r.stock.toFixed(2), +r.market.toFixed(2), +r.own.toFixed(2), r.z == null ? null : +r.z.toFixed(2)]) } : null };
+}
+window.__boardSnap = () => { try { return JSON.stringify(snapshotOf()); } catch (e) { return "ERR " + e.message; } };
+async function loadSnap() { try { const r = await fetch("snapshot.json?t=" + Date.now(), { cache: "no-store" }); if (r.ok) SNAP = await r.json(); } catch (e) { /* none */ } }
+function useSnap() {
+  if (!SNAP || SNAP.sym !== sym || box(sym).daily) return false;
+  const t = [SNAP.t0]; SNAP.dt.forEach((x) => t.push(t[t.length - 1] + x * 86400));
+  const c = SNAP.c, v = new Array(Math.max(0, c.length - SNAP.vol.length)).fill(null).concat(SNAP.vol.map((x) => x * 1000));
+  box(sym).daily = { t, c, o: c, h: c, l: c, v, meta: {}, at: SNAP.at * 1000, snap: true };
+  for (const [s, r] of Object.entries(SNAP.mk || {})) if (!mkt.rows[s]) mkt.rows[s] = { p: r[0], prev: r[1], t: r[2] * 1000 };
+  return true;
+}
+const snapDay = () => (SNAP ? nyDay(SNAP.at * 1000) : "");
 
 // --------------------------------------------------------------- metrics --
 function analyze() {
@@ -321,6 +346,7 @@ function optionsSummary(opt, S0) {
 
 // one line per trading day (New York date), kept lean: ~25 numbers
 function recordDay() {
+  if (snapNow()) return;   // saved prices are not a new day
   const a = analyze(); if (!a || !a.price) return;
   const day = nyDay(a.priceT || Date.now());
   const rows = (days[sym] = days[sym] || []);
@@ -368,7 +394,8 @@ function paintHead(a) {
   if (!a || !a.price) { h.append(el("div", { className: "muted", textContent: bridgeOk() ? "أجيب البيانات…" : "" })); return; }
   h.append(el("div", { className: "big" }, el("span", { textContent: sym + " " }), el("b", { textContent: n2(a.price) }), " ",
     el("span", { className: tone(a.chg), textContent: pct(a.chg) })),
-    el("div", { className: "muted" + (isStale("price", a.priceT) ? " bad" : "") }, `${SES[a.session] || ""} · سعر ياهو ${tRiyadh(a.priceT)} بتوقيت الرياض`),
+    snapNow() ? el("div", { className: "muted bad" }, `آخر أسعار محفوظة: إغلاق ${dateOf(box(sym).daily.t[box(sym).daily.t.length - 1])}، انحفظت ${snapDay()}. مو أسعار حية: الأسعار الحية تجي بس على الكمبيوتر مع الجسر.`)
+      : el("div", { className: "muted" + (isStale("price", a.priceT) ? " bad" : "") }, `${SES[a.session] || ""} · سعر ياهو ${tRiyadh(a.priceT)} بتوقيت الرياض`),
     a.ext ? el("div", { className: "muted" }, `${a.extT && new Date(a.extT).getUTCHours() < 14 ? "قبل الافتتاح" : "بعد الإغلاق"}: `, el("b", { textContent: n2(a.ext) }), " ", el("span", { className: tone(a.extChg), textContent: pct(a.extChg) })) : "");
   const nx = nextDriver();
   if (nx) h.append(el("div", { className: "next" }, `الحدث الجاي: ${nx.name} بعد ${daysTo(nx.date)} يوم · الإجماع ${fmtU(nx.consensus && nx.consensus.value, nx.unit)}` +
@@ -435,10 +462,10 @@ function paintMarket() {
   for (const [s, name] of MARKET) {
     const r = mkt.rows[s];
     const ch = r && r.prev ? r.p / r.prev - 1 : null;
-    m.append(el("div", { className: "mk" + (r && isStale("market", r.t) ? " stale" : "") }, el("div", { className: "lab", textContent: name }),
+    m.append(el("div", { className: "mk" + (r && !snapNow() && isStale("market", r.t) ? " stale" : "") }, el("div", { className: "lab", textContent: name }),
       el("b", { textContent: r ? n2(r.p) + (s === "^TNX" ? "%" : "") : "—" }), " ", el("span", { className: tone(s === "^VIX" || s === "^TNX" || s === "DX-Y.NYB" ? -ch : ch), textContent: pct(ch) })));
   }
-  $("marketAt").textContent = mkt.at ? "جبتها " + ago(mkt.at) : "";
+  $("marketAt").textContent = snapNow() ? `آخر أسعار محفوظة (${snapDay()})` : mkt.at ? "جبتها " + ago(mkt.at) : "";
 }
 function paintFails() {
   const f = $("fails"); f.replaceChildren();
@@ -1179,7 +1206,10 @@ function solve(A, b) {   // small Gaussian elimination with partial pivoting
 let SPLIT = null, splitKey = "";
 function ownSplit() {
   const t = box(sym).daily, ids = ["qqq", "spy", "iwm", "rsp", "smh"];
-  if (!t || !t.t || ids.some((k) => !LK[k] || LK[k].c.length < 300)) return null;
+  if (!t || !t.t || ids.some((k) => !LK[k] || LK[k].c.length < 300)) {
+    if (SNAP && SNAP.sp && SNAP.sym === sym && !bridgeOk()) { const rows = SNAP.sp.rows.map((r) => ({ date: r[0], stock: r[1], market: r[2], own: r[3], z: r[4] })); return { rows, last: rows[rows.length - 1], line: SNAP.sp.line, saved: true }; }
+    return null;
+  }
   const key = (t.at || 0) + "|" + t.c[t.c.length - 1] + "|" + ids.map((k) => LK[k].at).join(",");
   if (SPLIT && splitKey === key) return SPLIT;
   const days = [], tc = [];
@@ -1243,9 +1273,10 @@ function splitPanel() {
         el("td", { textContent: sg(r.own), className: tone(r.own), style: b ? "font-weight:700" : "" }), causeCell(r.date, b)));
     }
     kids.push(el("div", { className: "scroll", style: "margin-top:6px" }, t),
+      S_.saved ? el("div", { className: "muted bad", textContent: `آخر أرقام محفوظة (${snapDay()})، مو حية.` }) : "",
       el("div", { className: "muted", textContent: "● يوم كبير: حركة تسلا نفسها فوق ضعف تذبذبها في آخر 63 جلسة. السبب ينكتب بعد الحركة من قراءة الأخبار، فهو وصف ومو إثبات إن الخبر هو السبب. محسوب حي من أسعار ياهو بمعاملات آخر 252 جلسة، وأرقامه لوغاريتمية فتنجمع." }));
   } else if (O && O.days && O.days.length) {
-    kids.push(el("div", { className: "muted", textContent: `أجيب أسعار السوق من ياهو للحساب الحي… آخر يوم كبير عند المختبر ${O.now.last_big}، وخط اليوم الكبير ±${O.now.big_day_line}% (${O.asof}).` }));
+    kids.push(el("div", { className: "muted", textContent: `${bridgeOk() ? "أجيب أسعار السوق من ياهو للحساب الحي…" : "التقسيم الحي ينحسب على الكمبيوتر مع الجسر."} آخر يوم كبير عند المختبر ${O.now.last_big}، وخط اليوم الكبير ±${O.now.big_day_line}% (${O.asof}).` }));
   } else kids.push(el("div", { className: "muted", textContent: "أجيب البيانات…" }));
   if (O) {
     const C = O.causes, ct = el("table", { className: "tbl" }, el("tr", {}, ...["السبب", "أيام", "حصته من حركة الأيام الكبيرة", "من 2019"].map((h) => el("th", { textContent: h }))));
@@ -1318,11 +1349,11 @@ function changedPanel(a) {
   const prev = dl.length > 1 ? dl[dl.length - 2] : null;
   const today = nyDay(Date.now()), L = [];
   const li = (label, text, extra) => el("div", { style: "margin:3px 0" }, el("b", { textContent: label + ": " }), text, extra || "");
-  if (a && a.price) L.push(li("السعر", `${n2(a.price)} (${pct(a.chg, 1)} من الإغلاق اللي قبل). المسافة لـ370 ${pct(370 / a.price - 1, 1)}، ولـ350 ${pct(350 / a.price - 1, 1)}.`));
+  if (a && a.price) L.push(li(snapNow() ? `آخر سعر محفوظ (${snapDay()})` : "السعر", `${n2(a.price)} (${pct(a.chg, 1)} من الإغلاق اللي قبل). المسافة لـ370 ${pct(370 / a.price - 1, 1)}، ولـ350 ${pct(350 / a.price - 1, 1)}.`));
   if (x) {
     const big = x.z != null && Math.abs(x.z) >= 2, c = causeOf(x.date);
-    L.push(li(`آخر جلسة ${nbd(x.date)}`, `السوق ${iso(sg(x.market))} وتسلا نفسها ${iso(sg(x.own))}${big ? "، يوم كبير" : `، تحت خط اليوم الكبير ±${S_.line ? S_.line.toFixed(1) : "—"}%`}.${c ? ` السبب اللي ذكرته المصادر: ${c.why}` : big ? " ما انكتب سببه بعد." : ""}`));
-  } else L.push(li("آخر جلسة", "أجيب أسعار السوق للتقسيم…"));
+    L.push(li(`آخر جلسة ${nbd(x.date)}${S_.saved ? " (محفوظة)" : ""}`, `السوق ${iso(sg(x.market))} وتسلا نفسها ${iso(sg(x.own))}${big ? "، يوم كبير" : `، تحت خط اليوم الكبير ±${S_.line ? S_.line.toFixed(1) : "—"}%`}.${c ? ` السبب اللي ذكرته المصادر: ${c.why}` : big ? " ما انكتب سببه بعد." : ""}`));
+  } else L.push(li("آخر جلسة", bridgeOk() ? "أجيب أسعار السوق للتقسيم…" : "التقسيم ينحسب على الكمبيوتر مع الجسر."));
   const R = L5 && L5.rs;
   if (R) {
     const since = prev || today, news = [];
@@ -1637,7 +1668,7 @@ function paintBridge() {
   const s = $("bridgeState"), inst = $("bridgeInstall");
   if (TEST) { s.textContent = "وضع التجربة: بيانات وهمية، بدون الجسر."; inst.classList.add("hide"); return; }
   const paste = "اضغط «انسخ كود الجسر»، وفي Tampermonkey الصقه مكان الكود القديم في «لوحة الأسهم - جسر البيانات» واحفظ، وحدّث هالصفحة. هذي آخر مرة تلصقه: بعدها الجسر يتحدث لحاله.";
-  const phone = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+  const phone = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) || (matchMedia("(pointer:coarse)").matches && innerWidth < 900);
   $("bridgePanel").classList.remove("hide"); $("bridgeMini").textContent = "";
   if (!bridgeV && phone) { s.className = "muted"; s.textContent = "على الجوال الأسعار الحية ما توصل، لأن الجسر يشتغل في كروم الكمبيوتر. اللي تشوفه هنا: خطتك وقراءات أسبابها ونتائج المختبر، وآخر أرقام انحفظت بهالجهاز."; inst.classList.add("hide"); }
   else if (!bridgeV) { s.className = "bad"; s.textContent = "اللوحة ما تشوف الجسر. " + paste; inst.classList.remove("hide"); }
@@ -1657,7 +1688,7 @@ function paintTickers() {
   s.value = sym;
   $("tickList").textContent = mine.tickers.join("، ");
 }
-$("ticker").onchange = async () => { sym = $("ticker").value; await loadCache(); paintAll(); tick(); };
+$("ticker").onchange = async () => { sym = $("ticker").value; await loadCache(); useSnap(); paintAll(); tick(); };
 $("tAdd").onclick = () => {
   const t = $("tNew").value.trim().toUpperCase();
   if (!/^[A-Z0-9.^=-]{1,12}$/.test(t)) return note("اكتب رمز السهم بالإنجليزي، مثل NVDA.", true);
@@ -2259,7 +2290,7 @@ $("refresh").onclick = () => tick(true);
 async function loadCache() {
   const c = await kv("cache:" + sym).catch(() => null);
   const hc = await kv("hist:" + sym).catch(() => null); if (hc && hc.c) box(sym).hist = hc;
-  if (c) { const b = box(sym); Object.assign(b, { daily: c.daily, intra: c.intra, fv: c.fv, news: c.news }); if (c.mkt) Object.assign(mkt, c.mkt); if (c.idx) idx = c.idx; if (c.opt && c.opt.sum) b.sum = c.opt.sum; }
+  if (c) { const b = box(sym); Object.assign(b, { daily: c.daily && c.daily.snap ? null : c.daily, intra: c.intra, fv: c.fv, news: c.news }); if (c.mkt) Object.assign(mkt, c.mkt); if (c.idx) idx = c.idx; if (c.opt && c.opt.sum) b.sum = c.opt.sum; }
 }
 function paintAll() { paintTickers(); paint(); paintMine(); paintArticles(); $("rate").value = mine.settings.rate || 4; }
 
@@ -2269,6 +2300,7 @@ function paintAll() { paintTickers(); paint(); paintMine(); paintArticles(); $("
   await loadAll();
   sym = mine.tickers.includes(sym) ? sym : mine.tickers[0];
   await loadCache();
+  await loadSnap(); useSnap();
   await loadPriced();
   loadSmart(); loadFunds(); loadLab();
   mergeSmart(sym);
