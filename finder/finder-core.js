@@ -7,7 +7,7 @@
 // It never runs in the factory's Gemini tabs or his own, and shares no storage with the factory.
 var bookFinderCore = function (GM) {
   "use strict";
-  const V = "1.1";
+  const V = "1.2";
   const GEMINI = "https://gemini.google.com/app#bsum-check-bookfinder";   // "bsum-check" keeps the factory's tool from taking this tab for its books
   const jget = (k) => { try { return JSON.parse(GM.get(k, "null")); } catch (e) { return null; } };
   const jset = (k, v) => GM.set(k, JSON.stringify(v));
@@ -22,6 +22,7 @@ var bookFinderCore = function (GM) {
       const d = e.data;
       if (e.origin !== location.origin || !d || typeof d !== "object") return;
       if (d.bf === "ping") return hello();
+      if (d.bf === "peek") return say({ bf: "peeked", beat: Date.now() - (+GM.get("beat", 0) || 0), dbg: GM.get("dbg", ""), note: GM.get("note", ""), job: !!jget("job"), pulse: Date.now() - (+GM.get("pulse", 0) || 0) });
       if (d.bf === "get") {
         let u; try { u = new URL(d.url); } catch (err) { return say({ bf: "res", id: d.id, status: 0, err: "bad url" }); }
         if (!/^https?:$/.test(u.protocol)) return say({ bf: "res", id: d.id, status: 0, err: "bad url" });
