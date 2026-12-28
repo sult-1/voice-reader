@@ -7,7 +7,7 @@
 // It never runs in the factory's Gemini tabs or his own, and shares no storage with the factory.
 var bookFinderCore = function (GM) {
   "use strict";
-  const V = "1.4";
+  const V = "1.5";
   const GEMINI = "https://gemini.google.com/app#bsum-check-bookfinder";   // "bsum-check" keeps the factory's tool from taking this tab for its books
   const jget = (k) => { try { return JSON.parse(GM.get(k, "null")); } catch (e) { return null; } };
   const jset = (k, v) => GM.set(k, JSON.stringify(v));
@@ -155,9 +155,14 @@ var bookFinderCore = function (GM) {
     if (edText().length < Math.min(200, text.length / 2)) return false;
     dbg("typed " + edText().length);
     const asked = $$("user-query").length;
-    for (let i = 0; i < 20; i++) {
-      const b = $$("button").find(isSend);
-      if (b && !b.disabled && b.getAttribute("aria-disabled") !== "true") { b.click(); if (await until(() => $$("user-query").length > asked, 5000)) return true; }
+    // gone = the question shows, the box is empty, or Gemini is writing. A long message can take a while to
+    // show in a background tab, so the button is never pressed again once any of these is seen.
+    const gone = () => $$("user-query").length > asked || edText().length < 20 || busy();
+    for (let i = 0; i < 12; i++) {
+      if (gone()) return true;
+      const b = $$("button").filter(isSend).find(shown) || $$("button").find(isSend);
+      dbg("send " + i + ": " + (b ? label(b).trim() + (b.disabled || b.getAttribute("aria-disabled") === "true" ? " off" : " on") : "no button") + ", box " + edText().length + ", asked " + $$("user-query").length + ", busy " + busy());
+      if (b && !b.disabled && b.getAttribute("aria-disabled") !== "true") { b.click(); if (await until(gone, 8000)) return true; }
       await sleep(700);
     }
     return false;
