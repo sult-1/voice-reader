@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=5.0";
-import * as S from "./sources.js?v=5.0";
+import * as C from "./calc.js?v=5.1";
+import * as S from "./sources.js?v=5.1";
 
-const VERSION = "5.0", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "5.1", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -111,7 +111,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=5.0")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=5.1")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -1311,11 +1311,14 @@ function reasonsBlock() {
 // What changed since the previous session (Dec 28): one compact card beside his plan that gathers what the
 // page already has: distance to 370/350, market vs Tesla's own move and its cause, new dated readings for
 // his reasons, the next dated events, the month's usual move, and the board's own options log (count shown).
+let l4Tried = false;
 function changedPanel(a) {
-  const S_ = ownSplit(), rows = S_ ? S_.rows : [], x = rows[rows.length - 1], prev = rows.length > 1 ? rows[rows.length - 2].date : null;
+  const S_ = ownSplit(), rows = S_ ? S_.rows : [], x = rows[rows.length - 1];
+  const dd = box(sym).daily, dl = dd && dd.t ? [...new Set(dd.t.filter((q, i) => Number.isFinite(dd.c[i])).map((q) => nyDay(q * 1000)))] : [];
+  const prev = dl.length > 1 ? dl[dl.length - 2] : null;
   const today = nyDay(Date.now()), L = [];
   const li = (label, text, extra) => el("div", { style: "margin:3px 0" }, el("b", { textContent: label + ": " }), text, extra || "");
-  if (a && a.price) L.push(li("السعر", `${n2(a.price)} (${iso(pct(a.chg, 1))} من الإغلاق اللي قبل). المسافة لـ370 ${iso(pct(370 / a.price - 1, 1))}، ولـ350 ${iso(pct(350 / a.price - 1, 1))}.`));
+  if (a && a.price) L.push(li("السعر", `${n2(a.price)} (${pct(a.chg, 1)} من الإغلاق اللي قبل). المسافة لـ370 ${pct(370 / a.price - 1, 1)}، ولـ350 ${pct(350 / a.price - 1, 1)}.`));
   if (x) {
     const big = x.z != null && Math.abs(x.z) >= 2, c = causeOf(x.date);
     L.push(li(`آخر جلسة ${nbd(x.date)}`, `السوق ${iso(sg(x.market))} وتسلا نفسها ${iso(sg(x.own))}${big ? "، يوم كبير" : `، تحت خط اليوم الكبير ±${S_.line ? S_.line.toFixed(1) : "—"}%`}.${c ? ` السبب اللي ذكرته المصادر: ${c.why}` : big ? " ما انكتب سببه بعد." : ""}`));
@@ -1332,13 +1335,13 @@ function changedPanel(a) {
   const nx = [];
   for (const e of EVENTS2) if (e.react >= today) nx.push({ d: e.news, t: e.name + (e.conf ? "" : " (متوقع)") });
   if (R) for (const c of R.cards) for (const n of c.next || []) if (n.date && n.date >= today) nx.push({ d: n.date, t: `${n.ar} (${n.status})` });
-  const seen = new Set(), nx2 = nx.sort((p, q) => (p.d < q.d ? -1 : 1)).filter((n) => !seen.has(n.d + n.t) && seen.add(n.d + n.t)).slice(0, 3);
+  const seen = new Set(), nx2 = nx.sort((p, q) => (p.d < q.d ? -1 : 1)).filter((n) => !seen.has(n.d) && seen.add(n.d)).slice(0, 3);
   if (nx2.length) L.push(li("الجاي", nx2.map((n) => `${nbd(n.d)} ${n.t}`).join(" · ")));
   const t = trialNow(a && a.opt && a.opt.iv30), T = L4 && L4.model.size.tesla_month_with_options;
   if (t) L.push(li("حركة الشهر المعتادة", `بنص الشهور ضمن ±${(t.r50 * 100).toFixed(1)}% (تحت التجربة، مع تذبذب العقود)`));
   else if (T) L.push(li("حركة الشهر المعتادة", `بنص الشهور ضمن ±${T.range_pct["50"]}% (أرقام المختبر)`));
   const lg = (days[sym] || []).filter((r) => Number.isFinite(r.iv30) || Number.isFinite(r.pcV)), last = lg[lg.length - 1];
-  if (last) L.push(li("سجل العقود في اللوحة", `IV30 ${last.iv30 != null ? iso(pct(last.iv30, 1).replace("+", "")) : "—"} · بوت/كول حجماً ${last.pcV ?? "—"} ومراكز ${last.pcOI ?? "—"} (${nbd(last.d)}). عندنا ${lg.length} يوم بس، فما فيه حكم من التاريخ قبل 60 يوم.`));
+  if (last) L.push(li("سجل العقود في اللوحة", `IV30 ${last.iv30 != null ? pct(last.iv30, 1).replace("+", "") : "—"} · بوت/كول حجماً ${last.pcV ?? "—"} ومراكز ${last.pcOI ?? "—"} (${nbd(last.d)}). عندنا ${lg.length} يوم بس، فما فيه حكم من التاريخ قبل 60 يوم.`));
   return el("div", { className: "card", style: "margin-top:8px" }, el("div", { style: "font-weight:700;margin-bottom:4px", textContent: "وش تغيّر من الجلسة اللي قبل" }), ...L,
     el("div", { className: "muted", textContent: "أرقام وأخبار بس. التفاصيل تحت: تقسيم الحركة، وقراءات الأسباب، وبطاقة الحدث." }));
 }
@@ -1350,6 +1353,7 @@ function paintPlan(a) {
   const hp = $("hisPlan"); if (hp) hp.replaceChildren(hisPlanPanel(a));
   const sp = $("split"); if (sp) sp.replaceChildren(splitPanel());
   if (!L5 && !L5busy) loadLab5().then((x) => { if (x) paint(); });
+  if (!L4 && !l4Tried) { l4Tried = true; loadLab4().then((x) => { if (x) paint(); }); }
   const inp = (key, label, w = 90, type = "number") => el("label", { className: "f" }, label, el("input", { type, step: "any", value: p[key] ?? "", style: `width:${w}px`,
     onchange: (e) => { const v = type !== "number" ? e.target.value || null : (e.target.value === "" ? null : +e.target.value); mine.plan = mine.plan || {}; mine.plan[sym] = Object.assign({}, planOf(), { [key]: v, t: Date.now() }); saveMine(); paintPlan(analyze()); } }));
   box_.append(el("div", { className: "row" }, inp("entry", "مستواك"), inp("buy1", "سعر السهم عند أول شراء"), inp("buy1Date", "تاريخه", 140, "date"), inp("buy2", "سعر الشراء الثاني"), inp("note", "ملاحظة", 180, "text")));
