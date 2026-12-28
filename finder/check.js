@@ -97,29 +97,38 @@ export function pdfLinks(html, base, title) {
   return [...out.values()].filter((x) => x.v > 0).sort((a, b) => b.v - a.v).map((x) => x.u);
 }
 const NOTPART = /slides?|homework|project|solution|errata|syllabus|exam|quiz|assignment|figures?\b|\bcode\b|cover|poster|flyer|\bcv\b|review|advert|order|licen[cs]e|instructor|whole book|full book|complete book|entire/i;
+const NUMW = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
+const digits = (t) => String(t).replace(/(chapter|ch|part|lecture)([\s_-]+)([a-z]+)/gi, (m, a, b, w) => { const n = NUMW.indexOf(w.toLowerCase()); return n > 0 ? a + b + n : m; });
+const fileOf = (u) => decodeURIComponent(u.split("/").pop().split("?")[0].replace(/%(?![0-9a-f]{2})/gi, "%25"));
 /** A book its author published as one PDF per chapter: the chapter files in reading order (empty when the page isn't that). */
 export function chapterLinks(html, base) {
-  const doc = new DOMParser().parseFromString(html, "text/html"), out = [], seen = new Set();
+  const doc = new DOMParser().parseFromString(html, "text/html"), out = [], seen = new Map();
   let i = 0;
   for (const a of doc.querySelectorAll("a[href]")) {
     let u; try { u = new URL(a.getAttribute("href"), base); } catch (e) { continue; }
     if (!/^https?:$/.test(u.protocol) || !(/\.pdf$/i.test(u.pathname) || /[?&]type=pdf|format=pdf/i.test(u.search))) continue;
     u.hash = ""; const file = decodeURIComponent(u.pathname.split("/").pop().replace(/%(?![0-9a-f]{2})/gi, "%25")), text = (a.textContent || "").replace(/\s+/g, " ").trim();
-    if (seen.has(u.href) || NOTPART.test(text + " " + file.replace(/[_-]/g, " "))) continue;
-    seen.add(u.href);
+    const old = seen.get(u.href); if (old && !old.own && /^(?:chapter|part|lecture|appendix)\b/i.test(text)) { old.t = text; old.own = true; }
+    if (old || NOTPART.test(text + " " + file.replace(/[_-]/g, " "))) continue;
     const box = a.closest("td, li, p, tr, div"), near = box ? (box.textContent || "").replace(/\s+/g, " ").trim() : "";
-    const num = (t) => { const m = /^(?:chapter|ch\.?|part|lecture|section)?\s*(\d{1,3})\b(?!\s*(?:mb|kb|pages))/i.exec(t); return m ? +m[1] : null; };
-    let n = num(text); if (n == null) n = num(near); if (n == null) { const m = /(?:^|ch(?:apter|ap)?[_\- ]?|[_\- ])0*(\d{1,2})(?=[_\-. ]|$)/i.exec(file.replace(/\.pdf$/i, "")); n = m ? +m[1] : null; }
-    out.push({ u: u.href, t: text && !/^(?:pdf|download|link|here|\[?pdf\]?)$/i.test(text) ? text : near.slice(0, 90) || file, n, i: i++, h: u.hostname });
+    const num = (t) => { const m = /^\W*(?:chapter|ch\.?|part|lecture|section)?\s*(\d{1,3})\b(?!\s*(?:mb|kb|pages))/i.exec(digits(t)); return m ? +m[1] : null; };
+    let n = num(text); if (n == null) n = num(near); if (n == null) { const m = /(?:^|ch(?:apter|ap)?[_\- ]?|[_\- ])0*(\d{1,2})(?=[_\-. ]|$)/i.exec(digits(file.replace(/\.pdf$/i, ""))); n = m ? +m[1] : null; }
+    const named = /^[\p{L}\p{N}]/u.test(text) && !/^(?:pdf|download|link|here|\[?pdf\]?)$/i.test(text); seen.set(u.href, out[out.length] = { u: u.href, own: named, t: named ? text : near.slice(0, 90) || file, n, i: i++, h: u.hostname });
   }
   // the files of one book sit on one host
   const by = {}; for (const x of out) (by[x.h] = by[x.h] || []).push(x);
   let L = Object.values(by).sort((a, b) => b.length - a.length)[0] || [];
   if (L.length < 4) return [];
   // when the chapters share one naming ("BookCh1", "BookCh2"…), the page's other files (papers, handouts) are not the book
-  const fam = {}; for (const x of L) { const f = decodeURIComponent(x.u.split("/").pop().split("?")[0].replace(/%(?![0-9a-f]{2})/gi, "%25")).replace(/\.pdf$/i, "").replace(/\[[^\]]*\]/g, ""), d = f.match(/\d+/g); if (d) (fam[f.replace(/\d+/g, "#").toLowerCase()] = fam[f.replace(/\d+/g, "#").toLowerCase()] || []).push({ x, d: +d[d.length - 1] }); }
-  const F = Object.values(fam).sort((p, q) => q.length - p.length)[0];
-  if (F && F.length >= 5) { const v = F.map((o) => o.d); if (new Set(v).size === v.length && Math.max(...v) - Math.min(...v) < v.length + 3) return F.sort((p, q) => p.d - q.d).map((o) => ({ u: o.x.u, t: o.x.t.slice(0, 100) })); }
+  const fam = {}; for (const x of L) { const f = digits(fileOf(x.u)).replace(/\.pdf$/i, "").replace(/\[[^\]]*\]/g, ""), d = f.match(/\d+/g), k = f.toLowerCase().replace(/\d+/g, "").replace(/[\s_-]+/g, "-"); x.k = k; if (d) (fam[k] = fam[k] || []).push({ x, d: +d[d.length - 1] }); }
+  const F = Object.entries(fam).sort((p, q) => q[1].length - p[1].length)[0];
+  if (F && F[1].length >= 5) {
+    const v = F[1].map((o) => o.d), stem = F[0].replace(/-?ch(?:apter|ap)?-?$/, "");
+    if (new Set(v).size === v.length && Math.max(...v) - Math.min(...v) < v.length + 3) {
+      const tail = stem.length >= 12 ? L.filter((x) => x.k !== F[0] && x.k.startsWith(stem) && /appendi|glossary|index|references|bibliograph/.test(x.k)) : [];
+      return [...F[1].sort((p, q) => p.d - q.d).map((o) => o.x), ...tail].map((x) => ({ u: x.u, t: x.t.slice(0, 100) }));
+    }
+  }
   const nums = L.filter((x) => x.n != null), firstN = L.findIndex((x) => x.n != null);
   if (nums.length >= L.length * 0.6 && new Set(nums.map((x) => x.n)).size >= nums.length * 0.7) {
     const back = /appendi|index|bibliograph|references|glossary|afterword/i;

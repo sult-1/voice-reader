@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const W = await import("./web.js" + Q);
-export const VERSION = "2.8", NEED_CORE = "1.1";
+export const VERSION = "2.9", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", tab: "new", books: [], run: null, alt: { books: [], run: null }, joined: [] }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -375,17 +375,17 @@ async function joinOne(x, dir) {
   return { ...r, bytes: null, name: await J.saveTo(dir, (x.n ? x.n + " " : "") + x.title, r.bytes) };
 }
 $("goJoin").onclick = async () => {
-  if (running) return; const rows = S.joins.split("\n").map((l) => { const u = /https?:\/\/\S+/.exec(l), n = /^\s*(\d{1,4})\b/.exec(l); return u && { url: u[0], n: n ? +n[1] : null, title: u[0] }; }).filter(Boolean);
+  if (running) return; const rows = S.joins.split("\n").map((l) => { const u = l.match(/https?:\/\/[^\s،,]+/g), n = /^\s*(\d{1,4})\b/.exec(l), e = n && entries().find((x) => x.n === +n[1]); return u && { url: u[0], files: u.length > 1 || /\.pdf(?:$|\?)|\/pdf$/i.test(u[0]) ? u : null, n: n ? +n[1] : null, title: e ? e.t : u[0], named: !!e }; }).filter(Boolean);
   if (!rows.length) return say("الصق رابط صفحة كتاب واحد على الأقل.");
   if (!(await allowedNow())) return;
   let dir; try { dir = await needDir(); } catch (e) { return say("اختر مجلد الحفظ أول."); }
   running = true; fresh(); S.joined = rows; lock(); paintJoined(); let next = C.lastNumber(S.list);
   for (const x of rows) {   // first every book's own place, with its number and its chapters
-    if (stopped) break; x.now = "أقرأ صفحته"; paintJoined(); say("أقرأ صفحات الكتب");
+    if (stopped) break; if (x.files) { x.parts = x.files.map((u, i) => ({ u, t: x.files.length > 1 ? "Part " + (i + 1) : x.title })); if (!x.n) x.n = ++next; continue; } x.now = "أقرأ صفحته"; paintJoined(); say("أقرأ صفحات الكتب");
     try {
       const p = await J.lookAt(x.url, get);
       if (p.err) x.err = p.err;
-      else { x.title = p.title; x.url = p.url; if (!x.n) x.n = numberOf(p.title) || ++next; if (p.parts.length < 4) { x.err = "ما فيه فصول PDF في هالصفحة، الكتاب صفحات ويب."; x.web = true; } else x.parts = p.parts; }
+      else { if (!x.named) x.title = p.title; x.url = p.url; if (!x.n) x.n = numberOf(p.title) || ++next; if (p.parts.length < 4) { x.err = "ما فيه فصول PDF في هالصفحة، الكتاب صفحات ويب."; x.web = true; } else x.parts = p.parts; }
     } catch (e) { x.err = "ما ضبط: " + e.message; }
     x.now = ""; paintJoined();
   }
@@ -401,7 +401,7 @@ async function webBook(x) {
   if (running) return; running = true; fresh(); lock();
   try {
     say("أقرأ فهرس الكتاب"); const r = await get(x.url, { timeout: 60000 }); if (r.status !== 200 || !r.buf) throw new Error("الصفحة ما انفتحت");
-    const pages = W.pagesOf(C.decode(r.buf, r.headers), r.url || x.url); if (pages.length < 3) throw new Error("ما لقيت فهرس لصفحات الكتاب");
+    const pages = W.pagesOf(C.decode(r.buf, r.headers), r.url || x.url); const whole = pages.length < 3 && r.buf.byteLength > 3e5; if (whole) pages.splice(0, 9, { u: r.url || x.url, t: x.title }); if (!whole && pages.length < 3) throw new Error("ما لقيت فهرس لصفحات الكتاب");
     const g = await W.gather(pages.slice(0, 600), get, (i, n, t) => { say(`أجمع «${x.title}»: صفحة ${i} من ${n} (${t})`); setBar(i / n); }, () => stopped);
     if (g) { x.err = `جمعت ${g.got} صفحة ويب` + (g.missing.length ? `، وما انفتحت ${g.missing.length}` : "") + ". في نافذة الطباعة اختر Save as PDF."; paintJoined(); say(x.err); await W.show((x.n ? x.n + " " : "") + x.title, g.box); } else say("وقفت.");
   } catch (e) { say("ما ضبط: " + e.message); }

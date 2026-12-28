@@ -14,7 +14,12 @@ export async function lookAt(url, get) {
   if (isPdf(r.buf)) return { err: "هذا الرابط ملف PDF جاهز، ما يحتاج دمج" };
   const html = decode(r.buf, r.headers), doc = new DOMParser().parseFromString(html, "text/html");
   const h = doc.querySelector("h1"); const t = (doc.querySelector("meta[property='og:title']") || {}).content || (h && h.textContent.trim()) || doc.title || "كتاب";
-  return { url: r.url || url, title: t.replace(/\s+/g, " ").trim().slice(0, 120), parts: chapterLinks(html, r.url || url), text: pageText(html).slice(0, 4000) };
+  const base = r.url || url; let parts = chapterLinks(html, base);
+  if (parts.length < 4) {   // many books keep their chapter files one page further: "PDF chapters", "Download"
+    const next = [...new Map([...doc.querySelectorAll("a[href]")].map((a) => { try { const u = new URL(a.getAttribute("href"), base); u.hash = ""; return [u.href, { u, t: a.textContent || "" }]; } catch (e) { return ["", null]; } })).values()].filter((x) => x && x.u.origin === new URL(base).origin && x.u.href !== base && !/\.\w{3,4}$/.test(x.u.pathname) && /\bpdfs?\b|chapters|download|read (?:the book|online)/i.test(x.t + " " + x.u.pathname)).slice(0, 4);
+    for (const x of next) { const q = await open(x.u.href, get); if (q.status === 200 && q.buf && !isPdf(q.buf)) { const p = chapterLinks(decode(q.buf, q.headers), q.url || x.u.href); if (p.length > parts.length) parts = p; } if (parts.length >= 4) break; }
+  }
+  return { url: base, title: t.replace(/\s+/g, " ").trim().slice(0, 120), parts, text: pageText(html).slice(0, 4000) };
 }
 /** parts: [{u,t}] -> {bytes, pages, missing:[…]} */
 export async function merge(parts, title, author, get, onStep, stopped) {
