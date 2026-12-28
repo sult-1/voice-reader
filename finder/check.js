@@ -193,14 +193,16 @@ export async function checkBook(b, deps, opt) {
     if ((r.status === 200 || r.status === 206) && r.buf && !isPdf(r.buf)) { const text = pageText(decode(r.buf, r.headers)); if (titleIn(b.t, text) >= 0.7) page = { u: r.url, text, au: authorIn(b.a, text) }; }
   }
    f.page = page && page.u;
+  const parts = page && page.html ? chapterLinks(page.html, page.u) : [];
+  // one chapter of a book that comes as chapter files isn't the book, however long it is
+  if (pdf && parts.length >= 5 && (parts.some((p) => p.u === pdf.link) || /ch(?:apter|ap)?[_\- ]?\d/i.test(pdf.link))) pdf = null;
   if (!pdf) {
-    const parts = page && page.html ? chapterLinks(page.html, page.u) : [];
     if (parts.length >= 5) { f.parts = parts; f.pages = null; return finish(null); }
-    if (best && best.good && best.pages < opt.minPages) return no(`الملف المجاني ${best.pages} صفحة بس، يعني فصل أو عينة`);
     // some publishers' sites (Springer, OAPEN) turn a tool away; the scientific index still records the whole book as free from its publisher
     if (cat.whole && cat.year >= opt.minYear && (!opened || dead)) { f.year = cat.year; f.yearFrom = "من الفهرس العلمي"; f.page = (page && page.u) || (cat.pages || [])[0] || (cat.pdfs || [])[0] || b.u; f.pdf = (cat.pdfs || [])[0] || null; f.unread = true; f.how = ["الفهرس العلمي مسجله كتاب كامل ومجاني من ناشره"]; return { state: "ok", why: "", f }; }
     if (!opened) { f.page = b.u; return dead ? (cat.seen ? hand("الكتاب موجود في الفهارس، بس موقعه ما فتح للأداة") : maybe("صفحته ما انفتحت للأداة")) : no("ما له رابط شغال"); }
     if (page && (LICENCE.test(page.text) || cat.oa || kind(page.u) === "open")) { f.pages = null; return finish("مجاني من صفحته، بس ما لقيت له ملف PDF"); }
+    if (best && best.good && best.pages < opt.minPages) return no(`الملف المجاني ${best.pages} صفحة بس، يعني فصل أو عينة`);
     if (page) return no("صفحته موجودة، بس ما فيها نسخة PDF مجانية كاملة");
     return no(best ? "الملف اللي في الرابط مو نفس الكتاب" : "الرابط ما يوصل لصفحة الكتاب");
   }
