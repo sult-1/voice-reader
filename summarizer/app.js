@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261228a";
-import { marked } from "./vendor/marked.esm.js?v=20261228a";
-import * as core from "./core.js?v=20261228a";
-import { readBook } from "./pdftext.js?v=20261228a";
-import { findFigures } from "./figures.js?v=20261228a";
-import { buildPdf } from "./pdfbuild.js?v=20261228a";
-import { svgToPng } from "./mathsvg.js?v=20261228a";
-import * as tts from "./tts.js?v=20261228a";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261228a";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261228b";
+import { marked } from "./vendor/marked.esm.js?v=20261228b";
+import * as core from "./core.js?v=20261228b";
+import { readBook } from "./pdftext.js?v=20261228b";
+import { findFigures } from "./figures.js?v=20261228b";
+import { buildPdf } from "./pdfbuild.js?v=20261228b";
+import { svgToPng } from "./mathsvg.js?v=20261228b";
+import * as tts from "./tts.js?v=20261228b";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261228b";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261228a";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261228b";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -162,7 +162,6 @@ async function pickFolder() {
 }
 $("pickFolder").onclick = pickFolder;
 $("changeFolder").onclick = pickFolder;
-$("allowReady").onclick = async () => { const h = await readyHome().catch(() => null); if (h) await h.requestPermission({ mode: "readwrite" }).catch(() => {}); await readyBooks(true); poke(); paintSoon(); };
 $("allowFolder").onclick = async () => { await root.requestPermission({ mode: "readwrite" }); if ((await paintFolder()) === "ok" && factoryOn) startLanes(); };
 
 // ----------------------------------------------------------------- log --
@@ -174,37 +173,22 @@ const stemOf = (name) => name.replace(/\.pdf$/i, "");
 const numOf = (name) => { const m = /^\s*(\d+)/.exec(name); return m ? +m[1] : Infinity; };
 const titleOf = (stem) => stem.replace(/^\s*\d+[\s._-]*/, "").replace(/_/g, " ").trim() || stem;
 
-// 3.15 (his ask, Dec 28): books also come from «الجاهز» in Drive, where the book finder puts every book that
-// it opened and found whole. The finder keeps that folder's handle in its own store (same site); here it is
-// only read. When the Drive disk isn't open its books wait, and the ones in «الكتب» go on.
+// 3.15 (his ask, Dec 28): books also come from «الجاهز», where the book finder puts every book that it opened
+// and found whole. 3.16: that folder is in this same folder on the computer (he no longer has the Drive disk).
 const READY = "الجاهز";
 let readyList = { t: 0, st: "none", m: new Map() }, readyJob = null;
-async function readyHome() {
-  if (!TEST && !(await indexedDB.databases()).some((d) => d.name === "bookfinder")) return null;
-  const db = await new Promise((ok, no) => { const r = indexedDB.open("bookfinder"); r.onupgradeneeded = () => { r.transaction.abort(); }; r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
-  try { return await new Promise((ok) => { const q = db.transaction("kv").objectStore("kv").get(TEST ? "home-test" : "home"); q.onsuccess = () => ok(q.result || null); q.onerror = () => ok(null); }); } finally { db.close(); }
-}
-/** name -> file handle, looked up again every 30 seconds (a Drive folder answers slower than a local one). */
+/** name -> file handle, looked up again every 10 seconds. */
 function readyBooks(now) {
-  if (!now && Date.now() - readyList.t < 30000) return Promise.resolve(readyList.m);
+  if (!now && Date.now() - readyList.t < 10000) return Promise.resolve(readyList.m);
   return readyJob || (readyJob = (async () => {
     let st = "none"; const m = new Map();
-    try {
-      const home = await readyHome();
-      if (home) {
-        st = TEST ? "granted" : await home.queryPermission({ mode: "read" });
-        if (st !== "granted" && !TEST && (await home.queryPermission({ mode: "readwrite" })) === "granted") st = "granted";
-        if (st === "granted") { st = "ok"; const d = await home.getDirectoryHandle(READY); for await (const [n, h] of d.entries()) if (h.kind === "file" && isBook(n)) m.set(n, h); } else st = "ask";
-      }
-    } catch (e) { st = "gone"; m.clear(); }
+    try { const d = await sub(root, READY, false); st = "ok"; for await (const [n, h] of d.entries()) if (h.kind === "file" && isBook(n)) m.set(n, h); } catch (e) { m.clear(); }
     readyList = { t: Date.now(), st, m }; paintReady(); return m;
   })().finally(() => { readyJob = null; }));
 }
 function paintReady() {
   const n = $("readyState"); if (!n) return; const { st, m } = readyList;
-  n.className = st === "ok" ? "ok" : "muted";
-  n.textContent = st === "ok" ? `«${READY}» في الدرايف ✓ فيه ${m.size} كتاب، والمصنع ياخذ منه بالرقم.` : st === "ask" ? `كروم يبي إذنك لمجلد «${READY}» في الدرايف مرة ثانية.` : st === "gone" ? `كتب «${READY}» تنتظر: قرص Google Drive ما هو مفتوح على الكمبيوتر. شغّل برنامج Google Drive.` : `مجلد «${READY}» في الدرايف ما انربط للحين. ينربط من صفحة باحث الكتب.`;
-  $("allowReady").classList.toggle("hide", st !== "ask"); $("goFinder").classList.toggle("hide", st !== "none");
+  n.className = st === "ok" ? "ok" : "muted"; n.textContent = st === "ok" ? `«${READY}» ✓ فيه ${m.size} كتاب من باحث الكتب، والمصنع ياخذ منه بالرقم.` : `كتب باحث الكتب توصل هنا في مجلد «${READY}».`;
 }
 
 /** The books in «الكتب» and «الجاهز» in number order, each with its saved state. */
@@ -277,9 +261,9 @@ async function suggestAhead() {
   if (suggesting || !root) return;
   suggesting = true;
   try {
-    let ahead = 0;   // books in Drive come down as they are read, so only the next two are looked at early
+    let ahead = 0;   // only the next few are looked at early
     for (const b of await queue()) {
-      if (b.s || (b.ready && ++ahead > 2)) continue;
+      if (b.s || (b.ready && ++ahead > 5)) continue;
       const have = (await kv("suggest").catch(() => null)) || {};
       if (have[b.stem]) continue;
       while (audioBusy && factoryOn) await sleep(60000);              // reading a whole book competes with the audio: wait for a gap between books
@@ -478,7 +462,7 @@ async function openPdf(data) {
   if (!(data instanceof Blob)) return pdfjs.getDocument({ ...PDF_OPTS, data }).promise;
   const T = new pdfjs.PDFDataRangeTransport(data.size, new Uint8Array(await data.slice(0, 1 << 20).arrayBuffer()));
   let bad = () => {}; const broken = new Promise((_, no) => { bad = no; }); broken.catch(() => {});
-  T.requestDataRange = async (a, z) => { for (let i = 0; ; i++) { try { return T.onDataRange(a, new Uint8Array(await data.slice(a, z).arrayBuffer())); } catch (e) { if (i > 4) return bad(new Error("ملف الكتاب في الدرايف ما انقرأ، تأكد إن برنامج Google Drive شغال")); await sleep(3000); } } };
+  T.requestDataRange = async (a, z) => { for (let i = 0; ; i++) { try { return T.onDataRange(a, new Uint8Array(await data.slice(a, z).arrayBuffer())); } catch (e) { if (i > 4) return bad(new Error("ملف الكتاب ما انقرأ من «الجاهز»")); await sleep(3000); } } };
   return Promise.race([pdfjs.getDocument({ ...PDF_OPTS, range: T, rangeChunkSize: 1 << 20, disableAutoFetch: true, disableStream: true }).promise, broken]);
 }
 async function bookData(name) {
@@ -858,7 +842,7 @@ async function paintDrive() {
     $("allowDrive").classList.remove("hide"); $("changeDrive").classList.remove("hide");
   } else if (s === "gone") {
     txt.className = "bad";
-    txt.textContent = `مجلد الدرايف اللي اخترته («${drive.name}») ما عاد ألقاه. اضغط «غيّر» واختر «${DRIVE_TOP}» من My Drive، والكتب تروح لـ«${FINAL}» داخله.`;
+    txt.textContent = `قرص Google Drive ما هو على هالكمبيوتر، فالملخصات الجديدة ما تنسخ للدرايف لحالها. تلقاها في «${FINAL}» داخل مجلد المصنع. لو ركّبت برنامج Google Drive مرة ثانية اضغط «غيّر» واختر «${DRIVE_TOP}».`;
     $("changeDrive").classList.remove("hide");
   } else if (s === "ok") {
     txt.className = "ok";
@@ -1012,7 +996,7 @@ async function geminiLane() {
       if (s.status === "gemini") { await nap(20000); continue; }   // the Gemini tab reports back
       if (s.status === "replies") await doing("pdf", build(stem));
     } catch (e) {
-      // the Drive disk closed in the middle: the book isn't bad, it waits until the disk is back
+      // its file was moved away in the middle: the book isn't bad, it waits until the file is back
       if (b.ready && !(await readyBooks(true)).has(b.name)) { console.warn(e); setLive(stem, null); paintSoon(); await nap(30000); continue; }
       await fail(stem, at, e);
     }

@@ -1,55 +1,44 @@
-// His books as files. In Drive, beside the list, there are two folders: «الجاهز» holds only books that
-// were opened and found whole, one PDF each with its number first, and the factory takes from it;
+// His books as files. In the factory's own folder on this computer («ملخص الكتب») there are two more folders:
+// «الجاهز» holds only books that were opened and found whole, one PDF each with its number first, and the factory takes from it;
 // «تحت الشغل» holds what still needs something, and any PDF he puts there himself is checked and
 // moves to «الجاهز» with its number. A number that already has a file is never fetched again.
 const Q = new URL(import.meta.url).search;
 const C = await import("./check.js" + Q), J = await import("./merge.js" + Q), W = await import("./web.js" + Q);
-export const TOP = "ملخص الكتب", FINAL = "الكتب النهائية", HOME = "البحث عن الكتب", READY = "الجاهز", WORK = "تحت الشغل", FACTORY = "الكتب";
-const TEST = /[?&]shelf=test\b/.test(location.search), KEY = TEST ? "home-test" : "home", RW = { mode: "readwrite" };
+export const TOP = "ملخص الكتب", FINAL = "الكتب النهائية", PARTS = "الأجزاء", READY = "الجاهز", WORK = "تحت الشغل", FACTORY = "الكتب";
+const TEST = /[?&]shelf=test\b/.test(location.search), RW = { mode: "readwrite" };
 const sub = (d, n, create = false) => d.getDirectoryHandle(n, { create });
 const has = async (d, n) => { try { return await sub(d, n); } catch (e) { return null; } };
 
 // ------------------------------------------------------------- folders --
-/** The factory's own folder on this computer (read only here, never written). */
+/** The factory's own folder on this computer. Same site, so the permission he gave the factory holds here too. */
 async function factoryRoot() {
   try {
     if (TEST) return await navigator.storage.getDirectory();
     if (!(await indexedDB.databases()).some((d) => d.name === "bsum")) return null;
     const db = await new Promise((ok, no) => { const r = indexedDB.open("bsum"); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
-    const h = await new Promise((ok) => { const q = db.transaction("kv").objectStore("kv").get("root"); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); }); db.close();
-    return h && (await h.queryPermission({ mode: "read" })) === "granted" ? h : null;
+    try { return await new Promise((ok) => { const q = db.transaction("kv").objectStore("kv").get("root"); q.onsuccess = () => ok(q.result || null); q.onerror = () => ok(null); }); } finally { db.close(); }
   } catch (e) { return null; }
 }
-/** From the folder he picked to «البحث عن الكتب», wherever above it he pointed. */
-async function homeOf(h) {
-  if (h.name === HOME) return h;
-  if (h.name === READY || h.name === WORK) throw new Error(`هذا «${h.name}» نفسه. اختر «${TOP}» اللي فوقه.`);
-  let top = h.name === TOP ? h : await has(h, TOP); if (!top) throw new Error(`اختر مجلد «${TOP}» من قرص Google Drive.`);
-  const home = await has(top, HOME); if (home) return home;
-  const mine = await factoryRoot();
-  if ((mine && !TEST && (await mine.isSameEntry(top))) || (await has(top, FACTORY)) || !(await has(top, FINAL))) throw new Error(`هذا «${TOP}» اللي على الكمبيوتر. المطلوب اللي بنفس الاسم داخل قرص Google Drive، وفيه «${HOME}».`);
-  return sub(top, HOME, true);
-}
-export async function pick() {
-  const h = TEST ? await sub(await navigator.storage.getDirectory(), TOP, true) : await showDirectoryPicker({ id: "bookshelf", mode: "readwrite" });
-  if (TEST) await sub(h, HOME, true);
-  const home = await homeOf(h); await sub(home, READY, true); await sub(home, WORK, true);
-  await J.kv(KEY, home); return where(false);
-}
-/** {st: "none" | "ask" | "gone" | "ok", ready, work} */
-export async function where(ask) {
-  const home = await J.kv(KEY).catch(() => null); if (!home) return { st: "none" };
-  if (!TEST) { let p = await home.queryPermission(RW); if (p !== "granted" && ask) p = await home.requestPermission(RW); if (p !== "granted") return { st: "ask" }; }
-  try { return { st: "ok", ready: await sub(home, READY, true), work: await sub(home, WORK, true) }; } catch (e) { return { st: "gone" }; }
+/** {st: "none" | "ask" | "gone" | "ok", root, ready, work}; `ask` may show Chrome's own question (after a click), `make` makes the two folders */
+export async function where(ask, make) {
+  const root = await factoryRoot(); if (!root) return { st: "none" };
+  if (!TEST) { let p = await root.queryPermission(RW); if (p !== "granted" && ask) p = await root.requestPermission(RW); if (p !== "granted") return { st: "ask" }; }
+  try { for await (const k of root.keys()) break; } catch (e) { return { st: "gone" }; }
+  return { st: "ok", root, ready: make ? await sub(root, READY, true) : await has(root, READY), work: make ? await sub(root, WORK, true) : await has(root, WORK) };
 }
 export const HUGE = 2500;   // the factory takes books by number, so one giant would hold up all that follow it
 const numOf = (n) => { const m = /^\s*(\d{1,4})/.exec(n); return m ? +m[1] : null; };
 async function files(d) { const out = []; if (!d) return out; try { for await (const [name, h] of d.entries()) if (h.kind === "file" && /\.pdf$/i.test(name) && !/ Short\.pdf$/i.test(name)) { const f = await h.getFile(); out.push({ name, n: numOf(name), h, size: f.size }); } } catch (e) { /* the disk went away */ } return out; }
-/** Every PDF there is: in «الجاهز», in «تحت الشغل», and in the factory's «الكتب». */
+/** Every PDF there is: in «الجاهز», in «تحت الشغل» and in the factory's «الكتب»; and the numbers whose summary is made. */
 export async function scan() {
-  const w = await where(false), root = await factoryRoot();
-  const [ready, work, factory] = await Promise.all([files(w.ready), files(w.work), files(root && await has(root, FACTORY))]);
-  return { ...w, files: { ready, work, factory }, sees: !!root };
+  const w = await where(false), root = w.root;
+  const [ready, work, factory] = await Promise.all([files(w.ready), files(w.work), files(root && await has(root, FACTORY))]), done = new Set();
+  if (root) {
+    const fin = await has(root, FINAL); if (fin) for await (const k of fin.keys()) if (/ Short\.pdf$/i.test(k) && numOf(k)) done.add(numOf(k));
+    // a summary he moved off the computer: the factory's own notes still say it was finished
+    const parts = await has(root, PARTS); if (parts) for await (const [k, h] of parts.entries()) { const n = numOf(k); if (h.kind !== "directory" || !n || done.has(n)) continue; try { const t = await (await (await h.getFileHandle("الحالة.json")).getFile()).text(); if (["built", "done"].includes(JSON.parse(t).status)) done.add(n); } catch (e) { /* no notes */ } }
+  }
+  return { ...w, files: { ready, work, factory }, done };
 }
 
 // ------------------------------------------------------------ one file --
@@ -118,7 +107,7 @@ export async function bring(e, src, dirs, deps) {
     file = new File([r.bytes], name, { type: "application/pdf" }); own = true; if (r.missing.length) gap = "ناقصه " + r.missing.join("، ");
   }
   say("أفتحه وأتأكد منه", 1);
-  const x = await check(file, e, deps.pdfjs, own); pages = x.pages || 0; const why = x.why || gap || (pages > HUGE ? `كامل، بس ضخم: ${pages.toLocaleString("en")} صفحة، يعني أيام في المصنع. اضغط الزر لو تبيه` : ""); if (stop()) return null;
+  const x = await check(file, e, deps.pdfjs, own); pages = x.pages || 0; const why = x.why || (deps.force ? "" : gap) || (!deps.force && pages > HUGE ? `كامل، بس ضخم: ${pages.toLocaleString("en")} صفحة، يعني أيام في المصنع. اضغط الزر لو تبيه` : ""); if (stop()) return null;
   say("أحفظه", 1); const size = await put(why ? dirs.work : dirs.ready, name, file); await gone(why ? dirs.ready : dirs.work, name);
   return { st: why ? "work" : "ready", name, pages, mb: Math.round(size / 1e5) / 10, why };
 }

@@ -7,10 +7,10 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const F = await import("./shelf.js" + Q);
-export const VERSION = "4.0", NEED_CORE = "1.1";
+export const VERSION = "4.1", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
-const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", src: {}, lib: {}, tab: "new", books: [], run: null, alt: { books: [], run: null } }, JSON.parse(localStorage.getItem(KEY) || "{}"));
+const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", src: {}, lib: {}, auto: false, tab: "new", books: [], run: null, alt: { books: [], run: null } }, JSON.parse(localStorage.getItem(KEY) || "{}"));
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* full */ } };
 const vnum = (v) => String(v || 0).split(".").reduce((a, x, i) => a + +x * [1e6, 1e3, 1][i], 0);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -371,13 +371,15 @@ $("stop").onclick = () => { stopped = true; halt(); for (const [, f] of wait) f(
 // ----------------------------------------------------------------- files --
 const authorsOf = (l) => (l.split(/\s+[—–]\s+/)[1] || "").split(/\s*[,،]\s*/).filter(Boolean);
 const books = () => { const m = new Map(); for (const e of entries()) if (!m.has(e.n)) m.set(e.n, { n: e.n, t: e.t, a: authorsOf(e.l) }); return [...m.values()].sort((x, y) => x.n - y.n); };
+const AHEAD = 5, LOW = 2;   // books come a few at a time so his disk doesn't fill: up to five wait for the factory, and more come when two are left
 /** Where each numbered book stands now, read from the folders themselves. */
 async function account() {
   const s = await F.scan(), by = (l) => { const m = new Map(); for (const f of l) if (f.n && !m.has(f.n)) m.set(f.n, f); return m; }, R1 = by(s.files.ready), F1 = by(s.files.factory), W1 = by(s.files.work);
   const rows = books().map((e) => {
-    const l = S.lib[e.n] || {}, src = S.src[e.n] || {}, f = R1.get(e.n) || F1.get(e.n) || W1.get(e.n);
-    const st = R1.has(e.n) ? "ready" : F1.has(e.n) ? "factory" : W1.has(e.n) ? "work" : "miss";
-    return { ...e, st, file: f, pages: l.pages, why: st === "work" ? l.why || "ينتظر الفحص" : st === "miss" ? (l.st === "miss" && l.why && l.why + (src.page && /موقعه|ملفه ميت|يفتح صفحة/.test(l.why) ? `. نزّله من صفحته وحطه في «${F.WORK}»` : "")) || src.none || (src.files || src.web ? "ملفه معروف، ينزل لما تضغط «اجمع»" : "ما دوّرت ملفه للحين") : "", page: src.page || (src.files && src.files.length === 1 ? src.files[0].u : ""), none: !!src.none };
+    const l = S.lib[e.n] || {}, src = S.src[e.n] || {}, done = s.done && s.done.has(e.n), f = R1.get(e.n) || F1.get(e.n) || W1.get(e.n);
+    const st = done ? "done" : R1.has(e.n) || F1.has(e.n) ? "ready" : W1.has(e.n) ? "work" : "miss", tried = l.st === "miss" && !!l.why;
+    const why = st === "work" ? l.why || "ينتظر الفحص" : st !== "miss" ? "" : tried ? l.why + (src.page && /موقعه|ملفه ميت|يفتح صفحة/.test(l.why) ? `. نزّله من صفحته وحطه في «${F.WORK}»` : "") : src.none || src.hold || (src.files || src.web ? "ينزل لما يجي دوره" : "ما دوّرت ملفه للحين");
+    return { ...e, st, file: f, pages: l.pages, why, page: src.page || (src.files && src.files.length === 1 ? src.files[0].u : ""), none: !!src.none, hold: st === "miss" && !!src.hold, tried, next: st === "miss" && !tried && !src.none && !src.hold };
   });
   return { ...s, rows, stray: s.files.work.filter((f) => !f.n) };
 }
@@ -385,62 +387,75 @@ const mb = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + " قيقا" : Math.max(1, M
 let painted = 0;
 async function paintFiles() {
   const turn = ++painted, a = await account(); if (turn !== painted) return a; const st = a.st, box = (id, n) => $(id).classList.toggle("hide", !n);
-  $("where").className = st === "ok" ? "ok" : st === "gone" ? "bad" : "muted";
-  $("where").textContent = st === "ok" ? `الدرايف ✓ الجاهز ينحفظ في «${F.HOME}/${F.READY}»، والناقص في «${F.HOME}/${F.WORK}».` : st === "ask" ? "كروم يبي إذنك لمجلد الدرايف مرة ثانية." : st === "gone" ? "قرص Google Drive ما هو مفتوح على الكمبيوتر. شغّل برنامج Google Drive وارجع هنا." : `اختر مجلد «${F.TOP}» من قرص Google Drive، مرة وحدة بس.`;
-  $("dir").textContent = st === "ok" || st === "gone" ? "غيّر المجلد" : st === "ask" ? "اسمح بالمجلد" : "اختر المجلد";
-  const L = (k) => a.rows.filter((r) => r.st === k), ready = L("ready"), fac = L("factory"), work = L("work"), miss = L("miss");
-  $("count").textContent = `عندك ملف ${ready.length + fac.length} من ${a.rows.length} كتاب` + (ready.length ? `، منها ${ready.length} في «${F.READY}» (${mb(ready.reduce((x, r) => x + r.file.size, 0))})` : "") + (fac.length ? `، و${fac.length} في مجلد المصنع` : "") + ".";
-  const row = (r) => { const d = el("div", "book"), w = el("div", "row"); d.append(el("b", "", r.n + ". "), el("b", "en", r.t)); if (r.why) d.append(el("div", "facts " + (r.st === "miss" && !r.none ? "bad" : "warn"), r.why)); else d.append(el("div", "facts", [r.pages && r.pages + " صفحة", mb(r.file.size)].filter(Boolean).join("، ")));
-    if (r.st === "miss" && r.page) { const x = el("a", "", "صفحة الكتاب"); x.href = r.page; x.target = "_blank"; x.rel = "noopener noreferrer"; w.append(x); }
-    if (r.st === "work") { const x = el("button", "", "تمام كذا، انقله للجاهز"); x.disabled = running; x.onclick = async () => { x.disabled = true; try { await F.accept(a, r.file); S.lib[r.n] = { ...(S.lib[r.n] || {}), st: "ready", why: "" }; save(); } catch (e) { say("ما انتقل: " + e.message); } paintFiles(); }; w.append(x); }
+  $("where").className = st === "ok" ? "ok" : st === "ask" ? "muted" : "bad";
+  $("where").textContent = st === "ok" ? `مجلد «${F.TOP}» على الكمبيوتر ✓ الكامل ينحفظ في «${F.READY}»، والناقص في «${F.WORK}».` : st === "ask" ? "كروم يبي إذنك لمجلد المصنع مرة ثانية. اختر «السماح في كل زيارة»." : st === "gone" ? "مجلد المصنع ما ألقاه على الكمبيوتر." : "افتح المصنع في نفس المتصفح واختر مجلده أول.";
+  $("dir").classList.toggle("hide", st !== "ask");
+  const L = (k) => a.rows.filter((r) => r.st === k), ready = L("ready"), fin = L("done"), work = L("work"), miss = L("miss"), next = miss.filter((r) => r.next), need = miss.filter((r) => !r.next);
+  $("count").textContent = st !== "ok" ? "" : `${fin.length} من ${a.rows.length} تلخصت، و${ready.length} جاهزة تنتظر المصنع، و${next.length} تنزل لحالها بالدور، و${need.length + work.length} تحتاج منك شي.`;
+  $("goFiles").textContent = S.auto && !running ? "وقّف الجمع" : "اجمع الكتب"; $("autoSaid").textContent = S.auto && !running ? `الجمع شغال: كل ما بقى ${LOW} ينتظرون المصنع أنزّل غيرهم، لين ${AHEAD}. خل هالصفحة مفتوحة.` : "";
+  const row = (r) => { const d = el("div", "book"), w = el("div", "row"); d.append(el("b", "", r.n + ". "), el("b", "en", r.t)); if (r.why) d.append(el("div", "facts " + (r.next ? "" : r.tried ? "bad" : "warn"), r.why)); else if (r.file) d.append(el("div", "facts", [r.pages && r.pages + " صفحة", mb(r.file.size)].filter(Boolean).join("، ")));
+    if (r.st === "miss" && r.page && !r.next) { const x = el("a", "", "صفحة الكتاب"); x.href = r.page; x.target = "_blank"; x.rel = "noopener noreferrer"; w.append(x); }
+    if (r.hold) { const x = el("button", "", "أبيه كذا، نزّله"); x.disabled = running || !link || !S.allow2; x.onclick = () => collect({ only: [r.n], force: true }); w.append(x); }
+    if (r.st === "work") { const x = el("button", "", "تمام كذا، انقله للجاهز"); x.disabled = running; x.onclick = async () => { x.disabled = true; try { await F.accept(await F.where(true, true), r.file); S.lib[r.n] = { ...(S.lib[r.n] || {}), st: "ready", why: "" }; save(); } catch (e) { say("ما انتقل: " + e.message); } paintFiles(); }; w.append(x); }
     if (w.childNodes.length) d.append(w); return d; };
-  $("missN").textContent = `(${miss.length})`; $("missL").replaceChildren(...miss.map(row)); box("missBox", miss.length);
-  $("workN").textContent = `(${work.length + a.stray.length})`; $("workL").replaceChildren(...work.map(row), ...a.stray.map((f) => { const d = el("div", "book"); d.append(el("b", "", f.name), el("div", "facts warn", "ما عرفت أي كتاب هو. اكتب رقمه في أول اسمه")); return d; })); box("workBox", work.length + a.stray.length);
+  $("missN").textContent = `(${need.length})`; $("missL").replaceChildren(...need.map(row)); box("missBox", need.length);
+  $("workN").textContent = `(${work.length + a.stray.length})`; $("workL").replaceChildren(...work.map(row), ...a.stray.map((f) => { const d = el("div", "book"); d.append(el("b", "", f.name), el("div", "facts warn", (Object.values(S.lib).find((l) => l.name === f.name) || {}).why || "ينفحص لما تضغط «اجمع». لو عرفت رقمه اكتبه في أول اسمه")); return d; })); box("workBox", work.length + a.stray.length);
   $("readyN").textContent = `(${ready.length})`; $("readyL").replaceChildren(...ready.map(row)); box("readyBox", ready.length);
-  $("facN").textContent = `(${fac.length})`; $("facL").replaceChildren(...fac.map(row)); box("facBox", fac.length);
+  $("nextN").textContent = `(${next.length})`; $("nextL").replaceChildren(...next.map(row)); box("nextBox", next.length);
+  $("facN").textContent = `(${fin.length})`; $("facL").replaceChildren(...fin.map(row)); box("facBox", fin.length);
   return a;
 }
-/** His folders, asking him only when there is no other way (it must follow a click). */
+/** The factory's folder; Chrome asks him only when its permission has lapsed (that must follow a click). */
 async function dirs() {
-  let w = await F.where(true); if (w.st === "none" || w.st === "ask") w = await F.pick();
-  if (w.st === "gone") throw new Error("قرص Google Drive ما هو مفتوح على الكمبيوتر. شغّل برنامج Google Drive وجرّب مرة ثانية"); return w;
+  const w = await F.where(true, true); if (w.st === "ok") return w;
+  throw new Error(w.st === "none" ? "افتح المصنع في نفس المتصفح واختر مجلده أول" : w.st === "ask" ? "ما انسمح لي بمجلد المصنع" : "مجلد المصنع ما ألقاه على الكمبيوتر");
 }
-$("dir").onclick = async () => { try { if ((await F.where(true)).st === "ask" || $("dir").textContent !== "اسمح بالمجلد") await F.pick(); say(""); } catch (e) { if (e.name !== "AbortError") say(e.message); } paintFiles(); };
+$("dir").onclick = async () => { try { await dirs(); say(""); } catch (e) { say(e.message); } paintFiles(); };
 /** No address kept for this book: the catalogues and its own page are asked for one. */
 async function findSource(e) {
   const old = S.src[e.n] || {}, r = await C.checkBook({ t: e.t, a: e.a.length ? e.a : ["?"], u: old.page || "", d: "", p: "" }, { get, json, openPdf }, { minYear: 1900, minPages: 60, list: "" });
   const f = r.f || {}; if (r.state === "ok" && (f.parts || f.pdf)) return { files: f.parts || [{ u: f.pdf, t: e.t }], page: f.page || old.page }; return { page: f.page || old.page, why: r.why || "ما لقيت له ملف مجاني" };
 }
-/** Fetches every book that has no file; `only` limits it to some numbers. */
-async function collect(only) {
-  if (running) return; let w; try { w = await dirs(); } catch (e) { say(e.name === "AbortError" ? "ما اخترت المجلد." : e.message); return paintFiles(); }
+/**
+ * Fetches the next books, by number, until AHEAD of them wait for the factory.
+ * only: just these numbers, whatever waits; force: a book he wants although it is a giant or lacks a part;
+ * retry: the ones whose site refused last time are asked once more; quiet: started by the page itself
+ */
+async function collect({ only, force, retry, quiet } = {}) {
+  if (running) return; let w; try { w = quiet ? await F.where(false, true) : await dirs(); if (w.st !== "ok") return; } catch (e) { say(e.message); return paintFiles(); }
   if (!(await allowedNow())) return;
-  running = true; fresh(); lock(); showWork(true); const stop = () => stopped; let done = 0, total = 0, tag = "";
+  running = true; fresh(); lock(); showWork(true); const stop = () => stopped; let done = 0, got = 0, put = 0, total = 0, tag = "";
   const step = (t, share) => { say(tag + t); if (total) setBar((done + Math.min(1, share || 0)) / total); };
   try {
     const list = books(), known = Object.entries(S.lib).map(([n, l]) => ({ n: +n, ...l }));
-    const moved = await F.sort(w, list, known, { pdfjs: await reader(), say: step, stop }), put = moved.filter((r) => r.st === "ready").length; for (const r of moved) if (r.n) S.lib[r.n] = { ...r, at: Date.now() };
-    save(); const a = await paintFiles(), todo = a.rows.filter((r) => (only ? only.includes(r.n) : r.st === "miss") && !(S.src[r.n] || {}).none && r.st !== "ready" && r.st !== "factory").sort((x, y) => !!(S.src[x.n] || {}).web - !!(S.src[y.n] || {}).web || x.n - y.n); total = todo.length;   // whole sites take longest, so they come last
+    for (const r of await F.sort(w, list, known, { pdfjs: await reader(), say: step, stop })) if (r.n) { S.lib[r.n] = { ...r, at: Date.now() }; if (r.st === "ready") put++; }
+    save(); const a = await paintFiles(), waiting = a.rows.filter((r) => r.st === "ready").length, src = (n) => S.src[n] || {};
+    const todo = a.rows.filter((r) => r.st === "miss" && (only ? only.includes(r.n) : !r.hold && !r.none && (!r.tried || retry))).sort((x, y) => !!src(x.n).web - !!src(y.n).web || x.n - y.n);   // whole sites take longest, so they come last
+    const room = only ? todo.length : Math.max(0, AHEAD - waiting); total = Math.min(room, todo.length);
     for (const e of todo) {
-      if (stopped) break; tag = `${e.n}. ${e.t} (${done + 1} من ${total}): `; let r = null;
+      if (stopped || got >= room) break; tag = `${e.n}. ${e.t}: `; let r = null;
       try {
-        let src = S.src[e.n]; if (!src || !(src.files || src.web)) { step("أدوّر ملفه", 0); src = await Promise.race([halted.then(() => null), findSource(e)]); if (stopped) break; if (src.files) S.src[e.n] = src; }
-        r = src.files || src.web ? await F.bring(e, src, w, { get, pdfjs: await reader(), say: step, stop }) : { st: "miss", why: src.why };
-      } catch (x) { r = { st: "miss", why: x.message }; if (/مساحة|أكتب في المجلد/.test(x.message)) { S.lib[e.n] = { ...r, at: Date.now() }; save(); throw x; } }
-      if (!r) break; S.lib[e.n] = { ...r, size: r.name ? undefined : 0, at: Date.now() };
+        let s = src(e.n); if (!(s.files || s.web)) { step("أدوّر ملفه", 0); s = await Promise.race([halted.then(() => null), findSource(e)]); if (stopped) break; if (s.files) S.src[e.n] = s; }
+        r = s.files || s.web ? await F.bring(e, s, w, { get, pdfjs: await reader(), say: step, stop, force }) : { st: "miss", why: s.why };
+      } catch (x) { r = { st: "miss", why: x.message }; if (/مساحة|أكتب في المجلد/.test(x.message)) throw x; }
+      if (!r) break; S.lib[e.n] = { ...r, at: Date.now() };
       if (r.st === "work") { const f = (await F.scan()).files.work.find((x) => x.name === r.name); if (f) S.lib[e.n].size = f.size; }
-      done++; save(); await paintFiles();
+      if (r.st === "ready") { got++; done++; } save(); await paintFiles();
     }
-    const L = todo.map((e) => S.lib[e.n]).filter(Boolean), got = L.filter((x) => x.st === "ready").length;
-    say(stopped ? `وقفت بعد ${done} من ${total}. اضغط «اجمع» وتكمل من مكانها.` : (put ? `نقلت ${put} من «${F.WORK}» للجاهز. ` : "") + (total ? `خلصت: ${got} من ${total} صارت في «${F.READY}».` : "ما بقى كتاب أعرف مصدره وما نزلته."));
-  } catch (e) { say("وقف الجمع: " + e.message); }
+    const b = await account(), left = b.rows.filter((r) => r.next).length, wait1 = b.rows.filter((r) => r.st === "ready").length;
+    if (stopped) S.auto = false;
+    say(stopped ? "وقفت. اضغط «اجمع الكتب» وتكمل من مكانها." : (put ? `نقلت ${put} من «${F.WORK}» للجاهز. ` : "") + (got ? `نزّلت ${got}. ` : "") + (left ? `${wait1} تنتظر المصنع، وأنزّل الباقي لما يخلصون.` : "كل كتاب أقدر أنزّله صار عندك."));
+  } catch (e) { S.auto = false; say("وقف الجمع: " + e.message); }
   running = false; setBar(null); save(); lock(); paintFiles();
 }
-$("goFiles").onclick = () => collect();
+$("goFiles").onclick = () => { if (S.auto && !running) { S.auto = false; save(); say(""); return paintFiles(); } S.auto = true; save(); collect({ retry: true }); };
+/** While the page is open it looks every few minutes whether the factory has worked through what it had. */
+async function refill() { if (!S.auto || running || !link || !S.allow2) return; const a = await account(); if (S.tab === "files") paintFiles(); if (a.st === "ok" && a.rows.some((r) => r.next) && a.rows.filter((r) => r.st === "ready").length <= LOW) collect({ quiet: true }); }
+setInterval(() => refill().catch(() => {}), 240000);
 // a page's address he pastes himself: its chapters or its file become that book's source
 $("goLinks").onclick = async () => {
   if (running) return; const rows = S.joins.split("\n").map((l) => { const u = l.match(/https?:\/\/[^\s،,]+/g), n = /^\s*(\d{1,4})\b/.exec(l); return u && { u, n: n ? +n[1] : null }; }).filter(Boolean);
-  if (!rows.length) return say("الصق رابط كتاب واحد على الأقل."); try { await dirs(); } catch (e) { return say(e.name === "AbortError" ? "ما اخترت المجلد." : e.message); }
+  if (!rows.length) return say("الصق رابط كتاب واحد على الأقل."); try { await dirs(); } catch (e) { return say(e.message); }
   if (!(await allowedNow())) return; const only = []; say("أقرأ صفحات الكتب"); showWork(true);
   for (const x of rows) {
     const known1 = x.n && books().find((b) => b.n === x.n); let title = known1 ? known1.t : "", src;
@@ -449,7 +464,7 @@ $("goLinks").onclick = async () => {
     if (!x.n) x.n = numberOf(title) || C.lastNumber(S.list) + 1; if (!books().some((b) => b.n === x.n)) { S.list = S.list.replace(/\s*$/, "\n") + `${x.n}. ${title || "كتاب " + x.n}`; $("list").value = S.list; S.next = C.lastNumber(S.list) + 1; $("next").value = S.next; paintList(); }
     S.src[x.n] = src; delete S.lib[x.n]; only.push(x.n);
   }
-  save(); if (only.length) await collect(only); else { say("ولا رابط انفتح."); paintFiles(); }
+  save(); if (only.length) await collect({ only, force: true }); else { say("ولا رابط انفتح."); paintFiles(); }
 };
 $("copy").onclick = () => copy().catch((e) => { $("copied").textContent = "النسخ ما ضبط: " + e.message; });
 // Tampermonkey asks once whether the helper may read any site. A small neutral page tells whether he allowed it.
@@ -469,5 +484,5 @@ tab(["new", "alt", "files", "mine"].includes(S.tab) ? S.tab : "files"); paintAsi
 if (R().run && !R().run.end) say("البحث وقف قبل يكمل. اللي تأكدت منه تحت.");
 window.bfOK = true;
 for (let i = 0; i < 12 && !link; i++) { postMessage({ bf: "ping" }, location.origin); await sleep(i < 4 ? 250 : 700); }
-paintLink();
+paintLink(); refill().catch(() => {});
 if (/[?&]test\b/.test(location.search)) window.__bf = { S, C, J, F, account, collect, findSource, books, reader, get, json, openPdf, candidates, prompt, parse, judge, go, build, putAside, intoList, SCIENCES };
