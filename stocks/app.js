@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=5.6";
-import * as S from "./sources.js?v=5.6";
+import * as C from "./calc.js?v=5.7";
+import * as S from "./sources.js?v=5.7";
 
-const VERSION = "5.6", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "5.7", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -111,7 +111,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=5.6")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=5.7")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -1378,12 +1378,13 @@ function oddsPanel() {
   const cur = live ? live.od : sv ? sv.od : O.implied_above;
   const src = live ? `حي من سلسلة ياهو (${live.n} سعر، ${tRiyadh(live.at)})` : sv ? `آخر أرقام محفوظة: إغلاق ${sv.d}` : `أرقام المختبر: إغلاق ${O.asof}`;
   const H = O.history_165, hi = (k) => H[k].above;
-  const t = el("table", { className: "tbl" }, el("tr", {}, ...["السهم فوق", "عقود 17 ديسمبر 2027", `تاريخ تسلا: من أول يوم إغلاق أدنى جديد (${H.first_new_low_day.n})`, `أي يوم من 2019 (${H.all_starts_2019.n})`].map((h) => el("th", { textContent: h }))));
-  LV27.forEach((L, i) => { const g = Math.round((L / O.spot - 1) * 100); const j = H.gains.findIndex((x) => Math.abs(x * 100 - g) <= 1);
-    t.append(el("tr", {}, el("td", { textContent: String(L) }), el("td", { textContent: cur[L] != null ? cur[L] + "%" : "—", style: "font-weight:700" }),
-      el("td", { textContent: j >= 0 ? `${hi("first_new_low_day")[j]}% (+${g}%)` : "—" }), el("td", { textContent: j >= 0 ? `${hi("all_starts_2019")[j]}%` : "—" }))); });
+  const t = el("table", { className: "tbl" }, el("tr", {}, ...["السهم فوق", "عقود 17 ديسمبر 2027"].map((h) => el("th", { textContent: h }))));
+  for (const L of LV27) t.append(el("tr", {}, el("td", { textContent: String(L) }), el("td", { textContent: cur[L] != null ? cur[L] + "%" : "—", style: "font-weight:700" })));
+  const ht = el("table", { className: "tbl" }, el("tr", {}, ...["بعد 165 جلسة أعلى بـ", `من أول إغلاق أدنى جديد في هبوط (${H.first_new_low_day.n})`, `أي يوم من 2019 (${H.all_starts_2019.n})`, `أي يوم من 2021 (${H.all_starts_2021.n})`].map((h) => el("th", { textContent: h }))));
+  H.gains.forEach((g, j) => ht.append(el("tr", {}, el("td", { textContent: `+${Math.round(g * 100)}%` }), el("td", { textContent: hi("first_new_low_day")[j] + "%" }), el("td", { textContent: hi("all_starts_2019")[j] + "%" }), el("td", { textContent: hi("all_starts_2021")[j] + "%" }))));
   return el("div", {}, el("div", { className: live ? "muted" : "muted bad", textContent: src + ". " + O.note_ar + "." }), el("div", { className: "scroll" }, t),
-    el("div", { className: "muted", textContent: `عمود التاريخ: نسبة فترات 165 جلسة اللي خلصت فوق الزيادة المكتوبة (من ${O.spot}). الفترات متداخلة (حوالي 11 منفصلة من 2019)، فهي جنب العقود مو مخلوطة معها. ${O.band_check.ar}.` }));
+    el("h3", { textContent: "وللمقارنة من تاريخ تسلا (مو مخلوط مع العقود)" }), el("div", { className: "scroll" }, ht),
+    el("div", { className: "muted", textContent: `نسبة فترات 165 جلسة (تقريباً من أبريل لين ديسمبر) اللي خلصت أعلى من بدايتها بالنسبة المكتوبة. الفترات متداخلة (حوالي 11 منفصلة من 2019). ${O.band_check.ar}.` }));
 }
 const ROAD_R5 = { states: "states", rates: "rates", optimus: "optimus", fsd: "fsd_subs" };
 function roadBlock() {
