@@ -38,7 +38,7 @@ export const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, 
 export const kind = (u) => { const h = host(u); return !h ? "bad" : PIRATE.test(h) ? "pirate" : SHOP.test(h) ? "shop" : OPENPUB.test(h) ? "open" : ACADEMIC.test(h) ? "academic" : "other"; };
 const site = (u) => host(u).split(".").slice(/\.(?:ac|co|edu|gov|org)\.[a-z]{2}$/.test(host(u)) ? -3 : -2).join(".");
 export function ownedBy(u, authors) {   // the author's own page: a surname in the site's name or a folder. A surname in the file's own name proves nothing, anyone can keep a copy
-  let s = ""; try { const x = new URL(u); s = norm(decodeURIComponent(x.hostname + " " + x.pathname.split("/").slice(0, -1).slice(0, 4).join(" "))).replace(/ /g, ""); } catch (e) { return false; }
+  let s = ""; try { const x = new URL(u); s = norm(decodeURIComponent(x.hostname + " " + x.pathname.replace(/\/[^/]*\.\w{2,5}$/, "/").split("/").slice(0, 4).join(" "))).replace(/ /g, ""); } catch (e) { return false; }
   return (authors || []).map(surname).some((n) => n.length >= 4 && s.includes(n.replace(/ /g, "").slice(0, 9)));
 }
 
