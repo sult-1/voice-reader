@@ -29,12 +29,14 @@ addEventListener("message", (e) => {
   if (d.bf === "dbg") { (window.bfLog = window.bfLog || []).push(d.text); if (window.bfLog.length > 60) window.bfLog.shift(); }
 });
 const post = (m) => new Promise((r) => { const id = Date.now().toString(36) + "-" + (++seq); wait.set(id, r); postMessage({ ...m, id }, location.origin); });
-let running = false, stopped = false;
+let running = false, stopped = false, halt = () => {}, halted = new Promise(() => {});
+const fresh = () => { stopped = false; halted = new Promise((r) => { halt = r; }); };   // «وقّف» ends a job at once, whatever it was waiting for
 let slots = 8; const line = [];
 async function limited(fn) { if (slots <= 0) await new Promise((r) => line.push(r)); slots--; try { return await fn(); } finally { slots++; const n = line.shift(); if (n) n(); } }
 // OAPEN answers one request at a time and asks for a pause when hurried
 const turn = {}; const SLOW = /(?:^|\.)(?:oapen\.org|doabooks\.org)$|^(?!commons|downloads)[a-z]+\.libretexts\.org$/;
 async function get(url, o) {
+  if (stopped) return { status: 0, err: "stop" };
   let h = ""; try { h = new URL(url).hostname; } catch (e) { /* the helper says so */ }
   if (!SLOW.test(h)) return limited(() => post({ bf: "get", url, ...o }));
   const mine = (turn[h] || Promise.resolve()).then(async () => { let r; for (let i = 0; i < 3; i++) { r = await post({ bf: "get", url, ...o }); await sleep(r.status === 429 ? 12000 : 700); if (r.status !== 429 || stopped) break; } return r; });
@@ -178,7 +180,7 @@ async function go(mode) {
   showWork(true);
   if (!groups.length) return say(mode === "alt" ? "اكتب كتاب واحد على الأقل." : "اختر علم واحد على الأقل.");
   if (!(await allowedNow())) return;
-  running = true; stopped = false;
+  running = true; fresh();
   const store = R(); store.books = []; // a new run starts clean; what he copied is in his list text already
   store.run = { t: Date.now(), groups: groups.map((g) => ({ id: g.id, ar: g.ar, need: g.need, n: g.n || null, swap: g.swap || null })), asked: 0, proposed: 0 };
   save(); paint(); lock(); setBar(0.02);
@@ -202,15 +204,15 @@ async function go(mode) {
         const doing = () => { say(`${tag}: أتأكد من ${left} كتاب، كل واحد في صفحته`); setBar((step + 1 - left / Math.max(1, list.length) * 0.8) / steps); };
         doing();
         const q = [...list];
-        await Promise.all([0, 1, 2, 3, 4].map(async () => { while (q.length && !stopped) {
+        await Promise.race([halted, Promise.all([0, 1, 2, 3, 4].map(async () => { while (q.length && !stopped) {
           const b = q.shift(); let r;
           try { r = await C.checkBook(b, { get, json, openPdf }, { minYear: S.minYear, minPages: MIN_PAGES, list: known() }); } catch (e) { r = { state: "maybe", why: "التأكد وقف: " + e.message, f: {} }; }
-          Object.assign(b, r); store.books.push(b); const g = short.find((x) => x.id === b.s);
+          if (stopped) return; Object.assign(b, r); store.books.push(b); const g = short.find((x) => x.id === b.s);
           if (r.state !== "ok") g.fails.push({ t: b.t, why: WHY(r) });
-          left--; doing(); save(); paint();
-        } }));
-        const fresh = list.filter((b) => b.state === "ok");
-        if (fresh.length && !stopped) { onNote = () => say(`${tag}: جيميناي يقيّم عمق ${fresh.length} كتاب من فهارسها`); onNote(); await judge(fresh, short); onNote = () => {}; save(); paint(); }
+          if (stopped) return; left--; doing(); save(); paint();
+        } }))]);
+        const good = list.filter((b) => b.state === "ok");
+        if (good.length && !stopped) { onNote = () => say(`${tag}: جيميناي يقيّم عمق ${good.length} كتاب من فهارسها`); onNote(); await judge(good, short); onNote = () => {}; save(); paint(); }
       }
       if (stopped) break;
     }
@@ -329,7 +331,7 @@ const tab = (t) => { S.tab = t; save(); for (const b of document.querySelectorAl
 for (const b of document.querySelectorAll("[data-tab]")) b.onclick = () => tab(b.dataset.tab);
 const start = (m) => { S.next = C.lastNumber(S.list) + 1; $("next").value = S.next; go(m); };
 $("goNew").onclick = () => start("new"); $("goAlt").onclick = () => start("alt");
-$("stop").onclick = () => { stopped = true; for (const [, f] of wait) f({ status: 0, err: "stop" }); wait.clear(); say("أوقف"); };
+$("stop").onclick = () => { stopped = true; halt(); for (const [, f] of wait) f({ status: 0, err: "stop" }); wait.clear(); say("أوقف"); };
 
 // --------------------------------------------------------------- joining --
 const paintDir = async () => { const h = await J.folder(false); $("dirSaid").textContent = h ? `الحفظ في مجلد «${h.name}»` : ""; $("dir").textContent = h ? "غيّر المجلد" : "اختر مجلد الحفظ"; };
@@ -349,7 +351,7 @@ function paintJoined() {
 /** One book: its chapters into one file in his folder. */
 async function joinBook(x, done) {
   if (running) return; let dir; try { dir = await needDir(); } catch (e) { return say("اختر مجلد الحفظ أول."); }
-  running = true; stopped = false; lock();
+  running = true; fresh(); lock();
   try { const r = await joinOne(x, dir); if (r) { done && done(r.name, r.pages); say(`جمعته: «${r.name}»، ${r.pages} صفحة` + (r.missing.length ? `، وناقصه ${r.missing.join("، ")}` : "")); } else say("وقفت."); } catch (e) { say("ما ضبط الدمج: " + e.message); }
   running = false; setBar(null); save(); lock(); paint();
 }
@@ -363,7 +365,7 @@ $("goJoin").onclick = async () => {
   if (!rows.length) return say("الصق رابط صفحة كتاب واحد على الأقل.");
   if (!(await allowedNow())) return;
   let dir; try { dir = await needDir(); } catch (e) { return say("اختر مجلد الحفظ أول."); }
-  running = true; stopped = false; S.joined = rows; lock(); paintJoined(); let next = C.lastNumber(S.list);
+  running = true; fresh(); S.joined = rows; lock(); paintJoined(); let next = C.lastNumber(S.list);
   for (const x of rows) {   // first every book's own place, with its number and its chapters
     if (stopped) break; x.now = "أقرأ صفحته"; paintJoined(); say("أقرأ صفحات الكتب");
     try {
@@ -382,7 +384,7 @@ $("goJoin").onclick = async () => {
   running = false; setBar(null); save(); lock(); paintJoined();
 };
 async function webBook(x) {
-  if (running) return; running = true; stopped = false; lock();
+  if (running) return; running = true; fresh(); lock();
   try {
     say("أقرأ فهرس الكتاب"); const r = await get(x.url, { timeout: 60000 }); if (r.status !== 200 || !r.buf) throw new Error("الصفحة ما انفتحت");
     const pages = W.pagesOf(C.decode(r.buf, r.headers), r.url || x.url); if (pages.length < 3) throw new Error("ما لقيت فهرس لصفحات الكتاب");

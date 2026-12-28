@@ -125,6 +125,6 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
 window.bfFail=function(e){if(window.bfOK)return;var b=document.getElementById('fail');b.classList.remove('hide');b.textContent='الصفحة ما اشتغلت: '+(e&&e.message||e)+'. حدّث الصفحة، وإذا تكرر صوّر هالسطر.'};
 addEventListener('error',function(e){bfFail(e.error||e.message)});addEventListener('unhandledrejection',function(e){bfFail(e.reason)});
 </script>
-<script type="module">import("./app.js?v=26").catch(bfFail)</script>
+<script type="module">import("./app.js?v=27").catch(bfFail)</script>
 </body>
 </html>
