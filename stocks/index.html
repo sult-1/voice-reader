@@ -29,6 +29,12 @@ textarea{width:100%;min-height:70px;padding:8px}
 .hide{display:none!important}
 .tabs{display:flex;gap:6px;flex-wrap:wrap}
 .tabs button.on{background:var(--acc);color:var(--bg);border-color:var(--acc)}
+.tabs.sub{margin-top:-4px}.tabs.sub button{min-height:32px;font-size:13px;border-radius:16px}.tabs.sub button.on{background:var(--accbg);color:var(--ink);border-color:var(--acc)}
+@media (max-width:600px){
+body{font-size:14px}.wrap{padding:8px 8px 50px;gap:8px}.panel{padding:10px;border-radius:12px}.top{padding:8px}
+.tabs{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding-bottom:2px}.tabs button{flex:0 0 auto;min-height:36px;padding:0 11px}
+.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.card{padding:7px 8px}.card .val{font-size:16px}.big{font-size:22px}.big b{font-size:25px}
+}
 .tab{display:none}.tab.on{display:grid;gap:12px}
 .big{font-size:26px}.big b{font-size:30px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:8px}
@@ -66,7 +72,7 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 </head>
 <body>
 <div class="top">
-  <h1>لوحة الأسهم <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 5.1</small></h1>
+  <h1>لوحة الأسهم <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 5.2</small></h1>
   <div class="row" style="margin:0">
     <select id="ticker" aria-label="السهم"></select>
     <button id="refresh" title="يجيب كل شي من جديد الحين">↻ حدّث البيانات</button>
@@ -81,28 +87,22 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
       <button id="bridgeCopy">انسخ كود الجسر</button>
       <span class="muted">يحتاج Tampermonkey (نفس اللي عندك لجيميناي). الجسر يقرأ بس: ما يرسل أي أمر لأي موقع.</span></div>
   </div>
-  <div class="panel"><div id="head"></div><div id="status" class="muted"></div><div id="note" class="muted"></div><div id="fails" class="muted bad"></div></div>
-  <div class="tabs">
-    <button data-tab="board" class="on">اللوحة</button>
-    <button data-tab="links">البيانات المرتبطة</button>
-    <button data-tab="priced">وش مسعّر السوق</button>
-    <button data-tab="smart">الفلوس الذكية</button>
-    <button data-tab="signals">الأفكار المختبرة</button>
-    <button data-tab="falls">تاريخ النزلات</button>
-    <button data-tab="funds">الصناديق والفرص</button>
-    <button data-tab="options">الأوبشنز</button>
-    <button data-tab="calc">حاسبة المضاعف</button>
-    <button data-tab="mine">بصمتي</button>
-    <button data-tab="reading">المقالات والأخبار</button>
-    <button data-tab="settings">الإعدادات</button>
+  <div class="panel"><div id="head"></div><div id="bridgeMini" class="muted ok"></div><div id="status" class="muted"></div><div id="note" class="muted"></div><div id="fails" class="muted bad"></div></div>
+  <div class="tabs" id="tabsMain">
+    <button data-g="board" class="on">اللوحة</button>
+    <button data-g="links">البيانات المرتبطة</button>
+    <button data-g="opts">العقود والحاسبة</button>
+    <button data-g="res">الأبحاث والتاريخ</button>
+    <button data-g="me">سجلي والإعدادات</button>
   </div>
+  <div class="tabs sub hide" id="tabsSub"></div>
 
   <section class="tab on" id="tab-board">
     <div class="panel" id="hisPanel"><h2>خطتك: أبريل لين ديسمبر 2027</h2><div id="hisPlan"></div></div>
     <div class="panel" id="splitPanel"><h2>حركة اليوم: السوق وتسلا نفسها</h2><div id="split"></div></div>
     <div class="panel" id="planPanel"><h2>خطة المختبر وأرقامها</h2><div id="plan"></div></div>
-    <div class="panel"><h2>المؤشرات</h2><div class="grid" id="grid"></div>
-      <div class="muted" style="margin-top:6px">الكرت الأحمر = رقمه قديم أثناء السوق. الحسابات من بيانات ياهو اليومية والسعر اللحظي.</div></div>
+    <div class="panel"><details class="fold" id="indFold" open><summary><b>المؤشرات</b> <span class="muted">(الحجم، بيتا، RSI، المتوسطات، العقود وغيرها)</span></summary><div class="grid" id="grid" style="margin-top:6px"></div>
+      <div class="muted" style="margin-top:6px">الكرت الأحمر = رقمه قديم أثناء السوق. الحسابات من بيانات ياهو اليومية والسعر اللحظي.</div></details></div>
     <div class="panel"><h2>السعر سنة <span class="muted legend"><span style="background:var(--acc)"></span>السعر<span style="background:#e08a00"></span>متوسط 50<span style="background:#8a59d6"></span>متوسط 200</span></h2><svg id="chart"></svg></div>
     <div class="panel"><h2>السوق <span id="marketAt" class="muted"></span></h2><div class="market" id="market"></div></div>
   </section>
@@ -212,6 +212,6 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="panel muted">اللوحة تقرأ بس. ما تشتري ولا تبيع ولا تعدّل أي أمر في أي موقع.</div>
   </section>
 </div>
-<script type="module" src="app.js?v=5.1"></script>
+<script type="module" src="app.js?v=5.2"></script>
 </body>
 </html>

@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=5.1";
-import * as S from "./sources.js?v=5.1";
+import * as C from "./calc.js?v=5.2";
+import * as S from "./sources.js?v=5.2";
 
-const VERSION = "5.1", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "5.2", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -111,7 +111,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=5.1")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=5.2")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -762,11 +762,11 @@ function hisPlanPanel(a) {
   return el("div", {},
     el("div", { className: "verdict", textContent: "تشتري أقل منطقة في أبريل 2027 بكل المحفظة على 370 أو 350، وتبيع في ديسمبر 2027 لما تجي أخبار نزول الفايدة، وأوبتموس يتسعّر 20%، وأمريكا تقفل 15 ولاية مغطية بالكامل." }),
     changedPanel(a),
-    el("h3", { textContent: "قيمة الحساب في ديسمبر (50 ألف = 4 عقود)" }), el("div", { className: "scroll" }, t),
-    el("div", { className: "muted", textContent: "4 عقود هي اللي تشتريها 50 ألف، مو توصية. تقدير بلاك شولز على IV ‏46% بعد 8 شهور." }),
-    el("h3", { textContent: "نفس الصفقة بالماضي" }), el("div", { className: "scroll" }, h),
-    el("div", { className: "muted", textContent: "أسعار العقود قبل سبتمبر 2024 محسوبة بنموذج، مو أسعار سوق. البيع أول جلسة من 10 ديسمبر." }),
-    el("h3", { textContent: "أسباب خطتك: القراءات بتواريخها" }), reasonsBlock());
+    fold("أسباب خطتك: القراءات بتواريخها", false, reasonsBlock()),
+    fold("قيمة الحساب في ديسمبر (50 ألف = 4 عقود)", false, el("div", { className: "scroll" }, t),
+    el("div", { className: "muted", textContent: "4 عقود هي اللي تشتريها 50 ألف، مو توصية. تقدير بلاك شولز على IV ‏46% بعد 8 شهور." })),
+    fold("نفس الصفقة بالماضي", false, el("div", { className: "scroll" }, h),
+    el("div", { className: "muted", textContent: "أسعار العقود قبل سبتمبر 2024 محسوبة بنموذج، مو أسعار سوق. البيع أول جلسة من 10 ديسمبر." })));
 }
 
 // ------------------------------------------------ البيانات المرتبطة (Dec 27) --
@@ -1637,14 +1637,17 @@ function paintBridge() {
   const s = $("bridgeState"), inst = $("bridgeInstall");
   if (TEST) { s.textContent = "وضع التجربة: بيانات وهمية، بدون الجسر."; inst.classList.add("hide"); return; }
   const paste = "اضغط «انسخ كود الجسر»، وفي Tampermonkey الصقه مكان الكود القديم في «لوحة الأسهم - جسر البيانات» واحفظ، وحدّث هالصفحة. هذي آخر مرة تلصقه: بعدها الجسر يتحدث لحاله.";
-  if (!bridgeV) { s.className = "bad"; s.textContent = "اللوحة ما تشوف الجسر. " + paste; inst.classList.remove("hide"); }
+  const phone = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+  $("bridgePanel").classList.remove("hide"); $("bridgeMini").textContent = "";
+  if (!bridgeV && phone) { s.className = "muted"; s.textContent = "على الجوال الأسعار الحية ما توصل، لأن الجسر يشتغل في كروم الكمبيوتر. اللي تشوفه هنا: خطتك وقراءات أسبابها ونتائج المختبر، وآخر أرقام انحفظت بهالجهاز."; inst.classList.add("hide"); }
+  else if (!bridgeV) { s.className = "bad"; s.textContent = "اللوحة ما تشوف الجسر. " + paste; inst.classList.remove("hide"); }
   else if (!loaderV || older(loaderV, LOADER_V)) {
     s.className = bridgeOk() ? "muted" : "bad";
     s.textContent = (bridgeOk() ? `الجسر شغّال (نسخة ${bridgeV})، بس ما يتحدث لحاله. ` : `الجسر عندك نسخة ${bridgeV} وما يرد على اللوحة. `) + paste;
     inst.classList.remove("hide");
     if (bridgeOk()) tick();
   }
-  else { s.className = "ok"; s.textContent = `الجسر شغّال ✓ نسخة ${bridgeV} · يتحدث لحاله`; inst.classList.add("hide"); tick(); }
+  else { $("bridgePanel").classList.add("hide"); $("bridgeMini").textContent = `الجسر شغّال ✓ نسخة ${bridgeV}`; inst.classList.add("hide"); tick(); }
 }
 
 // ------------------------------------------------------------- tickers --
@@ -2225,9 +2228,20 @@ function paintSmart(a) {
 }
 
 // ------------------------------------------------------------------ tabs --
+const GROUPS = { board: [["board", "اللوحة"]], links: [["links", "البيانات المرتبطة"]], opts: [["options", "الأوبشنز"], ["calc", "حاسبة المضاعف"]],
+  res: [["priced", "وش مسعّر السوق"], ["smart", "الفلوس الذكية"], ["signals", "الأفكار المختبرة"], ["falls", "تاريخ النزلات"], ["funds", "الصناديق والفرص"]],
+  me: [["mine", "بصمتي"], ["reading", "المقالات والأخبار"], ["settings", "الإعدادات"]] };
+const groupOf = (name) => Object.keys(GROUPS).find((g) => GROUPS[g].some((x) => x[0] === name)) || "board";
 function showTab(name) {
-  for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("on", b.dataset.tab === name);
+  const g = groupOf(name), sub = $("tabsSub");
+  for (const b of document.querySelectorAll("#tabsMain button")) b.classList.toggle("on", b.dataset.g === g);
+  if (GROUPS[g].length > 1) {
+    sub.replaceChildren(...GROUPS[g].map(([id, ar]) => el("button", { className: id === name ? "on" : "", textContent: ar, onclick: () => showTab(id) })));
+    sub.classList.remove("hide");
+  } else sub.classList.add("hide");
+  lastSub[g] = name;
   for (const s of document.querySelectorAll(".tab")) s.classList.toggle("on", s.id === "tab-" + name);
+  try { localStorage.setItem("stocksTab", name); } catch (e) { /* private mode */ }
   if (name === "calc") { paintCalcChoices(analyze(), true); calc(); }
   if (name === "mine") paintMine();
   if (name === "reading") paintArticles();
@@ -2238,7 +2252,8 @@ function showTab(name) {
   if (name === "links") { paintLinks(analyze()); if (!params) loadParams().then(() => paintLinks(analyze())); }
   if (name === "signals") paintSignals(analyze());
 }
-for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => showTab(b.dataset.tab);
+const lastSub = {};
+for (const b of document.querySelectorAll("#tabsMain button")) b.onclick = () => showTab(lastSub[b.dataset.g] || GROUPS[b.dataset.g][0][0]);
 $("refresh").onclick = () => tick(true);
 
 async function loadCache() {
@@ -2259,6 +2274,8 @@ function paintAll() { paintTickers(); paint(); paintMine(); paintArticles(); $("
   mergeSmart(sym);
   await paintFolder();
   paintAll();
+  if (innerWidth < 600 && $("indFold")) $("indFold").open = false;
+  try { const lt = localStorage.getItem("stocksTab"); if (lt && $("tab-" + lt)) showTab(lt); } catch (e) { /* private mode */ }
   paintBridge();
   window.postMessage({ sbridge: "ping" }, location.origin);
   setTimeout(() => { if (!bridgeV) paintBridge(); }, 2500);
