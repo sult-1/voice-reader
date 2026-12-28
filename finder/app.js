@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const W = await import("./web.js" + Q);
-export const VERSION = "2.7", NEED_CORE = "1.1";
+export const VERSION = "2.8", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", tab: "new", books: [], run: null, alt: { books: [], run: null }, joined: [] }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -212,7 +212,8 @@ async function go(mode) {
         onNote = () => {};
         if (!text) break;
         store.run.asked++;
-        const list = parse(text, short).filter((b) => !store.books.some((x) => x.s === b.s && C.norm(C.mainTitle(x.t)) === C.norm(C.mainTitle(b.t))));
+        const same = (x, b) => x !== b && x.s === b.s && C.norm(C.mainTitle(x.t)) === C.norm(C.mainTitle(b.t)) && C.surname((x.a || [])[0]) === C.surname((b.a || [])[0]);
+        const all = parse(text, short), list = all.filter((b, i) => !all.some((x, j) => same(x, b) && ((x.gy || 0) > (b.gy || 0) || ((x.gy || 0) === (b.gy || 0) && j < i)))).filter((b) => !store.books.some((x) => x.s === b.s && C.norm(C.mainTitle(x.t)) === C.norm(C.mainTitle(b.t))));
         store.run.proposed += list.length; let left = list.length;
         const doing = () => { say(`${tag}: أتأكد من ${left} كتاب، كل واحد في صفحته`); setBar((step + 1 - left / Math.max(1, list.length) * 0.8) / steps); };
         doing();
