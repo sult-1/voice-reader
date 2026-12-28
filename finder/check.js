@@ -159,7 +159,7 @@ export async function checkBook(b, deps, opt) {
   f.cat = cat;
   const urls = [];
   const push = (u, from) => { if (u && /^https?:\/\//.test(u) && !urls.some((x) => x.u === u)) urls.push({ u, from }); };
-  push(b.d, "جيميناي"); for (const u of cat.pdfs || []) push(u, "الفهرس"); push(b.u, "جيميناي"); for (const u of cat.pages || []) push(u, "الفهرس");
+  if (cat.publisher === "OpenStax") push(cat.pdfs[0], "الفهرس"); push(b.d, "جيميناي"); for (const u of cat.pdfs || []) push(u, "الفهرس"); push(b.u, "جيميناي"); for (const u of cat.pages || []) push(u, "الفهرس");
   const clean = urls.filter((x) => !["pirate", "shop", "bad"].includes(kind(x.u)));
   if (!clean.length) return no(urls.length ? "روابطه لمتاجر أو مواقع مو رسمية" : "ما له رابط");
   let page = null, pdf = null, opened = false, best = null, dead = 0;
@@ -253,6 +253,8 @@ export async function checkBook(b, deps, opt) {
 
 // ----------------------------------------------------------- catalogues --
 const alike = (b, t, names) => { const a = tokens(mainTitle(b.t)), c = new Set(tokens(t)); return a.length && a.filter((x) => c.has(x)).length / a.length >= 0.8 && (!names || !names.length || authorIn(b.a, names.join(" "))); };
+let stax = null;   // OpenStax writes its pages with scripts, so its own book list (title, date, file) is read once
+const openstax = (deps) => stax || (stax = deps.json("https://openstax.org/apps/cms/api/v2/pages/?type=books.Book&fields=title,book_state,publish_date,high_resolution_pdf_url&limit=250").then((r) => (r && r.items) || (stax = null) || []));
 export async function catalog(b, deps) {
   const out = { pdfs: [], pages: [], hosts: [] };
   const q = encodeURIComponent(mainTitle(b.t).replace(/[,|]/g, " ").trim());
@@ -294,6 +296,10 @@ export async function catalog(b, deps) {
       }
     })(),
   ];
+  if (/openstax/i.test(b.p + " " + b.u + " " + b.d)) jobs.push((async () => {
+    const plain = (t) => norm(t).replace(/ \d+e$/, ""), w = (await openstax(deps)).filter((x) => x.book_state === "live" && plain(x.title) === plain(b.t)).sort((x, y) => String(y.publish_date).localeCompare(String(x.publish_date)))[0];
+    if (w && w.high_resolution_pdf_url) { out.oa = out.seen = true; out.year = +String(w.publish_date).slice(0, 4) || out.year; out.publisher = "OpenStax"; out.pdfs.unshift(w.high_resolution_pdf_url); out.pages.unshift(w.meta.html_url); }
+  })());
   await Promise.all(jobs.map((p) => p.catch(() => null)));
   if (out.first === 9999) delete out.first;
   out.pdfs = [...new Set(out.pdfs)].slice(0, 3); out.pages = [...new Set(out.pages)].slice(0, 3); out.hosts = [...out.pdfs, ...out.pages].map(host);
