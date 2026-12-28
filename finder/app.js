@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const W = await import("./web.js" + Q);
-export const VERSION = "3.3", NEED_CORE = "1.1";
+export const VERSION = "3.4", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", tab: "new", books: [], run: null, alt: { books: [], run: null }, joined: [] }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -42,10 +42,12 @@ async function get(url, o) {
   const mine = (turn[h] || Promise.resolve()).then(async () => { let r; for (let i = 0; i < 3; i++) { r = await post({ bf: "get", url, ...o }); await sleep(r.status === 429 ? 12000 : 700); if (r.status !== 429 || stopped) break; } return r; });
   turn[h] = mine.catch(() => null); return mine;
 }
-const DIRECT = /^https:\/\/(api\.openalex\.org|openlibrary\.org|open\.umn\.edu|openstax\.org\/apps)\b/;
+const DIRECT = /^https:\/\/(api\.openalex\.org|api\.crossref\.org|openlibrary\.org|open\.umn\.edu|openstax\.org\/apps)\b/;
+let noAlex = 0;   // its daily share is used up: not asked again before then
 async function json(url) {
   try {
-    if (DIRECT.test(url)) { const r = await fetch(url, { signal: AbortSignal.timeout(25000) }); return r.ok ? await r.json() : null; }
+    const alex = url.startsWith("https://api.openalex.org/"); if (alex && Date.now() < noAlex) return null;
+    if (DIRECT.test(url)) { const r = await fetch(url, { signal: AbortSignal.timeout(25000) }); if (alex && r.status === 429) noAlex = Date.now() + 36e5; return r.ok ? await r.json() : null; }
     const r = await get(url, { accept: "application/json" }); return r.status === 200 ? JSON.parse(C.decode(r.buf, r.headers)) : null;
   } catch (e) { return null; }
 }

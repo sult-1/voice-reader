@@ -289,17 +289,13 @@ export async function catalog(b, deps) {
   const q = encodeURIComponent(mainTitle(b.t).replace(/[,|]/g, " ").trim());
   const jobs = [
     (async () => {
-      const r = await deps.json(`https://api.openalex.org/works?filter=title.search:${q},type:book|book-chapter|report|other|preprint&per-page=8&select=display_name,publication_year,type,open_access,best_oa_location,primary_location,authorships`);
-      for (const w of (r && r.results) || []) {
-        if (!alike(b, w.display_name, (w.authorships || []).map((a) => a.author.display_name))) continue;
-        out.seen = true;
-        if (w.publication_year) { out.year = Math.max(out.year || 0, w.publication_year); out.first = Math.min(out.first || 9999, w.publication_year); }
-        const l = w.best_oa_location || {};
-        if (w.open_access && w.open_access.is_oa) {
-          if (l.license || ["gold", "hybrid", "diamond"].includes(w.open_access.oa_status)) { out.oa = true; if (w.type === "book" && ["gold", "hybrid", "diamond"].includes(w.open_access.oa_status)) out.whole = true; }
-          if (l.pdf_url) out.pdfs.push(l.pdf_url); if (l.landing_page_url) out.pages.push(l.landing_page_url); if (w.open_access.oa_url) out.pages.push(w.open_access.oa_url);
-        }
-        const s = (w.primary_location || {}).source; if (s && !out.publisher) out.publisher = (s.host_organization_name || s.display_name || "").replace(/ eBooks$/, "");
+      const r = await deps.json(`https://api.crossref.org/works?query.bibliographic=${encodeURIComponent(mainTitle(b.t) + " " + surname((b.a || [])[0]))}&filter=type:book,type:monograph,type:edited-book&rows=5&select=title,author,editor,issued,publisher,license,DOI,type`);
+      for (const w of (r && r.message && r.message.items) || []) {
+        if (!alike(b, (w.title || [])[0] || "", [...(w.author || []), ...(w.editor || [])].map((a) => a.family || a.name || "").filter(Boolean))) continue;
+        out.seen = true; const y = ((w.issued || {})["date-parts"] || [[0]])[0][0];
+        if (y) { out.year = Math.max(out.year || 0, y); out.first = Math.min(out.first || 9999, y); }
+        if (!out.publisher) out.publisher = w.publisher;
+        if ((w.license || []).some((l) => /creativecommons\.org/i.test(l.URL || ""))) { out.oa = out.whole = true; out.pages.push("https://doi.org/" + w.DOI); }
       }
     })(),
     (async () => {
@@ -335,6 +331,21 @@ export async function catalog(b, deps) {
     if (w && w.high_resolution_pdf_url) { out.oa = out.seen = true; out.year = +String(w.publish_date).slice(0, 4) || out.year; out.publisher = "OpenStax"; out.pdfs.unshift(w.high_resolution_pdf_url); out.pages.unshift(w.meta.html_url); }
   })());
   await Promise.all(jobs.map((p) => p.catch(() => null)));
+  // OpenAlex gives each address a small free share a day, so it is asked only when the others don't know the book as free
+  if (!out.oa) await (async () => {
+      const r = await deps.json(`https://api.openalex.org/works?filter=title.search:${q},type:book|book-chapter|report|other|preprint&per-page=8&select=display_name,publication_year,type,open_access,best_oa_location,primary_location,authorships`);
+      for (const w of (r && r.results) || []) {
+        if (!alike(b, w.display_name, (w.authorships || []).map((a) => a.author.display_name))) continue;
+        out.seen = true;
+        if (w.publication_year) { out.year = Math.max(out.year || 0, w.publication_year); out.first = Math.min(out.first || 9999, w.publication_year); }
+        const l = w.best_oa_location || {};
+        if (w.open_access && w.open_access.is_oa) {
+          if (l.license || ["gold", "hybrid", "diamond"].includes(w.open_access.oa_status)) { out.oa = true; if (w.type === "book" && ["gold", "hybrid", "diamond"].includes(w.open_access.oa_status)) out.whole = true; }
+          if (l.pdf_url) out.pdfs.push(l.pdf_url); if (l.landing_page_url) out.pages.push(l.landing_page_url); if (w.open_access.oa_url) out.pages.push(w.open_access.oa_url);
+        }
+        const s = (w.primary_location || {}).source; if (s && !out.publisher) out.publisher = (s.host_organization_name || s.display_name || "").replace(/ eBooks$/, "");
+      }
+  })().catch(() => null);
   if (out.libre) delete out.first;
   if (out.first === 9999) delete out.first;
   out.pdfs = [...new Set(out.pdfs)].slice(0, 3); out.pages = [...new Set(out.pages)].slice(0, 3); out.hosts = [...out.pdfs, ...out.pages].map(host);
