@@ -1,6 +1,6 @@
 // Puts a book that was published as chapter files into one PDF, in reading order, with a bookmark
 // for each chapter (the factory reads the bookmarks to find the chapters).
-const { chapterLinks, decode, isPdf, pageText } = await import("./check.js" + new URL(import.meta.url).search);
+const { chapterLinks, decode, isPdf, pageText, open } = await import("./check.js" + new URL(import.meta.url).search);
 let lib = null;
 async function pdfLib() {
   if (lib) return lib;
@@ -9,7 +9,7 @@ async function pdfLib() {
 }
 /** What a page offers: its title and its chapter files. */
 export async function lookAt(url, get) {
-  const r = await get(url, { range: [0, 3145727] });
+  const r = await open(url, get);
   if (!(r.status === 200 || r.status === 206) || !r.buf) return { err: "الصفحة ما انفتحت للأداة (" + (r.status || r.err) + ")" };
   if (isPdf(r.buf)) return { err: "هذا الرابط ملف PDF جاهز، ما يحتاج دمج" };
   const html = decode(r.buf, r.headers), doc = new DOMParser().parseFromString(html, "text/html");

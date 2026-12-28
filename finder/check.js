@@ -132,6 +132,14 @@ export function pageText(html) {
 }
 
 // ------------------------------------------------------------ one book --
+// A range asked of a web page can come back cut (servers cut the compressed bytes), so only an
+// address that looks like a file is read by pieces; anything too big that way is asked again in pieces.
+const FILEISH = /\.pdf(?:$|\?)|\/pdf\b|bitstream|\bdownload\b|viewcontent|format=pdf|type=pdf/i;
+export async function open(url, get) {
+  const R = { range: [0, 1572863] };
+  if (FILEISH.test(url)) { const r = await get(url, R); return (r.status === 206 && r.buf && !isPdf(r.buf)) || r.status === 416 ? get(url, { max: 30e6 }) : r; }
+  const r = await get(url, { max: 8e6 }); return r.err === "big" ? get(url, R) : r;
+}
 /**
  * deps: get(url,{range}) -> {status,url,headers,buf,err}; json(url) -> object|null; openPdf(url, first) -> facts|{err}
  * opt: {minYear, minPages, list}
@@ -154,7 +162,7 @@ export async function checkBook(b, deps, opt) {
   let pdfTries = 0;
   while (queue.length && done.size < 12) {
     const x = queue.shift(); if (done.has(x.u)) continue; done.add(x.u);
-    const r = await deps.get(x.u, { range: [0, 1572863] });
+    const r = await open(x.u, deps.get);
     f.tried.push([x.u, r.status || r.err]);
     if (!(r.status === 200 || r.status === 206) || !r.buf) { dead++; continue; }
     opened = true;
@@ -165,7 +173,7 @@ export async function checkBook(b, deps, opt) {
       if (p.err) { f.tried.push([x.u, p.err]); continue; }
       const m = Math.max(titleIn(b.t, p.first), titleIn(b.t, p.metaTitle)), au = authorIn(b.a, p.first + " " + p.metaAuthor);
       const good = m >= 0.7 && (au || m === 1 && x.page);
-      const cand = { ...p, u: r.url, m, au, good, page: x.page || null };
+      const cand = { ...p, u: r.url, link: x.u, m, au, good, page: x.page || null };
       if (!best || (cand.good && !best.good) || (cand.good === best.good && cand.pages > best.pages)) best = cand;
       if (good && p.pages >= opt.minPages) { pdf = cand; break; }
       continue;
@@ -181,7 +189,7 @@ export async function checkBook(b, deps, opt) {
   if (pdf && !page && pdf.page) page = { u: pdf.page, text: "", au: true };
   // when the PDF was reached first, his page still helps (a link for people, and what it says about being free)
   if (pdf && !page && b.u && !done.has(b.u) && !["pirate", "shop", "bad"].includes(kind(b.u))) {
-    const r = await deps.get(b.u, { range: [0, 1572863] });
+    const r = await open(b.u, deps.get);
     if ((r.status === 200 || r.status === 206) && r.buf && !isPdf(r.buf)) { const text = pageText(decode(r.buf, r.headers)); if (titleIn(b.t, text) >= 0.7) page = { u: r.url, text, au: authorIn(b.a, text) }; }
   }
    f.page = page && page.u;
@@ -201,29 +209,33 @@ export async function checkBook(b, deps, opt) {
   if (pdf.toc && pdf.toc > pdf.pages * 1.12 + 40) return no(`الملف المجاني ناقص: فهرسه يوصل صفحة ${pdf.toc} وهو ${pdf.pages}`);
   return finish(null);
 
-  function finish(soft) {
+  async function finish(soft) {
     // the year: what the book prints first, then the catalogues
     const own = pdf ? yearsIn(pdf.first) : [], ys = own.map((x) => x.y);
     const pageY = page ? yearsIn(page.text.slice(0, 60000)).filter((x) => x.w !== "التاريخ").map((x) => x.y) : [];
-    const y = ys.length ? Math.max(...ys) : cat.year || (pageY.length ? Math.max(...pageY) : 0);
+    let y = ys.length ? Math.max(...ys) : cat.year || (pageY.length ? Math.max(...pageY) : 0);
     f.year = y || null; f.yearFrom = ys.length ? "من الكتاب نفسه" : cat.year ? "من الفهرس" : y ? "من صفحته" : null;
+    if (!y && f.parts) {   // chapter files: the newest date the server gives for them
+      for (const p of f.parts.slice(1, 5)) { const r = await deps.get(p.u, { range: [0, 1023] }), m = /last-modified:[^\n]*?((?:19|20)\d\d)/i.exec(r.headers || ""); if (m) y = Math.max(y, +m[1]); }
+      if (y) { f.year = y; f.yearFrom = "من تاريخ ملفاته"; }
+    }
     if (cat.first && y && cat.first < y - 1) f.firstYear = cat.first;
     if (y && y < opt.minYear) return no(`قديم: ${y}`);
     // who offers this copy
-    const ptxt = (page && page.text) || "", src = pdf ? pdf.u : page.u;
+    const ptxt = (page && page.text) || "", src = pdf ? pdf.u : page.u, near = page && (site(page.u) === site(src) || (pdf && site(page.u) === site(pdf.link)));
     const legit = [];
     if (pdf && LICENCE.test(pdf.first)) legit.push("مجاني من صاحبه");
     if (cat.doab) legit.push("مسجل في دليل الكتب المجانية DOAB");
     if (cat.otl) legit.push("مسجل في مكتبة الكتب الجامعية المجانية");
     if (cat.oa && (!pdf || kind(src) !== "other" || (cat.hosts || []).includes(host(src)))) legit.push("مسجل مجاني في الفهرس العلمي");
     if (kind(src) === "open") legit.push("موقع الناشر");
-    const own2 = ownedBy(src, b.a) || (page && ownedBy(page.u, b.a) && site(page.u) === site(src));
+    const own2 = ownedBy(src, b.a) || (near && ownedBy(page.u, b.a));
     if (own2) legit.push("صفحة المؤلف نفسه");
     const locked = pdf && /all rights reserved/i.test(pdf.first) && !FREE.test(pdf.first);
-    if (!legit.length && kind(src) === "academic" && page && page.au && site(page.u) === site(src) && (FREE.test(ptxt) || !locked)) legit.push("موقع جامعة أو جهة رسمية");
+    if (!legit.length && near && kind(page.u) === "academic" && page.au && (FREE.test(ptxt) || !locked)) legit.push("موقع جامعة أو جهة رسمية");
     // the book's own site: its home page (not a page deep in a download site) names the authors and offers the file
     const deep = page ? new URL(page.u).pathname.split("/").filter((x) => x && !/^index\./.test(x)).length : 9;
-    if (!legit.length && page && page.au && site(page.u) === site(src) && (LICENCE.test(ptxt) || (FREE.test(ptxt) && deep <= (/\.(?:github|gitlab|netlify|readthedocs)\.io$|\.netlify\.app$/.test(host(page.u)) ? 1 : 0)))) legit.push("موقع الكتاب نفسه");
+    if (!legit.length && near && page.au && (LICENCE.test(ptxt) || (FREE.test(ptxt) && deep <= (/\.(?:github|gitlab|netlify|readthedocs)\.io$|\.netlify\.app$/.test(host(page.u)) ? 1 : 0)))) legit.push("موقع الكتاب نفسه");
     f.how = legit;
     if (!legit.length) return maybe("لقيت ملف كامل، بس ما تأكدت إنه النسخة الرسمية");
     if (soft) return hand(soft);
