@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const W = await import("./web.js" + Q);
-export const VERSION = "2.1", NEED_CORE = "1.1";
+export const VERSION = "2.2", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", tab: "new", books: [], run: null, alt: { books: [], run: null }, joined: [] }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -119,7 +119,8 @@ function prompt(group, cands, round) {
     L.push(`[${g.id}] ${g.en}. Give exactly ${Math.min(8, g.need * 2 + (g.swap ? 3 : 2))} different books, the best and deepest first, on different topics${g.swap ? " if possible" : " within the field"}.`);
     const c = cands[g.id] || [];
     if (c.length) L.push("  Hints only, free books seen in open catalogues (most are too narrow; take one only if it meets every rule): " + c.map((x) => `"${x.t}" (${x.a.join(", ")}, ${x.y || "?"}${x.p ? ", " + x.p : ""})`).join("; "));
-    if (c.shelf && c.shelf.length) L.push("  Books that LibreTexts holds whole as one free PDF (publisher \"LibreTexts\", give its libretexts.org page in \"u\"); take the deepest that fit, if any: " + c.shelf.join("; "));
+    if (g.swap && round > 1 && c.shelf && c.shelf.length) L.push("  Search the open web first. At most ONE of your books for this field may come from this LibreTexts shelf (publisher \"LibreTexts\", its libretexts.org page in \"u\"), and only if it is as deep as the paid book: " + c.shelf.join("; "));
+    if (!g.swap && c.shelf && c.shelf.length) L.push("  Books that LibreTexts holds whole as one free PDF (publisher \"LibreTexts\", give its libretexts.org page in \"u\"); take the deepest that fit, if any: " + c.shelf.join("; "));
     if (g.fails && g.fails.length) L.push("  Already checked and rejected, do not repeat: " + g.fails.slice(-14).map((x) => `"${x.t}" (${x.why})`).join("; "));
     const have = R().books.filter((b) => b.s === g.id && b.state === "ok").map((b) => b.t); if (have.length) L.push("  Already accepted, do not repeat: " + have.join("; "));
   }
@@ -222,8 +223,8 @@ async function go(mode) {
           if (r.state !== "ok") g.fails.push({ t: b.t, why: WHY(r) });
           if (stopped) return; left--; doing(); save(); paint();
         } }))]);
-        const good = list.filter((b) => b.state === "ok");
-        if (good.length && !stopped) { onNote = () => say(`${tag}: جيميناي يقيّم عمق ${good.length} كتاب من فهارسها`); onNote(); await judge(good, short); onNote = () => {}; save(); paint(); }
+        const good = list.filter((b) => b.state === "ok" || b.state === "hand");   // the ones he would fetch himself are judged too, so his side list holds no light books
+        if (good.length && !stopped) { onNote = () => say(`${tag}: جيميناي يقيّم عمق ${good.length} كتاب`); onNote(); await judge(good, short); onNote = () => {}; save(); paint(); }
       }
       if (stopped) break;
     }
