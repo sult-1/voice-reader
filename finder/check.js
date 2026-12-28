@@ -197,7 +197,7 @@ export async function checkBook(b, deps, opt) {
     if (m >= 0.7 && (au || m === 1)) {
       if (!page || (au && !page.au)) page = { u: r.url, text, au, html };
       const links = pdfLinks(html, r.url, b.t).filter((u) => !["pirate", "shop"].includes(kind(u))).slice(0, 4);
-      queue.unshift(...links.map((u) => ({ u, page: r.url })));
+      queue.unshift(...links.map((u) => ({ u: u.replace(/\.pdf\.download\.html$/i, ".pdf"), page: r.url })));
     }
   }
   if (pdf && !page && pdf.page) page = { u: pdf.page, text: "", au: true };
@@ -209,7 +209,8 @@ export async function checkBook(b, deps, opt) {
    f.page = page && page.u;
   const parts = page && page.html ? chapterLinks(page.html, page.u) : [];
   // one chapter of a book that comes as chapter files isn't the book, however long it is
-  if (pdf && parts.length >= 5 && (parts.some((p) => p.u === pdf.link) || /ch(?:apter|ap)?[_\- ]?\d/i.test(pdf.link))) pdf = null;
+  const nameOf = (u) => decodeURIComponent(u.replace(/[?#].*$/, "").split("/").pop());
+  if (pdf && parts.length >= 5 && !/book|full|complete|whole|entire/i.test(nameOf(pdf.link)) && (parts.some((p) => p.u === pdf.link) || /ch(?:apter|ap)?[_\- ]?\d/i.test(nameOf(pdf.link)))) pdf = null;
   if (!pdf) {
     if (parts.length >= 5) { f.parts = parts; f.pages = null; f.heads = parts.map((p) => p.t).join("; ").slice(0, 2200); return finish(null); }
     // some publishers' sites (Springer, OAPEN) turn a tool away; the scientific index still records the whole book as free from its publisher
@@ -255,6 +256,7 @@ export async function checkBook(b, deps, opt) {
     // the book's own site: its home page (not a page deep in a download site) names the authors and offers the file
     const deep = page ? new URL(page.u).pathname.split("/").filter((x) => x && !/^index\./.test(x)).length : 9;
     if (!legit.length && near && page.au && (LICENCE.test(ptxt) || (FREE.test(ptxt) && deep <= (/\.(?:github|gitlab|netlify|readthedocs)\.io$|\.netlify\.app$/.test(host(page.u)) ? 1 : 0)))) legit.push("موقع الكتاب نفسه");
+    if (!legit.length && near && page.au && !deep && tokens(mainTitle(b.t)).some((w) => w.length >= 5 && host(page.u).replace(/[^a-z]/g, "").includes(w))) legit.push("موقع الكتاب نفسه");   // statlearning.com for "Statistical Learning"
     f.how = legit;
     if (!legit.length && !page) return no("ما له صفحة رسمية تعرضه مجاني");
     if (!legit.length) return maybe("لقيت ملف كامل، بس ما تأكدت إنه النسخة الرسمية");

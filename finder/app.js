@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const W = await import("./web.js" + Q);
-export const VERSION = "2.5", NEED_CORE = "1.1";
+export const VERSION = "2.6", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", tab: "new", books: [], run: null, alt: { books: [], run: null }, joined: [] }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -117,7 +117,7 @@ function prompt(group, cands, round) {
   L.push(`- ${swap ? "" : "Fill every field with the full number of books asked. "}If you know the book is free but not the PDF's address, give its page in \"u\" and leave "d" empty; every book is checked afterwards.`);
   L.push("", "Fields to fill:");
   for (const g of group) {
-    L.push(`[${g.id}] ${g.en}. Give ${g.swap ? "up to 4 different books, fewer when no more real ones exist" : `exactly ${Math.min(8, g.need * 2 + 2)} different books`}, the best and deepest first, on different topics${g.swap ? " if possible" : " within the field"}.`);
+    L.push(`[${g.id}] ${g.en}. Give ${g.swap ? "4 different books, or fewer only when you are sure no more real ones exist" : `exactly ${Math.min(8, g.need * 2 + 2)} different books`}, the best and deepest first, on different topics${g.swap ? " if possible" : " within the field"}.`);
     const c = cands[g.id] || [];
     if (c.length) L.push("  Hints only, free books seen in open catalogues (most are too narrow; take one only if it meets every rule): " + c.map((x) => `"${x.t}" (${x.a.join(", ")}, ${x.y || "?"}${x.p ? ", " + x.p : ""})`).join("; "));
     if (g.swap && round > 1 && c.shelf && c.shelf.length) L.push("  Search the open web first. At most ONE of your books for this field may come from this LibreTexts shelf (publisher \"LibreTexts\", its libretexts.org page in \"u\"), and only if it is as deep as the paid book: " + c.shelf.join("; "));
