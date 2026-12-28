@@ -33,7 +33,7 @@ export function lastNumber(list) {
 const PIRATE = /(?:^|\.)(?:oceanofpdf|libgen|library\.lol|z-?lib(?:rary)?|b-ok|1lib|pdfdrive|annas-archive|scribd|vdoc|dokumen|epdf|ebin|pdfcoffee|studocu|coursehero|docplayer|vdocuments?|dokodok|sci-hub|ebookee|avaxhome|freecomputerbooks|allitebooks|slideshare|academia|researchgate|kupdf|silo|idoc|doku|pdfroom|bookzz|booksc|ebook-?hunter|foxgreat|wowebook|issuu|yumpu|4shared|mediafire|mega|dropbox|telegram|t)\.(?:[a-z]{2,6})(?:\.[a-z]{2})?$/i;
 const SHOP = /(?:^|\.)(?:amazon|barnesandnoble|ebay|abebooks|goodreads|walmart|bookshop|google|wikipedia|reddit|youtube|facebook|x|twitter)\.[a-z.]{2,6}$/i;
 const ACADEMIC = /\.(?:edu|gov|mil)(?:\.[a-z]{2})?$|\.ac\.[a-z]{2}$|(?:^|\.)(?:uni-[a-z-]+|tu-[a-z-]+|ethz|epfl|unibe|uzh|unige|kth|chalmers|lth|liu|uio|ntnu|uu|tudelft|uva|rug|kuleuven|ugent|helsinki|aalto|polytechnique|ens|univ-[a-z-]+|mpg|cern|inria|cnrs|mit|sissa|unimi|unipd|polimi|ucm|upc|toronto|ubc|utoronto|mcgill|uwaterloo|ualberta|sfu)\.[a-z]{2,3}$/i;
-const OPENPUB = /(?:^|\.)(?:openstax\.org|openbookpublishers\.com|intechopen\.com|mdpi\.com|oapen\.org|doabooks\.org|ubiquitypress\.com|press\.lse\.ac\.uk|uclpress\.co\.uk|discovery\.ucl\.ac\.uk|nap\.edu|nap\.nationalacademies\.org|ncbi\.nlm\.nih\.gov|libretexts\.org|pressbooks\.pub|pressbooks\.bccampus\.ca|opentextbc\.ca|ocw\.mit\.edu|openlearninglibrary\.mit\.edu|direct\.mit\.edu|arxiv\.org|frontiersin\.org|scholarworks\.[a-z.]+|vtechworks\.lib\.vt\.edu|milneopentextbooks\.org|open\.umn\.edu|bookdown\.org|fao\.org|who\.int|usgs\.gov|nist\.gov|nasa\.gov|ipcc\.ch|language-sciencepress\.org|langsci-press\.org|ecampusontario\.pressbooks\.pub|oercommons\.org|aimath\.org|worldscientific\.com|iopscience\.iop\.org)$/i;
+const OPENPUB = /(?:^|\.)(?:openstax\.org|openbookpublishers\.com|mdpi\.com|oapen\.org|doabooks\.org|ubiquitypress\.com|press\.lse\.ac\.uk|uclpress\.co\.uk|discovery\.ucl\.ac\.uk|nap\.edu|nap\.nationalacademies\.org|ncbi\.nlm\.nih\.gov|libretexts\.org|pressbooks\.pub|pressbooks\.bccampus\.ca|opentextbc\.ca|ocw\.mit\.edu|openlearninglibrary\.mit\.edu|direct\.mit\.edu|arxiv\.org|frontiersin\.org|scholarworks\.[a-z.]+|vtechworks\.lib\.vt\.edu|milneopentextbooks\.org|open\.umn\.edu|bookdown\.org|fao\.org|who\.int|usgs\.gov|nist\.gov|nasa\.gov|ipcc\.ch|language-sciencepress\.org|langsci-press\.org|ecampusontario\.pressbooks\.pub|oercommons\.org|aimath\.org|worldscientific\.com|iopscience\.iop\.org)$/i;
 export const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return ""; } };
 export const kind = (u) => { const h = host(u); return !h ? "bad" : PIRATE.test(h) ? "pirate" : SHOP.test(h) ? "shop" : OPENPUB.test(h) ? "open" : ACADEMIC.test(h) ? "academic" : "other"; };
 const site = (u) => host(u).split(".").slice(/\.(?:ac|co|edu|gov|org)\.[a-z]{2}$/.test(host(u)) ? -3 : -2).join(".");
@@ -150,6 +150,7 @@ export async function checkBook(b, deps, opt) {
   const no = (why) => ({ state: "no", why, f }), maybe = (why) => ({ state: "maybe", why, f }), hand = (why) => ({ state: "hand", why, f });
   if (!b.t || !(b.a || []).length) return no("ناقصه اسم الكتاب أو المؤلف");
   if (onList(b, opt.list)) return no("موجود في لستتك");
+  if (/intech/i.test(b.p + " " + b.u + " " + b.d)) return no("مجموعة مقالات متفرقة، مو كتاب واحد");
   const cat = await catalog(b, deps).catch(() => ({}));
   f.cat = cat;
   const urls = [];
@@ -197,7 +198,7 @@ export async function checkBook(b, deps, opt) {
   // one chapter of a book that comes as chapter files isn't the book, however long it is
   if (pdf && parts.length >= 5 && (parts.some((p) => p.u === pdf.link) || /ch(?:apter|ap)?[_\- ]?\d/i.test(pdf.link))) pdf = null;
   if (!pdf) {
-    if (parts.length >= 5) { f.parts = parts; f.pages = null; return finish(null); }
+    if (parts.length >= 5) { f.parts = parts; f.pages = null; f.heads = parts.map((p) => p.t).join("; ").slice(0, 2200); return finish(null); }
     // some publishers' sites (Springer, OAPEN) turn a tool away; the scientific index still records the whole book as free from its publisher
     if (cat.whole && cat.year >= opt.minYear && (!opened || dead)) { f.year = cat.year; f.yearFrom = "من الفهرس العلمي"; f.page = (page && page.u) || (cat.pages || [])[0] || (cat.pdfs || [])[0] || b.u; f.pdf = (cat.pdfs || [])[0] || null; f.unread = true; f.how = ["الفهرس العلمي مسجله كتاب كامل ومجاني من ناشره"]; return { state: "ok", why: "", f }; }
     if (!opened) { f.page = b.u; return dead ? (cat.seen ? hand("الكتاب موجود في الفهارس، بس موقعه ما فتح للأداة") : maybe("صفحته ما انفتحت للأداة")) : no("ما له رابط شغال"); }
@@ -206,7 +207,7 @@ export async function checkBook(b, deps, opt) {
     if (page) return no("صفحته موجودة، بس ما فيها نسخة PDF مجانية كاملة");
     return no(best ? "الملف اللي في الرابط مو نفس الكتاب" : "الرابط ما يوصل لصفحة الكتاب");
   }
-  Object.assign(f, { pdf: pdf.u, pages: pdf.pages });
+  Object.assign(f, { pdf: pdf.u, pages: pdf.pages, heads: pdf.heads });
   if (SAMPLE.test(pdf.first.slice(0, 6000))) return no("الملف المجاني عينة مو الكتاب كامل");
   if (pdf.toc && pdf.toc > pdf.pages * 1.12 + 40) return no(`الملف المجاني ناقص: فهرسه يوصل صفحة ${pdf.toc} وهو ${pdf.pages}`);
   return finish(null);
@@ -325,7 +326,7 @@ export function pdfOpener(pdfjs, get) {
         if (line) { s += line + "\n"; lines.push(line.trim()); }
         if (i <= 14) first += s + "\n";
       }
-      return { pages, first, toc: contentsEnd(lines), metaTitle: String(meta.Title || ""), metaAuthor: String(meta.Author || ""), size: total };
+      return { pages, first, toc: contentsEnd(lines), heads: lines.filter((l) => /\p{L}{3}.*?[\s.·…]+\d{1,4}\s*$/u.test(l) || /^(?:chapter|part|\d{1,2}(?:\.\d+)?)\s+\p{L}/iu.test(l)).map((l) => l.replace(/[.·…\s]{3,}/g, " ").slice(0, 90)).join("; ").slice(0, 2200), metaTitle: String(meta.Title || ""), metaAuthor: String(meta.Author || ""), size: total };
     } catch (e) { return { err: /password/i.test(e.name + e.message) ? "الملف مقفول" : String(e.message || e).slice(0, 80) }; }
     finally { clearTimeout(t); try { task.destroy(); } catch (e) { /* gone */ } }
   };

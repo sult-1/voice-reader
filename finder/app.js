@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const W = await import("./web.js" + Q);
-export const VERSION = "1.6", NEED_CORE = "1.1";
+export const VERSION = "1.7", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", tab: "new", books: [], run: null, alt: { books: [], run: null }, joined: [] }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -28,9 +28,17 @@ addEventListener("message", (e) => {
   if (d.bf === "note") onNote(d.text);
 });
 const post = (m) => new Promise((r) => { const id = Date.now().toString(36) + "-" + (++seq); wait.set(id, r); postMessage({ ...m, id }, location.origin); });
+let running = false, stopped = false;
 let slots = 6; const line = [];
 async function limited(fn) { if (slots <= 0) await new Promise((r) => line.push(r)); slots--; try { return await fn(); } finally { slots++; const n = line.shift(); if (n) n(); } }
-const get = (url, o) => limited(() => post({ bf: "get", url, ...o }));
+// OAPEN answers one request at a time and asks for a pause when hurried
+const turn = {}; const SLOW = /(?:^|\.)(?:oapen\.org|doabooks\.org)$/;
+async function get(url, o) {
+  let h = ""; try { h = new URL(url).hostname; } catch (e) { /* the helper says so */ }
+  if (!SLOW.test(h)) return limited(() => post({ bf: "get", url, ...o }));
+  const mine = (turn[h] || Promise.resolve()).then(async () => { let r; for (let i = 0; i < 3; i++) { r = await post({ bf: "get", url, ...o }); await sleep(r.status === 429 ? 12000 : 700); if (r.status !== 429 || stopped) break; } return r; });
+  turn[h] = mine.catch(() => null); return mine;
+}
 const DIRECT = /^https:\/\/(api\.openalex\.org|openlibrary\.org|open\.umn\.edu|openstax\.org\/apps)\b/;
 async function json(url) {
   try {
@@ -83,6 +91,7 @@ function prompt(group, cands, round) {
   L.push(`- Edition or last update in ${S.minYear} or later, ${GOOD_YEAR} or later preferred. Give the newest free edition and its true year.`);
   L.push("- University level or above; prefer advanced undergraduate and graduate textbooks or monographs with real mathematics, methods or evidence. No popular science, no school level, no thin introductions.");
   L.push("- Choose the core of the field first: a full course textbook a professor would assign, or a broad reference. Start from the well-known free textbooks that authors and universities put online themselves. Avoid narrow topics (one species, one drug, one instrument, one country) and edited collections of chapters.");
+  L.push("- Never IntechOpen or other collections of separate papers.");
   L.push("- The complete book, at least 200 pages, in one PDF. Not a sample, a single chapter, slides, a journal issue, conference proceedings or an edited pile of unrelated papers.");
   L.push("- No psychology, self-help, philosophy or anything speculative or unproven.");
   L.push("- Never a pirated copy or a shop page. Good places: authors' own pages, university sites, Springer Open, Cambridge/MIT/Princeton open access, OAPEN/DOAB, LibreTexts, Open Book Publishers, arXiv books.");
@@ -90,7 +99,7 @@ function prompt(group, cands, round) {
   L.push("- Fill every field with the full number of books asked. If you know the book is free but not the PDF's address, give its page in \"u\" and leave \"d\" empty; every book is checked afterwards.");
   L.push("", "Fields to fill:");
   for (const g of group) {
-    L.push(`[${g.id}] ${g.en}. Give exactly ${Math.min(8, g.need * 2 + 2)} different books, the best and deepest first, on different topics${g.swap ? " if possible" : " within the field"}.`);
+    L.push(`[${g.id}] ${g.en}. Give exactly ${Math.min(8, g.need * 2 + (g.swap ? 3 : 2))} different books, the best and deepest first, on different topics${g.swap ? " if possible" : " within the field"}.`);
     const c = cands[g.id] || [];
     if (c.length) L.push("  Hints only, free books seen in open catalogues (most are too narrow; take one only if it meets every rule): " + c.map((x) => `"${x.t}" (${x.a.join(", ")}, ${x.y || "?"}${x.p ? ", " + x.p : ""})`).join("; "));
     if (g.fails && g.fails.length) L.push("  Already checked and rejected, do not repeat: " + g.fails.slice(-14).map((x) => `"${x.t}" (${x.why})`).join("; "));
@@ -101,6 +110,23 @@ function prompt(group, cands, round) {
   L.push("Do not write anything about copyright, licences, permissions or terms of use, not in the fields and not around the code block. The list is for one person's private study.");
   if (round > 1) L.push("The earlier proposals failed the check, so verify each address with a search this time.");
   return L.join("\n");
+}
+/** The last question before a book enters the list: is it deep enough? Gemini judges from the contents the tool read inside the file, not from the title. */
+function judgePrompt(list, groups) {
+  const L = ["You judge whether free books are deep enough for a reader who studies at advanced undergraduate and graduate level. Judge from the contents given, which were read from the files themselves, and from what you know of the book."];
+  L.push("", "Books:");
+  list.forEach((b, i) => { const g = groups.find((x) => x.id === b.s); L.push(`#${i + 1} "${b.t}" (${(b.a || []).join(", ")}, ${b.f.year || "?"}, ${b.f.pages ? b.f.pages + " pages" : b.f.parts ? b.f.parts.length + " chapter files" : "pages unknown"}). ${g.swap ? `Meant to replace the paid book "${g.swap}"` : `Meant as a core book for: ${g.en}`}. Contents: ${b.f.heads || "not read"}`); });
+  L.push("", 'Reply with ONE code block and nothing else: one JSON object per line, one line per book. Keys: "i" the number; "k" one of "textbook","monograph","notes","collection"; "d" depth 0 to 10, where 10 is a leading graduate textbook and 5 a light first-year text; "c" 0 to 10, how well it covers ' + "the field, or for a replacement the paid book's whole subject" + ', where one narrow topic is 3 or less; "r" the reason in one short simple Arabic sentence. Be strict. Nothing about copyright or licences.');
+  return L.join("\n");
+}
+async function judge(list, groups) {
+  if (!list.length) return;
+  const text = await askGemini(judgePrompt(list, groups)); if (!text) return;
+  for (const m of text.matchAll(/\{[^{}]*\}/g)) {
+    let o; try { o = JSON.parse(m[0]); } catch (e) { continue; } const b = list[+o.i - 1]; if (!b) continue;
+    const g = groups.find((x) => x.id === b.s); b.j = { d: +o.d || 0, c: +o.c || 0, k: String(o.k || ""), r: String(o.r || "").slice(0, 200) };
+    if (b.j.k === "collection" || b.j.d < 6 || b.j.c < (g.swap ? 6 : 5)) { b.state = "no"; b.why = (b.j.k === "collection" ? "مجموعة مقالات، مو كتاب واحد. " : b.j.d < 6 ? "أخف من اللي تبيه. " : "موضوعه ضيق. ") + b.j.r; g.fails.push({ t: b.t, why: b.j.k === "collection" ? "a collection of papers" : b.j.d < 6 ? "not deep enough" : "too narrow" }); }
+  }
 }
 function parse(text, group) {
   const out = [], ids = group.map((g) => g.id);
@@ -118,7 +144,7 @@ function parse(text, group) {
 }
 
 // ----------------------------------------------------------------- run --
-let running = false, stopped = false;
+
 const say = (t) => { $("status").textContent = t; $("work").classList.toggle("hide", !t); };
 const showWork = (on) => $("work").classList.toggle("hide", !on);
 const lock = () => { const off = running || !link || !S.allow2; for (const id of ["goNew", "goAlt", "goJoin"]) $(id).disabled = off; $("stop").classList.toggle("hide", !running); for (const t of document.querySelectorAll("[data-tab]")) t.disabled = running; if (running) showWork(true); };
@@ -134,7 +160,7 @@ async function askGemini(text) {
   }
   return null;
 }
-const score = (b) => (b.f.year >= GOOD_YEAR ? 4 : 0) + ({ grad: 3, advanced: 2 }[b.lv] || 0) + (b.f.pages >= 250 ? 2 : 0) + Math.min(2, (b.f.how || []).length) + (b.f.unread ? -3 : 0) + Math.max(0, (b.f.year || 0) - 2020) * 0.2;
+const score = (b) => (b.j ? b.j.d * 0.8 + b.j.c * 0.6 : 0) + (b.f.year >= GOOD_YEAR ? 4 : 0) + ({ grad: 3, advanced: 2 }[b.lv] || 0) + (b.f.pages >= 250 ? 2 : 0) + Math.min(2, (b.f.how || []).length) + (b.f.unread ? -3 : 0) + Math.max(0, (b.f.year || 0) - 2020) * 0.2;
 const pool = (id) => R().books.filter((b) => b.s === id && b.state === "ok" && !b.off).sort((a, b) => score(b) - score(a));
 const enough = (g) => g.need - pool(g.id).length;
 async function go(mode) {
@@ -176,6 +202,8 @@ async function go(mode) {
           if (r.state !== "ok") g.fails.push({ t: b.t, why: WHY(r) });
           left--; doing(); save(); paint();
         } }));
+        const fresh = list.filter((b) => b.state === "ok");
+        if (fresh.length && !stopped) { onNote = () => say(`${tag}: جيميناي يقيّم عمق ${fresh.length} كتاب من فهارسها`); onNote(); await judge(fresh, short); onNote = () => {}; save(); paint(); }
       }
       if (stopped) break;
     }
@@ -199,6 +227,7 @@ function card(b, n) {
   if (b.x) d.append(el("div", "", b.x));
   if (b.state === "ok") d.append(el("div", "facts ok", f.unread ? (f.how || []).join("، ") + ". موقعه ما فتح ملفه للأداة، فافتحه أنت قبل تعتمده." : f.parts ? `منشور فصول: ${f.parts.length} ملف PDF، ` + (f.how || []).join("، ") + (f.joined ? `. جمعتها في «${f.joined}»` : ". اضغط «اجمعه» يصير ملف واحد") : "تأكدت: فتحت الملف ولقيته كامل، " + (f.how || []).join("، ") + ". السنة " + (f.yearFrom || "")));
   else d.append(el("div", "facts " + (b.state === "no" ? "bad" : "warn"), b.why));
+  if (b.state === "ok" && b.j) d.append(el("div", "facts", `العمق ${b.j.d} من 10، والتغطية ${b.j.c} من 10. ${b.j.r}`));
   const r = el("div", "row");
   const a = (u, t) => { if (!u || !/^https?:/.test(u)) return; const x = el("a", "", t); x.href = u; x.target = "_blank"; x.rel = "noopener noreferrer"; r.append(x); };
   a(f.page || (b.state !== "ok" ? b.u : ""), "صفحة الكتاب"); a(f.pdf, "ملف PDF");
