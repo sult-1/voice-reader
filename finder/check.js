@@ -126,7 +126,7 @@ export function chapterLinks(html, base) {
     const v = F[1].map((o) => o.d), stem = F[0].replace(/-?ch(?:apter|ap)?-?$/, "");
     if (new Set(v).size === v.length && Math.max(...v) - Math.min(...v) < v.length + 3) {
       const tail = stem.length >= 12 ? L.filter((x) => x.k !== F[0] && x.k.startsWith(stem) && /appendi|glossary|index|references|bibliograph/.test(x.k)) : [];
-      return [...F[1].sort((p, q) => p.d - q.d).map((o) => o.x), ...tail].map((x) => ({ u: x.u, t: x.t.slice(0, 100) }));
+      return [...F[1].sort((p, q) => p.d - q.d).map((o) => (o.x.own && !/\.pdf$/i.test(o.x.t) ? o.x : { ...o.x, t: "Chapter " + o.d })), ...tail].map((x) => ({ u: x.u, t: x.t.slice(0, 100) }));
     }
   }
   const nums = L.filter((x) => x.n != null), firstN = L.findIndex((x) => x.n != null);
