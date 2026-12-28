@@ -7,7 +7,7 @@ const SMALL = new Set("a an the of and in on to for with by from at as is its".s
 export const mainTitle = (t) => { const s = String(t || "").replace(/\s*[(（].*?[)）]\s*/g, " "); const m = s.split(/\s*[:：]\s+|\s+[—–-]\s+/)[0]; return norm(m).split(" ").length >= 2 || m.length > 8 ? m : s; };
 export const tokens = (t) => norm(t).split(" ").filter((w) => w && !SMALL.has(w));
 const bare = (t) => norm(t).replace(/^(?:the|a|an) /, "");
-export const surname = (a) => { const s = String(a || "").replace(/\b(jr|sr|ii|iii|phd|md)\b\.?/gi, "").trim(); const x = s.includes(",") ? s.split(",")[0] : s.split(/\s+/).pop(); return norm(x || ""); };
+export const surname = (a) => { const s = String(a || "").replace(/\b(jr|sr|ii|iii|iv|phd|md)\b\.?/gi, "").replace(/\s+V\.?$/, "").replace(/[\s,]+$/, "").trim(); const x = s.includes(",") ? s.split(",")[0] : s.split(/\s+/).pop(); return norm(x || ""); };
 
 // ------------------------------------------------------------- his list --
 /** Is this book on the list text already? The whole main title must be there; a short title also needs an author's name near it. */
@@ -43,7 +43,7 @@ export function ownedBy(u, authors) {   // the author's own page: a surname in t
 }
 
 // ----------------------------------------------------------------- text --
-const FREE = /creative commons|\bcc[- ]by\b|\bcc0\b|open access|open[- ]source (?:text)?book|freely (?:available|download|accessible)|free(?:ly)? (?:to )?(?:download|online|pdf|electronic|copy|version|textbook|book)|free of charge|available (?:for )?free|for (?:your )?(?:own )?personal use|(?:permission|agreement|courtesy|consent) (?:of|from|with) (?:the |our )?(?:publisher|press|cambridge|springer|princeton|mit press|oxford|cup|oup)|(?:cambridge|springer|princeton|mit press|oxford)[^.]{0,60}(?:kindly|agreed|allow|permi)|gnu free documentation|public domain/i;
+const FREE = /creative commons|\bcc[- ]by\b|\bcc0\b|open access|open[- ]source (?:text)?book|freely (?:available|download|accessible)|free(?:ly)? (?:to )?(?:download|online|pdf|electronic|copy|version|textbook|book)|free of charge|without (?:any )?charge|available (?:for )?free|for (?:your )?(?:own )?personal use|(?:permission|agreement|courtesy|consent) (?:of|from|with) (?:the |our )?(?:publisher|press|cambridge|springer|princeton|mit press|oxford|cup|oup)|(?:cambridge|springer|princeton|mit press|oxford)[^.]{0,60}(?:kindly|agreed|allow|permi)|gnu free documentation|public domain/i;
 const LICENCE = /creative commons|creativecommons\.org|\bcc[- ]by(?:[- ](?:nc|sa|nd))*\b|\bcc0\b|gnu free documentation|open access (?:book|publication|title)|this (?:book|work|title) is (?:published )?open access/i;
 const SAMPLE = /\b(?:sample chapters?|excerpt from|this excerpt|preview only|table of contents only|look inside)\b/i;
 /** Share of the main title's words that stand in this text. */

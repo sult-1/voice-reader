@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const W = await import("./web.js" + Q);
-export const VERSION = "2.4", NEED_CORE = "1.1";
+export const VERSION = "2.5", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", tab: "new", books: [], run: null, alt: { books: [], run: null }, joined: [] }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -252,7 +252,7 @@ function card(b, n) {
   if (b.state === "ok" && b.j) d.append(el("div", "facts", `العمق ${b.j.d} من 10، والتغطية ${b.j.c} من 10. ${b.j.r}`));
   const r = el("div", "row");
   const a = (u, t) => { if (!u || !/^https?:/.test(u)) return; const x = el("a", "", t); x.href = u; x.target = "_blank"; x.rel = "noopener noreferrer"; r.append(x); };
-  a(f.page || (b.state !== "ok" ? b.u : ""), "صفحة الكتاب"); a(f.pdf, "ملف PDF");
+  a(f.page || (b.state !== "ok" ? b.u : ""), "صفحة الكتاب"); if (b.state !== "maybe") a(f.pdf, "ملف PDF");   // an unconfirmed copy is not linked
   if (b.state === "ok" && f.parts && !f.joined) { const x = el("button", "", "اجمعه في PDF واحد"); x.disabled = running; x.onclick = () => joinBook({ url: f.page, title: b.t, author: (b.a || []).join(", "), parts: f.parts, n: b.num }, (name, pages) => { f.joined = name; f.pages = pages; }); r.append(x); }
   if (b.state === "ok") { const x = el("button", "", "ما أبيه"); x.onclick = () => { b.off = true; save(); paint(); }; r.append(x); }
   if (b.state === "maybe" || b.state === "hand") { const x = el("button", "", "شفته وتمام، ضيفه"); x.onclick = () => { b.state = "ok"; b.f.how = ["أنت تأكدت منه"]; b.f.yearFrom = b.f.year ? b.f.yearFrom : "حسب جيميناي"; save(); paint(); }; r.append(x); }
