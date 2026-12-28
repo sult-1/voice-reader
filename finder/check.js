@@ -116,6 +116,10 @@ export function chapterLinks(html, base) {
   const by = {}; for (const x of out) (by[x.h] = by[x.h] || []).push(x);
   let L = Object.values(by).sort((a, b) => b.length - a.length)[0] || [];
   if (L.length < 4) return [];
+  // when the chapters share one naming ("BookCh1", "BookCh2"…), the page's other files (papers, handouts) are not the book
+  const fam = {}; for (const x of L) { const f = decodeURIComponent(x.u.split("/").pop().split("?")[0].replace(/%(?![0-9a-f]{2})/gi, "%25")).replace(/\.pdf$/i, "").replace(/\[[^\]]*\]/g, ""), d = f.match(/\d+/g); if (d) (fam[f.replace(/\d+/g, "#").toLowerCase()] = fam[f.replace(/\d+/g, "#").toLowerCase()] || []).push({ x, d: +d[d.length - 1] }); }
+  const F = Object.values(fam).sort((p, q) => q.length - p.length)[0];
+  if (F && F.length >= 5) { const v = F.map((o) => o.d); if (new Set(v).size === v.length && Math.max(...v) - Math.min(...v) < v.length + 3) return F.sort((p, q) => p.d - q.d).map((o) => ({ u: o.x.u, t: o.x.t.slice(0, 100) })); }
   const nums = L.filter((x) => x.n != null), firstN = L.findIndex((x) => x.n != null);
   if (nums.length >= L.length * 0.6 && new Set(nums.map((x) => x.n)).size >= nums.length * 0.7) {
     const back = /appendi|index|bibliograph|references|glossary|afterword/i;
