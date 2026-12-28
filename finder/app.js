@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const W = await import("./web.js" + Q);
-export const VERSION = "3.1", NEED_CORE = "1.1";
+export const VERSION = "3.2", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", tab: "new", books: [], run: null, alt: { books: [], run: null }, joined: [] }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -75,8 +75,10 @@ async function candidates(s) {
     if (++n >= 10) break;
   }
   // LibreTexts: titles only, the whole shelf, so Gemini picks from books that are really there
-  const shelf = (lib || []).filter((x) => s.libs.includes(x.lib) && x.y >= S.minYear && !/^(?:map|book|remixer|supplement|exercises?|worksheets?|lab)\b|introductory chemistry|preparatory|survey of|concepts in|for allied|high school|k-?12/i.test(x.t) && !C.onList({ t: x.t, a: x.a }, known()));
-  out.shelf = shelf.map((x) => x.t + (x.a[0] ? " (" + x.a[0] + ")" : "")).slice(0, 140);
+  const shelf = (lib || []).filter((x) => s.libs.includes(x.lib) && x.y >= S.minYear && !/^(?:map|book|remixer|supplement|exercises?|worksheets?|lab)\b|introductory chemistry|preparatory|survey of|concepts in|for allied|high school|k-?12|pre-?(?:algebra|calculus)|elementary|beginning|basic |trigonometry|college (?:algebra|math)|corequisite|arithmetic|for (?:elementary|liberal|the liberal|non)|guide|manual|workbook|project|readings/i.test(x.t) && !C.onList({ t: x.t, a: x.a }, known()));
+  // a part of the shelf each time, another part next time: a question near 30,000 letters sometimes would not leave Gemini's box
+  for (let i = shelf.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [shelf[i], shelf[j]] = [shelf[j], shelf[i]]; }
+  out.shelf = [...new Set(shelf.map((x) => x.t.slice(0, 80)))].slice(0, 55);
   return out;
 }
 
@@ -125,7 +127,7 @@ function prompt(group, cands, round) {
     if (g.fails && g.fails.length) L.push("  Already checked and rejected, do not repeat: " + g.fails.slice(-14).map((x) => `"${x.t}" (${x.why})`).join("; "));
     const have = R().books.filter((b) => b.s === g.id && b.state === "ok").map((b) => b.t); if (have.length) L.push("  Already accepted, do not repeat: " + have.join("; "));
   }
-  if (!swap) L.push("", "Reader's list (do not repeat):", titlesOf(known()).join("\n"));   // replacements are compared with his list afterwards, so the question stays short
+  if (!swap) L.push("", "Reader's list (do not repeat):", titlesOf(known()).map((t) => t.slice(0, 80)).join("\n"));   // replacements are compared with his list afterwards, so the question stays short
   L.push("", 'End your reply with ONE code block: one JSON object per line, no array, no comments. A few short lines about your searches may come before it. Keys: "s" field id from the brackets above; "t" exact title in English; "a" array of authors; "e" edition or version, "" if none; "y" year of that edition; "p" publisher or university; "u" the book\'s official page; "d" direct address of the complete PDF, "" if unknown; "lv" one of "grad","advanced","undergrad"; "ar" the title in Arabic; "x" what the book teaches and why it is worth reading, in 2 short simple Arabic sentences.');
   L.push("Do not write anything about copyright, licences, permissions or terms of use, not in the fields and not around the code block. The list is for one person's private study.");
   if (round > 1) L.push("The earlier proposals failed the check, so verify each address with a search this time.");
