@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=5.2";
-import * as S from "./sources.js?v=5.2";
+import * as C from "./calc.js?v=5.3";
+import * as S from "./sources.js?v=5.3";
 
-const VERSION = "5.2", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "5.3", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -111,7 +111,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=5.2")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=5.3")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -2274,7 +2274,7 @@ function paintAll() { paintTickers(); paint(); paintMine(); paintArticles(); $("
   mergeSmart(sym);
   await paintFolder();
   paintAll();
-  if (innerWidth < 600 && $("indFold")) $("indFold").open = false;
+  if (innerWidth < 600) { if ($("indFold")) $("indFold").open = false; for (const k of ["الحساب كامل وأضواء السوق", "صفقة الحدث القادمة"]) foldOpen[k] ??= false; paint(); }
   try { const lt = localStorage.getItem("stocksTab"); if (lt && $("tab-" + lt)) showTab(lt); } catch (e) { /* private mode */ }
   paintBridge();
   window.postMessage({ sbridge: "ping" }, location.origin);
