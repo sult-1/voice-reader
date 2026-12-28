@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const W = await import("./web.js" + Q);
-export const VERSION = "2.6", NEED_CORE = "1.1";
+export const VERSION = "2.7", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", tab: "new", books: [], run: null, alt: { books: [], run: null }, joined: [] }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -117,7 +117,7 @@ function prompt(group, cands, round) {
   L.push(`- ${swap ? "" : "Fill every field with the full number of books asked. "}If you know the book is free but not the PDF's address, give its page in \"u\" and leave "d" empty; every book is checked afterwards.`);
   L.push("", "Fields to fill:");
   for (const g of group) {
-    L.push(`[${g.id}] ${g.en}. Give ${g.swap ? "4 different books, or fewer only when you are sure no more real ones exist" : `exactly ${Math.min(8, g.need * 2 + 2)} different books`}, the best and deepest first, on different topics${g.swap ? " if possible" : " within the field"}.`);
+    L.push(`[${g.id}] ${g.en}. Give exactly ${g.swap ? 4 : Math.min(8, g.need * 2 + 2)} different books, the best and deepest first, on different topics${g.swap ? " if possible" : " within the field"}.`);
     const c = cands[g.id] || [];
     if (c.length) L.push("  Hints only, free books seen in open catalogues (most are too narrow; take one only if it meets every rule): " + c.map((x) => `"${x.t}" (${x.a.join(", ")}, ${x.y || "?"}${x.p ? ", " + x.p : ""})`).join("; "));
     if (g.swap && round > 1 && c.shelf && c.shelf.length) L.push("  Search the open web first. At most ONE of your books for this field may come from this LibreTexts shelf (publisher \"LibreTexts\", its libretexts.org page in \"u\"), and only if it is as deep as the paid book: " + c.shelf.join("; "));
@@ -219,7 +219,7 @@ async function go(mode) {
         const q = [...list];
         await Promise.race([halted, Promise.all([0, 1, 2, 3, 4].map(async () => { while (q.length && !stopped) {
           const b = q.shift(); let r;
-          try { r = await C.checkBook(b, { get, json, openPdf }, { minYear: S.minYear, minPages: MIN_PAGES, list: known(), paid: (x) => { const g = short.find((y) => y.id === x.s); return !!(g && g.swap) && C.norm(C.mainTitle(x.t)) === C.norm(C.mainTitle(g.swap.split(/\s+[—–]\s+/)[0])); } }); } catch (e) { r = { state: "maybe", why: "التأكد وقف: " + e.message, f: {} }; }
+          try { r = await C.checkBook(b, { get, json, openPdf }, { minYear: S.minYear, minPages: MIN_PAGES, list: known(), paid: (x) => { const g = short.find((y) => y.id === x.s); if (!g || !g.swap) return false; const [t, by] = g.swap.split(/\s+[—–]\s+/); return C.norm(C.mainTitle(x.t)) === C.norm(C.mainTitle(t)) && (!by || C.authorIn(x.a, by)); } }); } catch (e) { r = { state: "maybe", why: "التأكد وقف: " + e.message, f: {} }; }
           if (stopped) return; Object.assign(b, r); store.books.push(b); const g = short.find((x) => x.id === b.s);
           if (r.state !== "ok") g.fails.push({ t: b.t, why: WHY(r) });
           if (stopped) return; left--; doing(); save(); paint();
