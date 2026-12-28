@@ -199,7 +199,7 @@ async function go(mode) {
   if (!groups.length) return say(mode === "alt" ? "اكتب كتاب واحد على الأقل." : "اختر علم واحد على الأقل.");
   if (!(await allowedNow())) return;
   running = true; fresh();
-  putAside();
+  putAside(); S.next = C.lastNumber(S.list) + 1; $("next").value = S.next;
   const store = R(); store.books = []; store.copied = false; // a new run starts clean; what he copied is in his list text already
   store.run = { t: Date.now(), groups: groups.map((g) => ({ id: g.id, ar: g.ar, need: g.need, n: g.n || null, swap: g.swap || null })), asked: 0, proposed: 0 };
   save(); paint(); lock(); setBar(0.02);
@@ -366,7 +366,7 @@ paintList();
 if (S.doc) { $("doc").href = S.doc; $("doc").classList.remove("hide"); }
 const tab = (t) => { S.tab = t; save(); for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === t)); for (const p of document.querySelectorAll("[data-pane]")) p.classList.toggle("hide", p.dataset.pane !== t); $("copied").textContent = ""; if (!running) say(""); paint(); };
 for (const b of document.querySelectorAll("[data-tab]")) b.onclick = () => tab(b.dataset.tab);
-const start = (m) => { if (running) return; putAside(); S.next = C.lastNumber(S.list) + 1; $("next").value = S.next; go(m); };
+const start = (m) => go(m);
 $("goNew").onclick = () => start("new"); $("goAlt").onclick = () => start("alt");
 $("stop").onclick = () => { stopped = true; halt(); for (const [, f] of wait) f({ status: 0, err: "stop" }); wait.clear(); say("أوقف"); };
 
