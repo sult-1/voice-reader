@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const W = await import("./web.js" + Q);
-export const VERSION = "1.4", NEED_CORE = "1.1";
+export const VERSION = "1.5", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", tab: "new", books: [], run: null, alt: { books: [], run: null }, joined: [] }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -71,6 +71,11 @@ const titlesOf = (list) => {   // his list as short lines: only the lines that n
   return [...new Set(out)].slice(0, 220);
 };
 const known = () => S.list;
+// Numbers matter to him: a replacement takes the number of the book it replaces, a joined book its own
+// number, and only a book without one takes the next number after the last in his list.
+const entries = () => S.list.split("\n").map((l, i) => { const m = /^\s*(\d{1,4})\s*[.\-)]\s*(.+)$/.exec(l); return m && { i, n: +m[1], t: m[2].split(/\s+[—–]\s+/)[0].trim(), l }; }).filter(Boolean);
+function numberOf(title) { const a = C.norm(C.mainTitle(title)).replace(/^(?:the|a|an) /, ""); if (a.length < 5) return null; const e = entries().find((x) => { const b = C.norm(C.mainTitle(x.t)).replace(/^(?:the|a|an) /, ""); return b === a || (a.split(" ").length > 2 && b.startsWith(a)) || (b.split(" ").length > 2 && a.startsWith(b)); }); return e ? e.n : null; }
+const splitNum = (l) => { const m = /^\s*(\d{1,4})(?:\s*[.\-):]\s*|\s+)(?=\S)(.+)$/.exec(l); return m ? { n: +m[1], x: m[2].trim() } : { n: null, x: l.trim() }; };
 function prompt(group, cands, round) {
   const L = [];
   L.push("You are helping one reader extend a personal list of deep science books. Every book must be FREE and LEGAL: the author, a university or the publisher offers the COMPLETE book as one PDF file. Search the web to confirm each book and its address before you list it.");
@@ -135,14 +140,14 @@ const enough = (g) => g.need - pool(g.id).length;
 async function go(mode) {
   if (running) return;
   const groups = mode === "alt"
-    ? S.swaps.split("\n").map((x) => x.trim()).filter(Boolean).map((x) => ({ id: "swap" + C.norm(x).replace(/ /g, "").slice(0, 30), ar: "بديل " + x, en: `a free replacement for the paid book "${x}": same subject, same scope, same depth or deeper`, need: 1, swap: x, fails: [] }))
+    ? S.swaps.split("\n").map(splitNum).filter((o) => o.x).map(({ n, x }) => ({ n: n || numberOf(x.split(/\s+[—–]\s+/)[0]), id: "swap" + C.norm(x).replace(/ /g, "").slice(0, 30), ar: "بديل " + x, en: `a free replacement for the paid book "${x}": same subject, same scope, same depth or deeper`, need: 1, swap: x, fails: [] }))
     : SCIENCES.filter((s) => S.sci.includes(s.id)).map((s) => ({ ...s, need: S.per, fails: [] }));
   showWork(true);
   if (!groups.length) return say(mode === "alt" ? "اكتب كتاب واحد على الأقل." : "اختر علم واحد على الأقل.");
   if (!(await allowedNow())) return;
   running = true; stopped = false;
   const store = R(); store.books = []; // a new run starts clean; what he copied is in his list text already
-  store.run = { t: Date.now(), groups: groups.map((g) => ({ id: g.id, ar: g.ar, need: g.need })), asked: 0, proposed: 0 };
+  store.run = { t: Date.now(), groups: groups.map((g) => ({ id: g.id, ar: g.ar, need: g.need, n: g.n || null, swap: g.swap || null })), asked: 0, proposed: 0 };
   save(); paint(); lock(); setBar(0.02);
   try {
     say("أجمع الكتب المفتوحة من الفهارس العلمية");
@@ -209,14 +214,14 @@ function paint() {
   const ch = chosen(), box = $("books"); box.textContent = ""; let n = S.next || 1, total = 0;
   for (const { g, list, more } of ch) {
     if (!list.length && running) continue;
-    box.append(el("h3", "", g.ar));
-    for (const b of list) { b.num = n; box.append(card(b, n++)); total++; }
+    box.append(el("h3", "", (g.n ? g.n + ". " : "") + g.ar));
+    for (const b of list) { b.num = g.n || n++; box.append(card(b, b.num)); total++; }
     if (!list.length) box.append(el("div", "muted", "ما لقيت له كتاب مجاني يجتاز التأكد."));
     if (more.length) { const x = el("details"); x.append(el("summary", "", `احتياط (${more.length})`)); more.forEach((b) => x.append(card(b))); box.append(x); }
   }
   const M = R().books.filter((b) => b.state === "maybe"), H = R().books.filter((b) => b.state === "hand"), N = R().books.filter((b) => b.state === "no" || b.off);
   $("tally").textContent = `${total} في اللستة، من ${R().run.proposed} مقترح`;
-  $("handN").textContent = `(${H.length})`; $("hands").replaceChildren(...H.map((b) => card(b))); $("handBox").classList.toggle("hide", !H.length);
+  $("handN").textContent = `(${H.length})`; $("hands").replaceChildren(...H.map((b) => card(b, (ch.find((c) => c.g.id === b.s && c.g.n && !c.list.length) || { g: {} }).g.n))); $("handBox").classList.toggle("hide", !H.length);
   $("maybeN").textContent = `(${M.length})`; $("noN").textContent = `(${N.length})`;
   $("maybes").replaceChildren(...M.map((b) => card(b))); $("nos").replaceChildren(...N.map((b) => { const d = el("div", "facts"); d.style.marginTop = "6px"; d.append(el("span", "en", b.t), " — " + (b.off ? "شلته أنت" : b.why)); return d; }));
   $("maybeBox").classList.toggle("hide", !M.length); $("noBox").classList.toggle("hide", !N.length);
@@ -234,11 +239,11 @@ function build() {
     html += `<h2 dir="rtl">${esc(g.ar)}</h2>`; text += `\n${g.ar}\n`;
     for (const b of list) {
       const f = b.f, rows = [["المؤلف", (b.a || []).join(", ")], ["السنة والناشر", [f.year || b.gy, b.p || (f.cat || {}).publisher, f.pages && f.pages + " صفحة"].filter(Boolean).join("، ")], ["الشرح", b.x], ["السعر", "مجاني"], ["التوفر ومكان الوجود", (f.parts ? `منشور فصول، ${f.parts.length} ملف PDF مجاني.${f.joined ? ` مجموعة في ملف واحد: ${f.joined}.` : ""}` : f.unread ? `${(f.how || []).join("، ")}. ملفه ما انفتح للأداة (${day}).` : `الكتاب كامل ملف PDF مجاني. ${(f.how || []).join("، ")}. تأكدت منه الأداة في ${day}.`)]];
-      const title = `${n}. ${b.ar ? b.ar + " " : ""}(${b.t}${EDW(b)})`;
+      const no = g.n || n++, title = `${no}. ${b.ar ? b.ar + " " : ""}(${b.t}${EDW(b)})`;
       html += `<h3 dir="rtl">${esc(title)}</h3>` + rows.filter((r) => r[1]).map(([k, v]) => `<p dir="rtl"><b>${k}:</b> ${esc(v)}</p>`).join("");
       text += `\n${title}\n` + rows.filter((r) => r[1]).map(([k, v]) => `${k}: ${v}`).join("\n");
       for (const [k, u] of [["الرابط", f.page || f.pdf], ["ملف PDF", f.page && f.pdf]]) if (u) { html += `<p dir="rtl"><b>${k}:</b> <a href="${esc(u)}">${esc(u)}</a></p>`; text += `\n${k}: ${u}`; }
-      text += "\n"; used.push({ b, n }); n++;
+      text += "\n"; used.push({ b, n: no });
     }
   }
   const hands = R().books.filter((b) => b.state === "hand");
@@ -252,11 +257,15 @@ async function copy() {
   const o = build(); if (!o.text.trim()) return;
   try { await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([o.html], { type: "text/html" }), "text/plain": new Blob([o.text], { type: "text/plain" }) })]); }
   catch (e) { await navigator.clipboard.writeText(o.text); }
-  const marker = "\n\n— من باحث الكتب —\n";
-  const base = S.list.split(marker).filter((x) => x !== R().run.block).join(marker);
-  R().run.block = o.text; S.list = base + marker + o.text; save();   // copying twice replaces the same block
+  // his list in the page follows: same number replaced in its place, a new number added at the end
+  for (const { b, n } of o.used) {
+    const line = `${n}. ${b.t} — ${(b.a || []).slice(0, 3).join(", ")}`, L = S.list.split("\n"), e = entries().filter((x) => x.n === n).pop();
+    if (e) L[e.i] = line; else { const last = entries().pop(); last ? L.splice(last.i + 1, 0, line) : L.push(line); }
+    S.list = L.join("\n");
+  }
+  save();
   $("list").value = S.list; paintList();
-  $("copied").textContent = `نسختها (${o.used.length}). الصقها في آخر المستند.`;
+  $("copied").textContent = `نسختها (${o.used.length}). ${S.tab === "alt" ? "كل كتاب برقم اللي بدّله، فحطها مكانه." : "الصقها في آخر المستند."}`;
 }
 
 // ---------------------------------------------------------------- start --
@@ -271,6 +280,12 @@ $("batch").value = String(S.batch); $("batch").onchange = () => { S.batch = +$("
 $("swaps").value = S.swaps; $("swaps").oninput = () => { S.swaps = $("swaps").value; save(); };
 $("joins").value = S.joins; $("joins").oninput = () => { S.joins = $("joins").value; save(); };
 $("list").value = S.list; $("list").oninput = () => { S.list = $("list").value; S.next = C.lastNumber(S.list) + 1; $("next").value = S.next; save(); paintList(); paint(); };
+$("addNum").onclick = () => {
+  const names = $("adds").value.split("\n").map((x) => x.trim()).filter(Boolean); if (!names.length) return;
+  let n = C.lastNumber(S.list); const from = n + 1, L = S.list.split("\n"), last = entries().pop();
+  L.splice(last ? last.i + 1 : L.length, 0, ...names.map((x) => `${++n}. ${x}`)); S.list = L.join("\n"); $("list").value = S.list; $("adds").value = ""; S.next = n + 1; $("next").value = S.next; save(); paintList(); paint();
+  $("addSaid").textContent = names.length === 1 ? `أخذ رقم ${n}` : `أخذت الأرقام من ${from} إلى ${n}`;
+};
 if (!S.next) { S.next = C.lastNumber(S.list) + 1; $("next").value = S.next; }
 paintList();
 if (S.doc) { $("doc").href = S.doc; $("doc").classList.remove("hide"); }
@@ -284,7 +299,17 @@ $("stop").onclick = () => { stopped = true; for (const [, f] of wait) f({ status
 const paintDir = async () => { const h = await J.folder(false); $("dirSaid").textContent = h ? `الحفظ في مجلد «${h.name}»` : ""; $("dir").textContent = h ? "غيّر المجلد" : "اختر مجلد الحفظ"; };
 $("dir").onclick = async () => { try { await J.pickFolder(); } catch (e) { /* he closed it */ } paintDir(); };
 async function needDir() { let h = await J.folder(true); if (!h) h = await J.pickFolder(); paintDir(); return h; }
-function paintJoined() { $("joined").replaceChildren(...S.joined.map((x) => { const d = el("div", "book"); d.append(el("b", "en", x.title), el("div", "facts " + (x.err ? "bad" : "ok"), x.err || `«${x.name}»: ${x.pages} صفحة من ${x.files} فصل` + (x.missing.length ? `. ناقصه: ${x.missing.join("، ")}` : ""))); if (x.web) { const r = el("div", "row"), b = el("button", "", "اجمع صفحاته للحفظ PDF"); b.disabled = running; b.onclick = () => webBook(x); r.append(b); d.append(r); } return d; })); }
+function paintJoined() {
+  $("joined").replaceChildren(...S.joined.map((x) => {
+    const d = el("div", "book"); d.append(el("b", "", x.n ? x.n + ". " : ""), el("b", "en", x.title));
+    if (x.parts) d.append(el("div", "facts", `${x.parts.length} ملف لهذا الكتاب`));
+    if (x.err || x.name) d.append(el("div", "facts " + (x.err ? "bad" : "ok"), x.err || `انجمعت في «${x.name}»، ${x.pages} صفحة` + (x.missing.length ? `. ناقصه: ${x.missing.join("، ")}` : "")));
+    else d.append(el("div", "facts", x.now || "ينتظر دوره"));
+    if (x.parts) { const t = el("details"); t.append(el("summary", "", "ترتيب الفصول")); const o = el("ol"); o.dir = "ltr"; x.parts.forEach((p) => o.append(el("li", "", p.t))); t.append(o); d.append(t); }
+    if (x.web) { const r = el("div", "row"), b = el("button", "", "اجمع صفحاته للحفظ PDF"); b.disabled = running; b.onclick = () => webBook(x); r.append(b); d.append(r); }
+    return d;
+  }));
+}
 /** One book: its chapters into one file in his folder. */
 async function joinBook(x, done) {
   if (running) return; let dir; try { dir = await needDir(); } catch (e) { return say("اختر مجلد الحفظ أول."); }
@@ -298,24 +323,27 @@ async function joinOne(x, dir) {
   return { ...r, bytes: null, name: await J.saveTo(dir, (x.n ? x.n + " " : "") + x.title, r.bytes) };
 }
 $("goJoin").onclick = async () => {
-  if (running) return; const rows = S.joins.split("\n").map((l) => { const u = /https?:\/\/\S+/.exec(l), n = /^\s*(\d{1,4})\b/.exec(l); return u && { url: u[0], n: n ? n[1] : "" }; }).filter(Boolean);
+  if (running) return; const rows = S.joins.split("\n").map((l) => { const u = /https?:\/\/\S+/.exec(l), n = /^\s*(\d{1,4})\b/.exec(l); return u && { url: u[0], n: n ? +n[1] : null, title: u[0] }; }).filter(Boolean);
   if (!rows.length) return say("الصق رابط صفحة كتاب واحد على الأقل.");
   if (!(await allowedNow())) return;
   let dir; try { dir = await needDir(); } catch (e) { return say("اختر مجلد الحفظ أول."); }
-  running = true; stopped = false; S.joined = []; lock(); paintJoined();
-  for (const x of rows) {
-    if (stopped) break;
-    say("أقرأ صفحة الكتاب"); let o;
+  running = true; stopped = false; S.joined = rows; lock(); paintJoined(); let next = C.lastNumber(S.list);
+  for (const x of rows) {   // first every book's own place, with its number and its chapters
+    if (stopped) break; x.now = "أقرأ صفحته"; paintJoined(); say("أقرأ صفحات الكتب");
     try {
       const p = await J.lookAt(x.url, get);
-      if (p.err) o = { title: x.url, err: p.err };
-      else if (p.parts.length < 4) o = { title: p.title, url: p.url, n: x.n, err: "ما فيه فصول PDF في هالصفحة، الكتاب صفحات ويب.", web: true };
-      else { const r = await joinOne({ ...p, n: x.n }, dir); if (!r) break; o = { title: p.title, name: r.name, pages: r.pages, files: r.files, missing: r.missing }; }
-    } catch (e) { o = { title: x.url, err: "ما ضبط: " + e.message }; }
-    S.joined.push(o); save(); paintJoined();
+      if (p.err) x.err = p.err;
+      else { x.title = p.title; x.url = p.url; if (!x.n) x.n = numberOf(p.title) || ++next; if (p.parts.length < 4) { x.err = "ما فيه فصول PDF في هالصفحة، الكتاب صفحات ويب."; x.web = true; } else x.parts = p.parts; }
+    } catch (e) { x.err = "ما ضبط: " + e.message; }
+    x.now = ""; paintJoined();
   }
-  const n = S.joined.filter((x) => !x.err).length; say(stopped ? "وقفت." : `خلصت: ${n} من ${rows.length} انجمعت في ملف واحد.`);
-  running = false; setBar(null); lock(); paintJoined();
+  for (const x of rows.filter((x) => x.parts)) {
+    if (stopped) break; x.now = "أجمع فصوله"; paintJoined();
+    try { const r = await joinOne(x, dir); if (!r) break; Object.assign(x, { name: r.name, pages: r.pages, files: r.files, missing: r.missing }); } catch (e) { x.err = "ما ضبط: " + e.message; }
+    x.now = ""; save(); paintJoined();
+  }
+  const n = rows.filter((x) => x.name).length; say(stopped ? "وقفت." : `خلصت: ${n} من ${rows.length} انجمعت، كل كتاب في ملف باسمه ورقمه.`);
+  running = false; setBar(null); save(); lock(); paintJoined();
 };
 async function webBook(x) {
   if (running) return; running = true; stopped = false; lock();
