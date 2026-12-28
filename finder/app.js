@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const W = await import("./web.js" + Q);
-export const VERSION = "2.0", NEED_CORE = "1.1";
+export const VERSION = "2.1", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", tab: "new", books: [], run: null, alt: { books: [], run: null }, joined: [] }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -80,6 +80,15 @@ async function candidates(s) {
   return out;
 }
 
+/** For a replacement: the LibreTexts books and open textbooks whose titles share a word with the paid one. */
+async function shelfFor(title) {
+  const out = [], words = [...new Set(C.norm(C.mainTitle(title.split(/\s+[—–]\s+/)[0])).split(" "))].filter((w) => w.length > 4 && !/^(?:introduction|introductory|principles?|fundamentals?|foundations?|elements|modern|advanced|theory|basic|applied|science|engineering|methods|edition|textbook|their|about)$/.test(w)).map((w) => w.replace(/(?:ical|ics|ies|ing|al|ic|es|s|y)$/, ""));
+  if (!words.length) return out;
+  const L = await C.libre({ json });
+  out.shelf = L.filter((x) => x.y >= S.minYear && !/^(?:map|exercises?|worksheets?|lab)\b/i.test(x.t) && words.some((w) => C.norm(x.t).includes(w)) && !C.onList({ t: x.t, a: x.a }, known())).map((x) => x.t + (x.a[0] ? " (" + x.a[0] + ")" : "")).slice(0, 40);
+  return out;
+}
+
 // -------------------------------------------------------------- gemini --
 const titlesOf = (list) => {   // his list as short lines: only the lines that name a book in Latin letters
   const out = [];
@@ -125,7 +134,7 @@ function judgePrompt(list, groups) {
   const L = ["You judge whether free books are deep enough for a reader who studies at advanced undergraduate and graduate level. Judge from the contents given, which were read from the files themselves, and from what you know of the book."];
   L.push("", "Books:");
   list.forEach((b, i) => { const g = groups.find((x) => x.id === b.s); L.push(`#${i + 1} "${b.t}" (${(b.a || []).join(", ")}, ${b.f.year || "?"}, ${b.f.pages ? b.f.pages + " pages" : b.f.parts ? b.f.parts.length + " chapter files" : "pages unknown"}). ${g.swap ? `Meant to replace the paid book "${g.swap}"` : `Meant as a core book for: ${g.en}`}. Contents: ${b.f.heads || "not read"}`); });
-  L.push("", 'Reply with ONE code block and nothing else: one JSON object per line, one line per book. Keys: "i" the number; "k" one of "textbook","monograph","notes","collection"; "d" depth 0 to 10, where 10 is a leading graduate textbook and 5 a light first-year text; "c" 0 to 10: for a book meant as a core book, how central its subject is to that field (a subject every university programme teaches as a full course is 7 or more, even if it is only one branch; one narrow topic, one device or one species is 3 or less); for a replacement, how much of the paid book\'s subject it covers; "r" the reason in one short simple Arabic sentence. Be strict. Nothing about copyright or licences.');
+  L.push("", 'Reply with ONE code block and nothing else: one JSON object per line, one line per book. Keys: "i" the number; "k" one of "textbook","monograph","notes","collection"; "d" depth 0 to 10, where 10 is a leading graduate textbook and 5 a light first-year text; "c" 0 to 10: for a book meant as a core book, how central its subject is to that field (a subject every university programme teaches as a full course is 7 or more, even if it is only one branch; one narrow topic, one device or one species is 3 or less); for a replacement, how much of the paid book\'s subject it covers; "w" the year the authors last wrote or revised this text themselves (search for it: many LibreTexts books are old course notes, and the year above is only the last update of the site), 0 if you cannot find it; "r" the reason in one short simple Arabic sentence. Be strict. Nothing about copyright or licences.');
   return L.join("\n");
 }
 async function judge(list, groups) {
@@ -133,7 +142,9 @@ async function judge(list, groups) {
   const text = await askGemini(judgePrompt(list, groups)); if (!text) return;
   for (const m of text.matchAll(/\{[^{}]*\}/g)) {
     let o; try { o = JSON.parse(m[0]); } catch (e) { continue; } const b = list[+o.i - 1]; if (!b) continue;
-    const g = groups.find((x) => x.id === b.s); b.j = { d: +o.d || 0, c: +o.c || 0, k: String(o.k || ""), r: String(o.r || "").slice(0, 200) };
+    const g = groups.find((x) => x.id === b.s), w = +o.w || 0;
+    if (w > 1900 && w < (b.f.year || 9999) && /LibreTexts|الفهرس|ملفاته/.test(b.f.yearFrom || "")) { b.f.year = w; b.f.yearFrom = "حسب جيميناي، والموقع حدّث نسخته بعدها"; if (w < S.minYear) { b.state = "no"; b.why = "قديم: نصه من " + w; g.fails.push({ t: b.t, why: "too old: " + w }); continue; } }
+    b.j = { d: +o.d || 0, c: +o.c || 0, k: String(o.k || ""), r: String(o.r || "").slice(0, 200) };
     if (b.j.k === "collection" || b.j.d < 6 || b.j.c < (g.swap ? 6 : 5)) { b.state = "no"; b.why = (b.j.k === "collection" ? "مجموعة مقالات، مو كتاب واحد. " : b.j.d < 6 ? "أخف من اللي تبيه. " : "موضوعه ضيق. ") + b.j.r; g.fails.push({ t: b.t, why: b.j.k === "collection" ? "a collection of papers" : b.j.d < 6 ? "not deep enough" : "too narrow" }); }
   }
 }
@@ -186,7 +197,7 @@ async function go(mode) {
   save(); paint(); lock(); setBar(0.02);
   try {
     say("أجمع الكتب المفتوحة من الفهارس العلمية");
-    const cands = {}; await Promise.all(groups.map(async (g) => { cands[g.id] = g.oa || g.otl ? await candidates(g) : []; }));
+    const cands = {}; await Promise.all(groups.map(async (g) => { cands[g.id] = g.swap ? await shelfFor(g.swap) : await candidates(g); }));
     const size = Math.max(1, S.batch || 3), batches = []; for (let i = 0; i < groups.length; i += size) batches.push(groups.slice(i, i + size));
     let step = 0; const steps = batches.length * ROUNDS;
     for (const batch of batches) {
@@ -412,4 +423,4 @@ if (R().run && !R().run.end) say("البحث وقف قبل يكمل. اللي ت
 window.bfOK = true;
 for (let i = 0; i < 12 && !link; i++) { postMessage({ bf: "ping" }, location.origin); await sleep(i < 4 ? 250 : 700); }
 paintLink();
-if (/[?&]test\b/.test(location.search)) window.__bf = { S, C, J, W, joinOne, get, json, openPdf, candidates, prompt, parse, go, build, SCIENCES };
+if (/[?&]test\b/.test(location.search)) window.__bf = { S, C, J, W, joinOne, get, json, openPdf, candidates, prompt, parse, judge, go, build, SCIENCES };
