@@ -97,16 +97,18 @@ var bookFinderCore = function (GM) {
   const picker = () => $$("button").find((b) => b.getAttribute("data-test-id") === "bard-mode-menu-button" || /mode picker/i.test(b.getAttribute("aria-label") || ""));
   const words = (e) => (e.innerText || e.textContent || "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/\s+/g, " ").trim();
   const modelNow = () => { const b = picker(); return b ? words(b) + " " + (b.getAttribute("aria-label") || "") : ""; };
-  const items = () => $$("[role=menuitem], [role=menuitemradio], [role=option], .mat-mdc-menu-item, bard-mode-list-button").filter((e) => outside(e) && shown(e));
+  // the side list has menu items of its own, always there: only items naming a model we want count
+  const items = () => $$("[role=menuitem], [role=menuitemradio], [role=option], .mat-mdc-menu-item, bard-mode-list-button").filter((e) => outside(e) && shown(e) && !e.closest("nav, side-navigation, bard-sidenav, conversations-list, [role=navigation]") && GOOD.test(words(e).slice(0, 80)));
   const shut = () => { const bd = document.querySelector(".cdk-overlay-backdrop"); if (bd) bd.click(); };
   async function pickModel() {   // Neon first (it analyses better), then Helium
     const b = await until(picker, 8000);
     if (!b) return "ما لقيت قائمة الموديل";
     if (/\bneon\b/i.test(modelNow())) return null;
     b.click();
-    await until(() => items().length, 5000);
+    await until(() => items().length, 6000);
     const off = (i) => i.disabled || i.getAttribute("aria-disabled") === "true" || /limit reached|resets? at|unavailable|upgrade/i.test(words(i));
-    const list = items().filter((i) => GOOD.test(words(i).slice(0, 80)));
+    const list = items();
+    if (!list.length) { shut(); return "ما لقيت Neon ولا Helium في القائمة"; }
     const pick = list.find((i) => /neon/i.test(words(i)) && !off(i)) || list.find((i) => !off(i));
     if (!pick) { const said = list.map(words).join(" | "); shut(); return "LIMIT " + said; }
     pick.click();
