@@ -36,9 +36,14 @@ export function branch(list) {
   const top = Object.entries(n).sort((a, b) => b[1] - a[1])[0]; return top && top[1] >= list.length * 0.6 ? list.filter((x) => key(x) === top[0]) : list;
 }
 /** One web page as clean book text: no scripts, menus or styles, every address made whole. */
-export function clean(buf, headers, url) {
+export function clean(buf, headers, url, many) {
   const doc = new DOMParser().parseFromString(decode(buf, headers), "text/html"), e = pick(doc); if (!e) return null;
   e.querySelectorAll(DROP).forEach((x) => x.remove());
+  if (many) {   // on a site of many pages each one repeats its title, the list of its neighbours and "previous / next"
+    for (const l of e.querySelectorAll("ul,ol")) { const a = [...l.querySelectorAll("a[href]")], n = (l.textContent || "").replace(/\s+/g, "").length; if (a.length >= 4 && a.reduce((s, x) => s + x.textContent.replace(/\s+/g, "").length, 0) > n * 0.8) l.remove(); }
+    for (const x of e.querySelectorAll("li,p,div,a,span")) { const t = (x.textContent || "").trim(); if (t.length < 200 && /^(?:previous|next|up)\s*(?:chapter|page|section|article)?\s*:/i.test(t)) x.remove(); }
+    const h = e.querySelector("h1"); if (h && many === h.textContent.replace(/\s+/g, " ").trim()) h.remove();
+  }
   for (const x of e.querySelectorAll("*")) {
     for (const k of ["data-src", "data-lazy-src", "data-original"]) if (x.tagName === "IMG" && x.getAttribute(k)) x.setAttribute("src", x.getAttribute(k));
     if (x.hasAttribute("src")) { try { const u = new URL(x.getAttribute("src"), url); if (/^https?:$/.test(u.protocol) || /^data:image\//.test(u.href)) x.setAttribute("src", u.href); else x.removeAttribute("src"); } catch (err) { x.removeAttribute("src"); } }

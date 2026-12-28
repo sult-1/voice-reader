@@ -42,6 +42,7 @@ export async function where(ask) {
   if (!TEST) { let p = await home.queryPermission(RW); if (p !== "granted" && ask) p = await home.requestPermission(RW); if (p !== "granted") return { st: "ask" }; }
   try { return { st: "ok", ready: await sub(home, READY, true), work: await sub(home, WORK, true) }; } catch (e) { return { st: "gone" }; }
 }
+export const HUGE = 2500;   // the factory takes books by number, so one giant would hold up all that follow it
 const numOf = (n) => { const m = /^\s*(\d{1,4})/.exec(n); return m ? +m[1] : null; };
 async function files(d) { const out = []; if (!d) return out; try { for await (const [name, h] of d.entries()) if (h.kind === "file" && /\.pdf$/i.test(name) && !/ Short\.pdf$/i.test(name)) { const f = await h.getFile(); out.push({ name, n: numOf(name), h, size: f.size }); } } catch (e) { /* the disk went away */ } return out; }
 /** Every PDF there is: in «الجاهز», in «تحت الشغل», and in the factory's «الكتب». */
@@ -98,7 +99,7 @@ export async function bring(e, src, dirs, deps) {
     while (queue.length && i < 1500) {   // a page is followed at once by the pages under it, so the book keeps its order
       const x = queue.shift(); i++; if (stop()) return null; say(`صفحة ${i} من ${i + queue.length}: ${x.t}`, i / (i + queue.length));
       let q = r; if (!one) { const p = page(x.u); queue.slice(0, 2).forEach((n) => page(n.u)); q = await p; ahead.delete(x.u); }
-      const ok = q.status === 200 && q.buf, b = ok ? W.clean(q.buf, q.headers, q.url || x.u) : null;
+      const ok = q.status === 200 && q.buf, b = ok ? W.clean(q.buf, q.headers, q.url || x.u, one ? "" : x.t) : null;
       if (!b) { lost.push(x.t); continue; }
       if (!one) { const kids = W.under(C.decode(q.buf, q.headers), q.url || x.u).filter((k) => !seen.has(k.u)); kids.forEach((k) => seen.add(k.u)); queue.unshift(...kids); }
       await P.add(one ? "" : x.t, b, one); got++;   // at most three of its pages are asked for at a time
@@ -117,7 +118,7 @@ export async function bring(e, src, dirs, deps) {
     file = new File([r.bytes], name, { type: "application/pdf" }); own = true; if (r.missing.length) gap = "ناقصه " + r.missing.join("، ");
   }
   say("أفتحه وأتأكد منه", 1);
-  const x = await check(file, e, deps.pdfjs, own); pages = x.pages || 0; const why = x.why || gap; if (stop()) return null;
+  const x = await check(file, e, deps.pdfjs, own); pages = x.pages || 0; const why = x.why || gap || (pages > HUGE ? `كامل، بس ضخم: ${pages.toLocaleString("en")} صفحة، يعني أيام في المصنع. اضغط الزر لو تبيه` : ""); if (stop()) return null;
   say("أحفظه", 1); const size = await put(why ? dirs.work : dirs.ready, name, file); await gone(why ? dirs.ready : dirs.work, name);
   return { st: why ? "work" : "ready", name, pages, mb: Math.round(size / 1e5) / 10, why };
 }
