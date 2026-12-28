@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const W = await import("./web.js" + Q);
-export const VERSION = "3.2", NEED_CORE = "1.1";
+export const VERSION = "3.3", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", tab: "new", books: [], run: null, alt: { books: [], run: null }, joined: [] }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -148,6 +148,7 @@ async function judge(list, groups) {
     let o; try { o = JSON.parse(m[0]); } catch (e) { continue; } const b = list[+o.i - 1]; if (!b) continue;
     const g = groups.find((x) => x.id === b.s), w = +o.w || 0;
     if (w > 1900 && w < (b.f.year || 9999) && /LibreTexts|الفهرس|ملفاته/.test(b.f.yearFrom || "")) { b.f.year = w; b.f.yearFrom = "حسب جيميناي، والموقع حدّث نسخته بعدها"; if (w < S.minYear) { b.state = "no"; b.why = "قديم: نصه من " + w; g.fails.push({ t: b.t, why: "too old: " + w }); continue; } }
+    if (w > 1900 && w < S.minYear && b.f.firstYear && b.f.firstYear <= w) { b.state = "no"; b.why = "قديم: آخر طبعة له " + w; g.fails.push({ t: b.t, why: "too old: " + w }); continue; }   // a corrected file of an old edition
     b.j = { d: +o.d || 0, c: +o.c || 0, k: String(o.k || ""), r: String(o.r || "").slice(0, 200) };
     if (b.j.k === "collection" || b.j.d < 6 || b.j.c < (g.swap && b.j.d < 7 ? 6 : 5)) { b.state = "no"; b.why = (b.j.k === "collection" ? "مجموعة مقالات، مو كتاب واحد. " : b.j.d < 6 ? "أخف من اللي تبيه. " : "موضوعه ضيق. ") + b.j.r; g.fails.push({ t: b.t, why: b.j.k === "collection" ? "a collection of papers" : b.j.d < 6 ? "not deep enough" : "too narrow" }); }
   }

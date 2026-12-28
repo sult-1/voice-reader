@@ -37,8 +37,8 @@ const OPENPUB = /(?:^|\.)(?:openstax\.org|openbookpublishers\.com|oapen\.org|doa
 export const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return ""; } };
 export const kind = (u) => { const h = host(u); return !h ? "bad" : PIRATE.test(h) ? "pirate" : SHOP.test(h) ? "shop" : OPENPUB.test(h) ? "open" : ACADEMIC.test(h) ? "academic" : "other"; };
 const site = (u) => host(u).split(".").slice(/\.(?:ac|co|edu|gov|org)\.[a-z]{2}$/.test(host(u)) ? -3 : -2).join(".");
-export function ownedBy(u, authors) {   // the author's own page: a surname in the address
-  let s = ""; try { const x = new URL(u); s = norm(decodeURIComponent(x.hostname + " " + x.pathname.split("/").slice(0, 4).join(" "))).replace(/ /g, ""); } catch (e) { return false; }
+export function ownedBy(u, authors) {   // the author's own page: a surname in the site's name or a folder. A surname in the file's own name proves nothing, anyone can keep a copy
+  let s = ""; try { const x = new URL(u); s = norm(decodeURIComponent(x.hostname + " " + x.pathname.split("/").slice(0, -1).slice(0, 4).join(" "))).replace(/ /g, ""); } catch (e) { return false; }
   return (authors || []).map(surname).some((n) => n.length >= 4 && s.includes(n.replace(/ /g, "").slice(0, 9)));
 }
 
@@ -251,7 +251,7 @@ export async function checkBook(b, deps, opt) {
     if (y && y < opt.minYear) return no(`قديم: ${y}`);
     // who offers this copy
     const ptxt = (page && page.text) || "", src = pdf ? pdf.u : page.u, file = pdf ? [pdf.u, pdf.link].map((u) => u.replace(/[?#].*$/, "").split("/").pop()).filter((n) => n.length > 6) : [],
-      near = page && (site(page.u) === site(src) || (pdf && site(page.u) === site(pdf.link)) || (kind(page.u) === "academic" || CDN.test(host(src))) && file.some((n) => String(page.html || page.site || "").includes(n)));   // many sites keep their files on a storage host
+      near = page && (site(page.u) === site(src) || (pdf && site(page.u) === site(pdf.link)) || (CDN.test(host(src)) || (kind(page.u) === "academic" && ["academic", "open"].includes(kind(src)))) && file.some((n) => String(page.html || page.site || "").includes(n)));   // many sites keep their files on a storage host
     const legit = [];
     if (pdf && LICENCE.test(pdf.first)) legit.push("مجاني من صاحبه");
     if (cat.doab) legit.push("مسجل في دليل الكتب المجانية DOAB");
