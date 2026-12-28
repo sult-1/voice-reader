@@ -189,7 +189,9 @@ export async function checkBook(b, deps, opt) {
     if (own2) legit.push("صفحة المؤلف نفسه");
     const locked = pdf && /all rights reserved/i.test(pdf.first) && !FREE.test(pdf.first);
     if (!legit.length && kind(src) === "academic" && page && page.au && site(page.u) === site(src) && (FREE.test(ptxt) || !locked)) legit.push("موقع جامعة أو جهة رسمية");
-    if (!legit.length && page && page.au && site(page.u) === site(src) && LICENCE.test(ptxt)) legit.push("موقع الكتاب نفسه");
+    // the book's own site: its home page (not a page deep in a download site) names the authors and offers the file
+    const deep = page ? new URL(page.u).pathname.split("/").filter((x) => x && !/^index\./.test(x)).length : 9;
+    if (!legit.length && page && page.au && site(page.u) === site(src) && (LICENCE.test(ptxt) || (FREE.test(ptxt) && deep <= (/\.(?:github|gitlab|netlify|readthedocs)\.io$|\.netlify\.app$/.test(host(page.u)) ? 1 : 0)))) legit.push("موقع الكتاب نفسه");
     f.how = legit;
     if (!legit.length) return maybe("لقيت ملف كامل، بس ما تأكدت إنه النسخة الرسمية");
     if (soft) return maybe(soft);
