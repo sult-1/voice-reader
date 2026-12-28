@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=5.7";
-import * as S from "./sources.js?v=5.7";
+import * as C from "./calc.js?v=5.8";
+import * as S from "./sources.js?v=5.8";
 
-const VERSION = "5.7", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "5.8", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -111,7 +111,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=5.7")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=5.8")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -1438,7 +1438,7 @@ function lowsPanel(a) {
   const d = box(sym).daily, today = nyDay(Date.now()), live = [];
   if (d && d.c && d.c.length > 252) {
     const days = d.t.map((x) => nyDay(x * 1000)), c = d.c, n = c.length, hi = Math.max(...c.slice(n - 252).filter(Number.isFinite)), dd = c[n - 1] / hi - 1;
-    live.push(`الحين ${iso(pct(dd, 1))} من أعلى إغلاق بسنة (${n2(hi)})${dd <= -0.2 ? ": داخل هبوط 20%" : ": مو داخل هبوط 20%"}${snapNow() ? " · من آخر أسعار محفوظة" : ""}.`);
+    live.push(`الحين ${pct(dd, 1)} من أعلى إغلاق بسنة (${n2(hi)})${dd <= -0.2 ? ": داخل هبوط 20%" : ": مو داخل هبوط 20%"}${snapNow() ? " · من آخر أسعار محفوظة" : ""}.`);
     const i0 = days.findIndex((x) => x >= "2027-03-01");
     if (i0 < 0 || today < "2027-03-01") live.push("عدّادات القاع تبدأ من 1 مارس 2027: كم إغلاق أدنى جديد، وكم جلسة داخل 5% من أقل إغلاق.");
     else { let lo = Infinity, nl = 0; for (let i = i0; i < n; i++) if (c[i] < lo) { lo = c[i]; nl++; }
@@ -1451,10 +1451,10 @@ function lowsPanel(a) {
   for (const x of W.falls.slice().reverse()) f.append(el("tr", {}, el("td", { textContent: nbd(x.start) }), el("td", { textContent: nbd(x.bottom) }), el("td", { textContent: x.new_low_days }), el("td", { textContent: x.within5 }), el("td", { textContent: iso(sg(x.plus10)) })));
   return el("div", { className: "panel" }, el("h2", { textContent: "القاع: كيف تكوّنت القيعان" }),
     ...live.map((l) => el("div", { className: "verdict", style: "margin-bottom:6px", textContent: l })),
-    el("div", { textContent: `${W.falls} هبوط 20% أو أكثر من 2010، كلها انتهت. ${W.new_low_days} يوم سجّل إغلاق أدنى جديد، ${W.were_bottom} منها كان القاع. بعدها نزل بالوسط ${Math.abs(W.median_further_fall)}%. السعر بقى داخل 5% من القاع ${W.median_within["5"]} جلسات بالوسط.` }),
+    el("div", { textContent: `${W.falls.length} هبوط 20% أو أكثر من 2010، كلها انتهت. ${W.new_low_days} يوم سجّل إغلاق أدنى جديد، ${W.were_bottom} منها كان القاع. بعدها نزل بالوسط ${Math.abs(W.median_further_fall)}%. السعر بقى داخل 5% من القاع ${W.median_within["5"]} جلسات بالوسط.` }),
     el("div", { className: "muted", textContent: `${W.line.ar}. ${W.line.stretches} فترة تحته، نصها ${W.line.median} جلسة أو أقل، و${W.line.upto_month} خلصت خلال شهر تداول. ${W.score_verdict_ar}.` }),
     fold("قيعان مارس وأبريل بالسنين", false, el("div", { className: "scroll" }, t)),
-    fold(`الهبوطات الـ${W.falls}`, false, el("div", { className: "scroll" }, f)));
+    fold(`الهبوطات الـ${W.falls.length}`, false, el("div", { className: "scroll" }, f)));
 }
 
 
