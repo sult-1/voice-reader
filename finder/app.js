@@ -91,7 +91,7 @@ function prompt(group, cands, round) {
   L.push(`- Edition or last update in ${S.minYear} or later, ${GOOD_YEAR} or later preferred. Give the newest free edition and its true year.`);
   L.push("- University level or above; prefer advanced undergraduate and graduate textbooks or monographs with real mathematics, methods or evidence. No popular science, no school level, no thin introductions.");
   L.push("- Choose the core of the field first: a full course textbook a professor would assign, or a broad reference. Start from the well-known free textbooks that authors and universities put online themselves. Avoid narrow topics (one species, one drug, one instrument, one country) and edited collections of chapters.");
-  L.push("- Never IntechOpen or other collections of separate papers.");
+  L.push("- Never IntechOpen, MDPI or other collections of separate papers.");
   L.push("- The complete book, at least 200 pages, in one PDF. Not a sample, a single chapter, slides, a journal issue, conference proceedings or an edited pile of unrelated papers.");
   L.push("- No psychology, self-help, philosophy or anything speculative or unproven.");
   L.push("- Never a pirated copy or a shop page. Good places: authors' own pages, university sites, Springer Open, Cambridge/MIT/Princeton open access, OAPEN/DOAB, LibreTexts, Open Book Publishers, arXiv books.");

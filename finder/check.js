@@ -33,7 +33,7 @@ export function lastNumber(list) {
 const PIRATE = /(?:^|\.)(?:oceanofpdf|libgen|library\.lol|z-?lib(?:rary)?|b-ok|1lib|pdfdrive|annas-archive|scribd|vdoc|dokumen|epdf|ebin|pdfcoffee|studocu|coursehero|docplayer|vdocuments?|dokodok|sci-hub|ebookee|avaxhome|freecomputerbooks|allitebooks|slideshare|academia|researchgate|kupdf|silo|idoc|doku|pdfroom|bookzz|booksc|ebook-?hunter|foxgreat|wowebook|issuu|yumpu|4shared|mediafire|mega|dropbox|telegram|t)\.(?:[a-z]{2,6})(?:\.[a-z]{2})?$/i;
 const SHOP = /(?:^|\.)(?:amazon|barnesandnoble|ebay|abebooks|goodreads|walmart|bookshop|google|wikipedia|reddit|youtube|facebook|x|twitter)\.[a-z.]{2,6}$/i;
 const ACADEMIC = /\.(?:edu|gov|mil)(?:\.[a-z]{2})?$|\.ac\.[a-z]{2}$|(?:^|\.)(?:uni-[a-z-]+|tu-[a-z-]+|ethz|epfl|unibe|uzh|unige|kth|chalmers|lth|liu|uio|ntnu|uu|tudelft|uva|rug|kuleuven|ugent|helsinki|aalto|polytechnique|ens|univ-[a-z-]+|mpg|cern|inria|cnrs|mit|sissa|unimi|unipd|polimi|ucm|upc|toronto|ubc|utoronto|mcgill|uwaterloo|ualberta|sfu)\.[a-z]{2,3}$/i;
-const OPENPUB = /(?:^|\.)(?:openstax\.org|openbookpublishers\.com|mdpi\.com|oapen\.org|doabooks\.org|ubiquitypress\.com|press\.lse\.ac\.uk|uclpress\.co\.uk|discovery\.ucl\.ac\.uk|nap\.edu|nap\.nationalacademies\.org|ncbi\.nlm\.nih\.gov|libretexts\.org|pressbooks\.pub|pressbooks\.bccampus\.ca|opentextbc\.ca|ocw\.mit\.edu|openlearninglibrary\.mit\.edu|direct\.mit\.edu|arxiv\.org|frontiersin\.org|scholarworks\.[a-z.]+|vtechworks\.lib\.vt\.edu|milneopentextbooks\.org|open\.umn\.edu|bookdown\.org|fao\.org|who\.int|usgs\.gov|nist\.gov|nasa\.gov|ipcc\.ch|language-sciencepress\.org|langsci-press\.org|ecampusontario\.pressbooks\.pub|oercommons\.org|aimath\.org|worldscientific\.com|iopscience\.iop\.org)$/i;
+const OPENPUB = /(?:^|\.)(?:openstax\.org|openbookpublishers\.com|oapen\.org|doabooks\.org|ubiquitypress\.com|press\.lse\.ac\.uk|uclpress\.co\.uk|discovery\.ucl\.ac\.uk|nap\.edu|nap\.nationalacademies\.org|ncbi\.nlm\.nih\.gov|libretexts\.org|pressbooks\.pub|pressbooks\.bccampus\.ca|opentextbc\.ca|ocw\.mit\.edu|openlearninglibrary\.mit\.edu|direct\.mit\.edu|arxiv\.org|frontiersin\.org|scholarworks\.[a-z.]+|vtechworks\.lib\.vt\.edu|milneopentextbooks\.org|open\.umn\.edu|bookdown\.org|fao\.org|who\.int|usgs\.gov|nist\.gov|nasa\.gov|ipcc\.ch|language-sciencepress\.org|langsci-press\.org|ecampusontario\.pressbooks\.pub|oercommons\.org|aimath\.org|worldscientific\.com|iopscience\.iop\.org)$/i;
 export const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return ""; } };
 export const kind = (u) => { const h = host(u); return !h ? "bad" : PIRATE.test(h) ? "pirate" : SHOP.test(h) ? "shop" : OPENPUB.test(h) ? "open" : ACADEMIC.test(h) ? "academic" : "other"; };
 const site = (u) => host(u).split(".").slice(/\.(?:ac|co|edu|gov|org)\.[a-z]{2}$/.test(host(u)) ? -3 : -2).join(".");
@@ -150,7 +150,7 @@ export async function checkBook(b, deps, opt) {
   const no = (why) => ({ state: "no", why, f }), maybe = (why) => ({ state: "maybe", why, f }), hand = (why) => ({ state: "hand", why, f });
   if (!b.t || !(b.a || []).length) return no("ناقصه اسم الكتاب أو المؤلف");
   if (onList(b, opt.list)) return no("موجود في لستتك");
-  if (/intech/i.test(b.p + " " + b.u + " " + b.d)) return no("مجموعة مقالات متفرقة، مو كتاب واحد");
+  if (/intech|mdpi/i.test(b.p + " " + b.u + " " + b.d)) return no("مجموعة مقالات متفرقة، مو كتاب واحد");
   const cat = await catalog(b, deps).catch(() => ({}));
   f.cat = cat;
   const urls = [];
