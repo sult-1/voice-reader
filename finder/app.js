@@ -5,14 +5,18 @@
 const Q = new URL(import.meta.url).search;
 const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
-export const VERSION = "1.2", NEED_CORE = "1.0";
+const J = await import("./merge.js" + Q);
+const W = await import("./web.js" + Q);
+export const VERSION = "1.3", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
-const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", books: [], run: null }, JSON.parse(localStorage.getItem(KEY) || "{}"));
+const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", tab: "new", books: [], run: null, alt: { books: [], run: null }, joined: [] }, JSON.parse(localStorage.getItem(KEY) || "{}"));
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* full */ } };
 const vnum = (v) => String(v || 0).split(".").reduce((a, x, i) => a + +x * [1e6, 1e3, 1][i], 0);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const MIN_PAGES = 150, GOOD_YEAR = 2018, ROUNDS = 3, BATCH = 4;
+const MIN_PAGES = 150, GOOD_YEAR = 2018, ROUNDS = 3;
+// two result sets: new books (S.books, S.run) and free replacements (S.alt); R is the one on screen
+const R = () => (S.tab === "alt" ? S.alt : S);
 
 // -------------------------------------------------------------- bridge --
 let link = null, seq = 0; const wait = new Map();
@@ -85,7 +89,7 @@ function prompt(group, cands, round) {
     const c = cands[g.id] || [];
     if (c.length) L.push("  Hints only, free books seen in open catalogues (most are too narrow; take one only if it meets every rule): " + c.map((x) => `"${x.t}" (${x.a.join(", ")}, ${x.y || "?"}${x.p ? ", " + x.p : ""})`).join("; "));
     if (g.fails && g.fails.length) L.push("  Already checked and rejected, do not repeat: " + g.fails.slice(-14).map((x) => `"${x.t}" (${x.why})`).join("; "));
-    const have = S.books.filter((b) => b.s === g.id && b.state === "ok").map((b) => b.t); if (have.length) L.push("  Already accepted, do not repeat: " + have.join("; "));
+    const have = R().books.filter((b) => b.s === g.id && b.state === "ok").map((b) => b.t); if (have.length) L.push("  Already accepted, do not repeat: " + have.join("; "));
   }
   L.push("", "Reader's list (do not repeat):", titlesOf(known()).join("\n"));
   L.push("", 'Reply with ONE code block and nothing else: one JSON object per line, no array, no comments. Keys: "s" field id from the brackets above; "t" exact title in English; "a" array of authors; "e" edition or version, "" if none; "y" year of that edition; "p" publisher or university; "u" the book\'s official page; "d" direct address of the complete PDF, "" if unknown; "lv" one of "grad","advanced","undergrad"; "ar" the title in Arabic; "x" what the book teaches and why it is worth reading, in 2 short simple Arabic sentences.');
@@ -110,7 +114,9 @@ function parse(text, group) {
 
 // ----------------------------------------------------------------- run --
 let running = false, stopped = false;
-const say = (t) => { $("status").textContent = t; };
+const say = (t) => { $("status").textContent = t; $("work").classList.toggle("hide", !t); };
+const showWork = (on) => $("work").classList.toggle("hide", !on);
+const lock = () => { const off = running || !link || !S.allow2; for (const id of ["goNew", "goAlt", "goJoin"]) $(id).disabled = off; $("stop").classList.toggle("hide", !running); for (const t of document.querySelectorAll("[data-tab]")) t.disabled = running; if (running) showWork(true); };
 const setBar = (x) => { $("bar").classList.toggle("hide", x == null); if (x != null) $("bar").firstElementChild.style.width = Math.round(x * 100) + "%"; };
 async function askGemini(text) {
   for (let i = 0; i < 4 && !stopped; i++) {
@@ -124,41 +130,44 @@ async function askGemini(text) {
   return null;
 }
 const score = (b) => (b.f.year >= GOOD_YEAR ? 4 : 0) + ({ grad: 3, advanced: 2 }[b.lv] || 0) + (b.f.pages >= 250 ? 2 : 0) + Math.min(2, (b.f.how || []).length) + (b.f.unread ? -3 : 0) + Math.max(0, (b.f.year || 0) - 2020) * 0.2;
-const pool = (id) => S.books.filter((b) => b.s === id && b.state === "ok" && !b.off).sort((a, b) => score(b) - score(a));
+const pool = (id) => R().books.filter((b) => b.s === id && b.state === "ok" && !b.off).sort((a, b) => score(b) - score(a));
 const enough = (g) => g.need - pool(g.id).length;
-async function go() {
-  const groups = SCIENCES.filter((s) => S.sci.includes(s.id)).map((s) => ({ ...s, need: S.per, fails: [] }));
-  S.swaps.split("\n").map((x) => x.trim()).filter(Boolean).forEach((x) => groups.push({ id: "swap" + C.norm(x).replace(/ /g, "").slice(0, 24), ar: "بديل مجاني لـ " + x, en: `a free replacement for the paid book "${x}": same subject, same depth or deeper`, need: 1, swap: x, fails: [] }));
-  if (!groups.length) return say("اختر علم واحد على الأقل.");
+async function go(mode) {
+  if (running) return;
+  const groups = mode === "alt"
+    ? S.swaps.split("\n").map((x) => x.trim()).filter(Boolean).map((x) => ({ id: "swap" + C.norm(x).replace(/ /g, "").slice(0, 30), ar: "بديل " + x, en: `a free replacement for the paid book "${x}": same subject, same scope, same depth or deeper`, need: 1, swap: x, fails: [] }))
+    : SCIENCES.filter((s) => S.sci.includes(s.id)).map((s) => ({ ...s, need: S.per, fails: [] }));
+  showWork(true);
+  if (!groups.length) return say(mode === "alt" ? "اكتب كتاب واحد على الأقل." : "اختر علم واحد على الأقل.");
+  if (!(await allowedNow())) return;
   running = true; stopped = false;
-  S.books = [];   // a new run starts clean; what he copied is in his list text already
-  S.run = { t: Date.now(), groups: groups.map((g) => ({ id: g.id, ar: g.ar, need: g.need })), asked: 0, proposed: 0 };
-  save(); paint(); $("go").classList.add("hide"); $("stop").classList.remove("hide"); setBar(0.02);
+  const store = R(); store.books = []; // a new run starts clean; what he copied is in his list text already
+  store.run = { t: Date.now(), groups: groups.map((g) => ({ id: g.id, ar: g.ar, need: g.need })), asked: 0, proposed: 0 };
+  save(); paint(); lock(); setBar(0.02);
   try {
     say("أجمع الكتب المفتوحة من الفهارس العلمية");
     const cands = {}; await Promise.all(groups.map(async (g) => { cands[g.id] = g.oa || g.otl ? await candidates(g) : []; }));
-    const batches = []; for (let i = 0; i < groups.length; i += BATCH) batches.push(groups.slice(i, i + BATCH));
+    const size = Math.max(1, S.batch || 3), batches = []; for (let i = 0; i < groups.length; i += size) batches.push(groups.slice(i, i + size));
     let step = 0; const steps = batches.length * ROUNDS;
     for (const batch of batches) {
       for (let round = 1; round <= ROUNDS && !stopped; round++, step++) {
         const short = batch.filter((g) => enough(g) > 0); if (!short.length) { step += ROUNDS - round; break; }
-        const names = short.map((g) => g.ar).join("، ");
-        const tag = `المجموعة ${batches.indexOf(batch) + 1} من ${batches.length}`;
+        const names = short.map((g) => g.ar).join("، "), tag = `المجموعة ${batches.indexOf(batch) + 1} من ${batches.length}`;
         onNote = (t) => { if (running) say(`${tag}: ${t} (${names})`); };
         say(`${tag}: أسأل جيميناي عن ${names}`);
         const text = await askGemini(prompt(short.map((g) => ({ ...g, need: enough(g) })), cands, round));
         onNote = () => {};
         if (!text) break;
-        S.run.asked++;
-        const list = parse(text, short).filter((b) => !S.books.some((x) => C.norm(C.mainTitle(x.t)) === C.norm(C.mainTitle(b.t))));
-        S.run.proposed += list.length; let left = list.length;
+        store.run.asked++;
+        const list = parse(text, short).filter((b) => !store.books.some((x) => x.s === b.s && C.norm(C.mainTitle(x.t)) === C.norm(C.mainTitle(b.t))));
+        store.run.proposed += list.length; let left = list.length;
         const doing = () => { say(`${tag}: أتأكد من ${left} كتاب، كل واحد في صفحته`); setBar((step + 1 - left / Math.max(1, list.length) * 0.8) / steps); };
         doing();
         const q = [...list];
         await Promise.all([0, 1, 2].map(async () => { while (q.length && !stopped) {
           const b = q.shift(); let r;
           try { r = await C.checkBook(b, { get, json, openPdf }, { minYear: S.minYear, minPages: MIN_PAGES, list: known() }); } catch (e) { r = { state: "maybe", why: "التأكد وقف: " + e.message, f: {} }; }
-          Object.assign(b, r); S.books.push(b); const g = short.find((x) => x.id === b.s);
+          Object.assign(b, r); store.books.push(b); const g = short.find((x) => x.id === b.s);
           if (r.state !== "ok") g.fails.push({ t: b.t, why: WHY(r) });
           left--; doing(); save(); paint();
         } }));
@@ -167,51 +176,53 @@ async function go() {
     }
     const n = groups.reduce((a, g) => a + Math.min(g.need, pool(g.id).length), 0), want = groups.reduce((a, g) => a + g.need, 0);
     say(stopped ? "وقفت. اللي تأكدت منه تحت." : n >= want ? `خلصت: ${n} كتاب مجاني متأكد منها.` : `خلصت: لقيت ${n} من ${want}. الناقص ما لقيت له كتاب مجاني يجتاز التأكد.`);
-  } catch (e) { say("وقف الشغل: " + e.message + ". اضغط «ابحث» مرة ثانية."); }
+  } catch (e) { say("وقف الشغل: " + e.message + ". ابدأ البحث مرة ثانية."); }
   running = false; postMessage({ bf: "stop" }, location.origin); setBar(null);
-  S.run.end = Date.now(); save(); paint(); $("go").classList.remove("hide"); $("stop").classList.add("hide");
+  store.run.end = Date.now(); save(); paint(); lock();
 }
 const WHY = (r) => { const w = r.why || ""; return /لستتك/.test(w) ? "already on the list" : /قديم/.test(w) ? "too old: " + w.replace(/\D/g, "") : /صفحة بس|عينة|ناقص/.test(w) ? "free file is not the complete book" : /ما فيها نسخة PDF/.test(w) ? "no free PDF on its page" : /ما انفتحت|شغال|ما يوصل|مو نفس/.test(w) ? "address wrong or does not open" : /متاجر/.test(w) ? "shop or unofficial address" : "could not be confirmed as a legal complete free PDF"; };
 
 // --------------------------------------------------------------- paint --
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const LV = { grad: "دراسات عليا", advanced: "بكالوريوس متقدم", undergrad: "بكالوريوس" };
-const chosen = () => { const out = []; if (!S.run) return out; for (const g of S.run.groups) out.push({ g, list: pool(g.id).slice(0, g.need), more: pool(g.id).slice(g.need) }); return out; };
+const chosen = () => { const out = []; if (!R().run) return out; for (const g of R().run.groups) out.push({ g, list: pool(g.id).slice(0, g.need), more: pool(g.id).slice(g.need) }); return out; };
 const EDW = (b) => (b.e && !/^\d{4}$/.test(b.e) ? "، " + b.e : "");
 function facts(b) { const f = b.f || {}; return [(b.a || []).slice(0, 4).join(", "), (f.year || b.gy || "") + (f.firstYear ? ` (أول طبعة ${f.firstYear})` : ""), b.p || (f.cat || {}).publisher, f.pages ? f.pages + " صفحة" : "", LV[b.lv]].filter(Boolean).join(" · "); }
 function card(b, n) {
   const d = el("div", "book"), f = b.f || {};
   d.append(el("b", "", (n ? n + ". " : "") + (b.ar || "")), " ", el("span", "en", b.t + EDW(b)), el("div", "facts", facts(b)));
   if (b.x) d.append(el("div", "", b.x));
-  if (b.state === "ok") d.append(el("div", "facts ok", f.unread ? (f.how || []).join("، ") + ". موقعه ما فتح ملفه للأداة، فافتحه أنت قبل تعتمده." : "تأكدت: فتحت الملف ولقيته كامل، " + (f.how || []).join("، ") + ". السنة " + (f.yearFrom || "")));
+  if (b.state === "ok") d.append(el("div", "facts ok", f.unread ? (f.how || []).join("، ") + ". موقعه ما فتح ملفه للأداة، فافتحه أنت قبل تعتمده." : f.parts ? `منشور فصول: ${f.parts.length} ملف PDF، ` + (f.how || []).join("، ") + (f.joined ? `. جمعتها في «${f.joined}»` : ". اضغط «اجمعه» يصير ملف واحد") : "تأكدت: فتحت الملف ولقيته كامل، " + (f.how || []).join("، ") + ". السنة " + (f.yearFrom || "")));
   else d.append(el("div", "facts " + (b.state === "no" ? "bad" : "warn"), b.why));
   const r = el("div", "row");
   const a = (u, t) => { if (!u || !/^https?:/.test(u)) return; const x = el("a", "", t); x.href = u; x.target = "_blank"; x.rel = "noopener noreferrer"; r.append(x); };
-  a(f.page || (b.state === "maybe" ? b.u : ""), "صفحة الكتاب"); a(f.pdf, "ملف PDF");
+  a(f.page || (b.state !== "ok" ? b.u : ""), "صفحة الكتاب"); a(f.pdf, "ملف PDF");
+  if (b.state === "ok" && f.parts && !f.joined) { const x = el("button", "", "اجمعه في PDF واحد"); x.disabled = running; x.onclick = () => joinBook({ url: f.page, title: b.t, author: (b.a || []).join(", "), parts: f.parts, n: b.num }, (name, pages) => { f.joined = name; f.pages = pages; }); r.append(x); }
   if (b.state === "ok") { const x = el("button", "", "ما أبيه"); x.onclick = () => { b.off = true; save(); paint(); }; r.append(x); }
-  if (b.state === "maybe") { const x = el("button", "", "شفته وتمام، ضيفه"); x.onclick = () => { b.state = "ok"; b.f.how = ["أنت تأكدت منه"]; b.f.yearFrom = b.f.year ? b.f.yearFrom : "حسب جيميناي"; save(); paint(); }; r.append(x); }
+  if (b.state === "maybe" || b.state === "hand") { const x = el("button", "", "شفته وتمام، ضيفه"); x.onclick = () => { b.state = "ok"; b.f.how = ["أنت تأكدت منه"]; b.f.yearFrom = b.f.year ? b.f.yearFrom : "حسب جيميناي"; save(); paint(); }; r.append(x); }
   if (r.childNodes.length) d.append(r);
   return d;
 }
 function paint() {
-  $("out").classList.toggle("hide", !S.run);
-  if (!S.run) return;
+  $("out").classList.toggle("hide", !R().run || !["new", "alt"].includes(S.tab));
+  if (!R().run) return;
   const ch = chosen(), box = $("books"); box.textContent = ""; let n = S.next || 1, total = 0;
   for (const { g, list, more } of ch) {
     if (!list.length && running) continue;
     box.append(el("h3", "", g.ar));
-    for (const b of list) { box.append(card(b, n++)); total++; }
+    for (const b of list) { b.num = n; box.append(card(b, n++)); total++; }
     if (!list.length) box.append(el("div", "muted", "ما لقيت له كتاب مجاني يجتاز التأكد."));
     if (more.length) { const x = el("details"); x.append(el("summary", "", `احتياط (${more.length})`)); more.forEach((b) => x.append(card(b))); box.append(x); }
   }
-  const M = S.books.filter((b) => b.state === "maybe"), N = S.books.filter((b) => b.state === "no" || b.off);
-  $("tally").textContent = `${total} في اللستة، من ${S.run.proposed} مقترح`;
+  const M = R().books.filter((b) => b.state === "maybe"), H = R().books.filter((b) => b.state === "hand"), N = R().books.filter((b) => b.state === "no" || b.off);
+  $("tally").textContent = `${total} في اللستة، من ${R().run.proposed} مقترح`;
+  $("handN").textContent = `(${H.length})`; $("hands").replaceChildren(...H.map((b) => card(b))); $("handBox").classList.toggle("hide", !H.length);
   $("maybeN").textContent = `(${M.length})`; $("noN").textContent = `(${N.length})`;
   $("maybes").replaceChildren(...M.map((b) => card(b))); $("nos").replaceChildren(...N.map((b) => { const d = el("div", "facts"); d.style.marginTop = "6px"; d.append(el("span", "en", b.t), " — " + (b.off ? "شلته أنت" : b.why)); return d; }));
   $("maybeBox").classList.toggle("hide", !M.length); $("noBox").classList.toggle("hide", !N.length);
-  $("copy").disabled = !total;
+  $("copy").disabled = !total && !H.length;
 }
-function paintLink() { $("linkPanel").classList.toggle("hide", !!link); $("allowPanel").classList.toggle("hide", !link || !!S.allowed); $("go").disabled = !link || !S.allowed || running; if (link && vnum(link) < vnum(NEED_CORE)) say("حدّث الصفحة عشان تجي نسخة الوصلة الجديدة."); }
+function paintLink() { $("linkPanel").classList.toggle("hide", !!link); $("allowPanel").classList.toggle("hide", !link || !!S.allow2); lock(); if (link && vnum(link) < vnum(NEED_CORE)) say("حدّث الصفحة عشان تجي نسخة الوصلة الجديدة."); }
 function paintList() { const n = C.lastNumber(S.list); $("listInfo").textContent = S.list ? `(آخر رقم ${n})` : "(فاضية)"; }
 
 // ---------------------------------------------------------------- copy --
@@ -222,7 +233,7 @@ function build() {
     if (!list.length) continue;
     html += `<h2 dir="rtl">${esc(g.ar)}</h2>`; text += `\n${g.ar}\n`;
     for (const b of list) {
-      const f = b.f, rows = [["المؤلف", (b.a || []).join(", ")], ["السنة والناشر", [f.year || b.gy, b.p || (f.cat || {}).publisher, f.pages && f.pages + " صفحة"].filter(Boolean).join("، ")], ["الشرح", b.x], ["السعر", "مجاني"], ["التوفر ومكان الوجود", (f.unread ? `${(f.how || []).join("، ")}. ملفه ما انفتح للأداة (${day}).` : `الكتاب كامل ملف PDF مجاني. ${(f.how || []).join("، ")}. تأكدت منه الأداة في ${day}.`)]];
+      const f = b.f, rows = [["المؤلف", (b.a || []).join(", ")], ["السنة والناشر", [f.year || b.gy, b.p || (f.cat || {}).publisher, f.pages && f.pages + " صفحة"].filter(Boolean).join("، ")], ["الشرح", b.x], ["السعر", "مجاني"], ["التوفر ومكان الوجود", (f.parts ? `منشور فصول، ${f.parts.length} ملف PDF مجاني.${f.joined ? ` مجموعة في ملف واحد: ${f.joined}.` : ""}` : f.unread ? `${(f.how || []).join("، ")}. ملفه ما انفتح للأداة (${day}).` : `الكتاب كامل ملف PDF مجاني. ${(f.how || []).join("، ")}. تأكدت منه الأداة في ${day}.`)]];
       const title = `${n}. ${b.ar ? b.ar + " " : ""}(${b.t}${EDW(b)})`;
       html += `<h3 dir="rtl">${esc(title)}</h3>` + rows.filter((r) => r[1]).map(([k, v]) => `<p dir="rtl"><b>${k}:</b> ${esc(v)}</p>`).join("");
       text += `\n${title}\n` + rows.filter((r) => r[1]).map(([k, v]) => `${k}: ${v}`).join("\n");
@@ -230,15 +241,20 @@ function build() {
       text += "\n"; used.push({ b, n }); n++;
     }
   }
+  const hands = R().books.filter((b) => b.state === "hand");
+  if (hands.length) {
+    html += `<h2 dir="rtl">كتب مجانية تجيب ملفها بنفسك</h2>`; text += "\nكتب مجانية تجيب ملفها بنفسك\n";
+    for (const b of hands) { const u = (b.f && b.f.page) || b.u, l = `${b.ar ? b.ar + " " : ""}(${b.t}) — ${(b.a || []).join(", ")}`; html += `<p dir="rtl">${esc(l)}<br><a href="${esc(u)}">${esc(u)}</a></p>`; text += `• ${l}\n${u}\n`; }
+  }
   return { html, text: text.trim() + "\n", used, next: n };
 }
 async function copy() {
-  const o = build(); if (!o.used.length) return;
+  const o = build(); if (!o.text.trim()) return;
   try { await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([o.html], { type: "text/html" }), "text/plain": new Blob([o.text], { type: "text/plain" }) })]); }
   catch (e) { await navigator.clipboard.writeText(o.text); }
   const marker = "\n\n— من باحث الكتب —\n";
-  const base = S.list.split(marker).filter((x) => x !== S.run.block).join(marker);
-  S.run.block = o.text; S.list = base + marker + o.text; save();   // copying twice replaces the same block
+  const base = S.list.split(marker).filter((x) => x !== R().run.block).join(marker);
+  R().run.block = o.text; S.list = base + marker + o.text; save();   // copying twice replaces the same block
   $("list").value = S.list; paintList();
   $("copied").textContent = `نسختها (${o.used.length}). الصقها في آخر المستند.`;
 }
@@ -251,28 +267,83 @@ chips();
 $("all").onclick = () => { S.sci = SCIENCES.map((s) => s.id); save(); chips(); };
 $("none").onclick = () => { S.sci = []; save(); chips(); };
 for (const [id, k] of [["per", "per"], ["minYear", "minYear"], ["next", "next"]]) { $(id).value = S[k] || ""; $(id).oninput = () => { S[k] = +$(id).value || S[k]; save(); if (k === "next") paint(); }; }
+$("batch").value = String(S.batch); $("batch").onchange = () => { S.batch = +$("batch").value; save(); };
 $("swaps").value = S.swaps; $("swaps").oninput = () => { S.swaps = $("swaps").value; save(); };
+$("joins").value = S.joins; $("joins").oninput = () => { S.joins = $("joins").value; save(); };
 $("list").value = S.list; $("list").oninput = () => { S.list = $("list").value; S.next = C.lastNumber(S.list) + 1; $("next").value = S.next; save(); paintList(); paint(); };
 if (!S.next) { S.next = C.lastNumber(S.list) + 1; $("next").value = S.next; }
 paintList();
 if (S.doc) { $("doc").href = S.doc; $("doc").classList.remove("hide"); }
-$("go").onclick = () => { S.next = C.lastNumber(S.list) + 1; $("next").value = S.next; go(); };
+const tab = (t) => { S.tab = t; save(); for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === t)); for (const p of document.querySelectorAll("[data-pane]")) p.classList.toggle("hide", p.dataset.pane !== t); $("copied").textContent = ""; if (!running) say(""); paint(); };
+for (const b of document.querySelectorAll("[data-tab]")) b.onclick = () => tab(b.dataset.tab);
+const start = (m) => { S.next = C.lastNumber(S.list) + 1; $("next").value = S.next; go(m); };
+$("goNew").onclick = () => start("new"); $("goAlt").onclick = () => start("alt");
 $("stop").onclick = () => { stopped = true; for (const [, f] of wait) f({ status: 0, err: "stop" }); wait.clear(); say("أوقف"); };
+
+// --------------------------------------------------------------- joining --
+const paintDir = async () => { const h = await J.folder(false); $("dirSaid").textContent = h ? `الحفظ في مجلد «${h.name}»` : ""; $("dir").textContent = h ? "غيّر المجلد" : "اختر مجلد الحفظ"; };
+$("dir").onclick = async () => { try { await J.pickFolder(); } catch (e) { /* he closed it */ } paintDir(); };
+async function needDir() { let h = await J.folder(true); if (!h) h = await J.pickFolder(); paintDir(); return h; }
+function paintJoined() { $("joined").replaceChildren(...S.joined.map((x) => { const d = el("div", "book"); d.append(el("b", "en", x.title), el("div", "facts " + (x.err ? "bad" : "ok"), x.err || `«${x.name}»: ${x.pages} صفحة من ${x.files} فصل` + (x.missing.length ? `. ناقصه: ${x.missing.join("، ")}` : ""))); if (x.web) { const r = el("div", "row"), b = el("button", "", "اجمع صفحاته للحفظ PDF"); b.disabled = running; b.onclick = () => webBook(x); r.append(b); d.append(r); } return d; })); }
+/** One book: its chapters into one file in his folder. */
+async function joinBook(x, done) {
+  if (running) return; let dir; try { dir = await needDir(); } catch (e) { return say("اختر مجلد الحفظ أول."); }
+  running = true; stopped = false; lock();
+  try { const r = await joinOne(x, dir); if (r) { done && done(r.name, r.pages); say(`جمعته: «${r.name}»، ${r.pages} صفحة` + (r.missing.length ? `، وناقصه ${r.missing.join("، ")}` : "")); } else say("وقفت."); } catch (e) { say("ما ضبط الدمج: " + e.message); }
+  running = false; setBar(null); save(); lock(); paint();
+}
+async function joinOne(x, dir) {
+  const r = await J.merge(x.parts, x.title, x.author, get, (i, n, t) => { say(`أجمع «${x.title}»: ${i} من ${n} (${t})`); setBar(i / n); }, () => stopped);
+  if (!r) return null;
+  return { ...r, bytes: null, name: await J.saveTo(dir, (x.n ? x.n + " " : "") + x.title, r.bytes) };
+}
+$("goJoin").onclick = async () => {
+  if (running) return; const rows = S.joins.split("\n").map((l) => { const u = /https?:\/\/\S+/.exec(l), n = /^\s*(\d{1,4})\b/.exec(l); return u && { url: u[0], n: n ? n[1] : "" }; }).filter(Boolean);
+  if (!rows.length) return say("الصق رابط صفحة كتاب واحد على الأقل.");
+  if (!(await allowedNow())) return;
+  let dir; try { dir = await needDir(); } catch (e) { return say("اختر مجلد الحفظ أول."); }
+  running = true; stopped = false; S.joined = []; lock(); paintJoined();
+  for (const x of rows) {
+    if (stopped) break;
+    say("أقرأ صفحة الكتاب"); let o;
+    try {
+      const p = await J.lookAt(x.url, get);
+      if (p.err) o = { title: x.url, err: p.err };
+      else if (p.parts.length < 4) o = { title: p.title, url: p.url, n: x.n, err: "ما فيه فصول PDF في هالصفحة، الكتاب صفحات ويب.", web: true };
+      else { const r = await joinOne({ ...p, n: x.n }, dir); if (!r) break; o = { title: p.title, name: r.name, pages: r.pages, files: r.files, missing: r.missing }; }
+    } catch (e) { o = { title: x.url, err: "ما ضبط: " + e.message }; }
+    S.joined.push(o); save(); paintJoined();
+  }
+  const n = S.joined.filter((x) => !x.err).length; say(stopped ? "وقفت." : `خلصت: ${n} من ${rows.length} انجمعت في ملف واحد.`);
+  running = false; setBar(null); lock(); paintJoined();
+};
+async function webBook(x) {
+  if (running) return; running = true; stopped = false; lock();
+  try {
+    say("أقرأ فهرس الكتاب"); const r = await get(x.url, { timeout: 60000 }); if (r.status !== 200 || !r.buf) throw new Error("الصفحة ما انفتحت");
+    const pages = W.pagesOf(C.decode(r.buf, r.headers), r.url || x.url); if (pages.length < 3) throw new Error("ما لقيت فهرس لصفحات الكتاب");
+    const g = await W.gather(pages.slice(0, 600), get, (i, n, t) => { say(`أجمع «${x.title}»: صفحة ${i} من ${n} (${t})`); setBar(i / n); }, () => stopped);
+    if (g) { x.err = `جمعت ${g.got} صفحة ويب` + (g.missing.length ? `، وما انفتحت ${g.missing.length}` : "") + ". في نافذة الطباعة اختر Save as PDF."; paintJoined(); say(x.err); await W.show((x.n ? x.n + " " : "") + x.title, g.box); } else say("وقفت.");
+  } catch (e) { say("ما ضبط: " + e.message); }
+  running = false; setBar(null); lock(); paintJoined();
+}
 $("copy").onclick = () => copy().catch((e) => { $("copied").textContent = "النسخ ما ضبط: " + e.message; });
 // Tampermonkey asks once whether the helper may read any site. A small neutral page tells whether he allowed it.
 // "Allow once" covers one request, so two sites must answer, and quickly.
 async function probe() {
   const one = (u) => Promise.race([post({ bf: "get", url: u, timeout: 60000 }), sleep(12000).then(() => ({ status: 0 }))]);
-  S.allowed = (await one("https://example.com/")).status === 200 && (await one("https://www.iana.org/")).status === 200; save(); paintLink(); return S.allowed;
+  S.allow2 = (await one("https://example.com/")).status === 200 && (await one("https://www.iana.org/")).status === 200; save(); paintLink(); return S.allow2;
 }
+// the permission can lapse (a temporary one does): every job starts by checking it, and says so plainly
+async function allowedNow() { say("أتأكد إن الوصلة مسموح لها"); if (await probe()) { say(""); return true; } say("سماح القراءة ما هو شغال الحين. الخطوات فوق ترجعه."); scrollTo({ top: 0, behavior: "smooth" }); return false; }
 $("allow").onclick = async () => { $("allow").disabled = true; $("allowSaid").textContent = "أجرب…"; const ok = await probe(); $("allow").disabled = false; $("allowSaid").textContent = ok ? "" : "للحين ما انفتح السماح. تأكد إن النجمة * انضافت وانحفظت، وحدّث الصفحة."; if (ok) say("تمام، كل شيء جاهز. اختر العلوم واضغط «ابحث»."); };
 let sent = false;
 $("install").onclick = () => { sent = true; open("finder.user.js", "_blank"); };
 document.addEventListener("visibilitychange", () => { if (!document.hidden && sent && !link) location.reload(); });
 addEventListener("beforeunload", (e) => { if (running) e.preventDefault(); });
-if (S.run && !S.run.end) say("البحث وقف قبل يكمل. اللي تأكدت منه تحت.");
-paint();
+tab(["new", "alt", "join", "mine"].includes(S.tab) ? S.tab : "new"); paintJoined(); paintDir();
+if (R().run && !R().run.end) say("البحث وقف قبل يكمل. اللي تأكدت منه تحت.");
 window.bfOK = true;
 for (let i = 0; i < 12 && !link; i++) { postMessage({ bf: "ping" }, location.origin); await sleep(i < 4 ? 250 : 700); }
 paintLink();
-if (/[?&]test\b/.test(location.search)) window.__bf = { S, C, get, json, openPdf, candidates, prompt, parse, go, build, SCIENCES };
+if (/[?&]test\b/.test(location.search)) window.__bf = { S, C, J, W, joinOne, get, json, openPdf, candidates, prompt, parse, go, build, SCIENCES };

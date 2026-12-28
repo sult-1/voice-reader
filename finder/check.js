@@ -96,6 +96,34 @@ export function pdfLinks(html, base, title) {
   for (const a of doc.querySelectorAll("a[href]")) add(a.getAttribute("href"), (a.textContent || "") + " " + (a.title || "") + " " + (a.getAttribute("aria-label") || ""));
   return [...out.values()].filter((x) => x.v > 0).sort((a, b) => b.v - a.v).map((x) => x.u);
 }
+const NOTPART = /slides?|homework|project|solution|errata|syllabus|exam|quiz|assignment|figures?\b|\bcode\b|cover|poster|flyer|\bcv\b|review|advert|order|licen[cs]e|instructor|whole book|full book|complete book|entire/i;
+/** A book its author published as one PDF per chapter: the chapter files in reading order (empty when the page isn't that). */
+export function chapterLinks(html, base) {
+  const doc = new DOMParser().parseFromString(html, "text/html"), out = [], seen = new Set();
+  let i = 0;
+  for (const a of doc.querySelectorAll("a[href]")) {
+    let u; try { u = new URL(a.getAttribute("href"), base); } catch (e) { continue; }
+    if (!/^https?:$/.test(u.protocol) || !(/\.pdf$/i.test(u.pathname) || /[?&]type=pdf|format=pdf/i.test(u.search))) continue;
+    u.hash = ""; const file = decodeURIComponent(u.pathname.split("/").pop().replace(/%(?![0-9a-f]{2})/gi, "%25")), text = (a.textContent || "").replace(/\s+/g, " ").trim();
+    if (seen.has(u.href) || NOTPART.test(text + " " + file.replace(/[_-]/g, " "))) continue;
+    seen.add(u.href);
+    const box = a.closest("td, li, p, tr, div"), near = box ? (box.textContent || "").replace(/\s+/g, " ").trim() : "";
+    const num = (t) => { const m = /^(?:chapter|ch\.?|part|lecture|section)?\s*(\d{1,3})\b(?!\s*(?:mb|kb|pages))/i.exec(t); return m ? +m[1] : null; };
+    let n = num(text); if (n == null) n = num(near); if (n == null) { const m = /(?:^|ch(?:apter|ap)?[_\- ]?|[_\- ])0*(\d{1,2})(?=[_\-. ]|$)/i.exec(file.replace(/\.pdf$/i, "")); n = m ? +m[1] : null; }
+    out.push({ u: u.href, t: text && !/^(?:pdf|download|link|here|\[?pdf\]?)$/i.test(text) ? text : near.slice(0, 90) || file, n, i: i++, h: u.hostname });
+  }
+  // the files of one book sit on one host
+  const by = {}; for (const x of out) (by[x.h] = by[x.h] || []).push(x);
+  let L = Object.values(by).sort((a, b) => b.length - a.length)[0] || [];
+  if (L.length < 4) return [];
+  const nums = L.filter((x) => x.n != null), firstN = L.findIndex((x) => x.n != null);
+  if (nums.length >= L.length * 0.6 && new Set(nums.map((x) => x.n)).size >= nums.length * 0.7) {
+    const back = /appendi|index|bibliograph|references|glossary|afterword/i;
+    const key = (x, k) => x.n != null && !back.test(x.t) ? x.n : back.test(x.t) || k > firstN + nums.length / 2 ? 1000 + x.i / 1000 : -1 + x.i / 1000;
+    L = L.map((x, k) => ({ x, k: key(x, k) })).sort((a, b) => a.k - b.k || a.x.i - b.x.i).map((o) => o.x);
+  }
+  return L.map(({ u, t }) => ({ u, t: t.slice(0, 100) }));
+}
 export function pageText(html) {
   const doc = new DOMParser().parseFromString(html, "text/html");
   for (const e of doc.querySelectorAll("script,style,noscript,svg")) e.remove();
@@ -107,11 +135,11 @@ export function pageText(html) {
 /**
  * deps: get(url,{range}) -> {status,url,headers,buf,err}; json(url) -> object|null; openPdf(url, first) -> facts|{err}
  * opt: {minYear, minPages, list}
- * returns {state:"ok"|"maybe"|"no", why, f:{…}}
+ * returns {state:"ok"|"hand"|"maybe"|"no", why, f:{…}}; "hand" = a real free book whose file he fetches himself
  */
 export async function checkBook(b, deps, opt) {
   const f = { how: [], tried: [] };
-  const no = (why) => ({ state: "no", why, f }), maybe = (why) => ({ state: "maybe", why, f });
+  const no = (why) => ({ state: "no", why, f }), maybe = (why) => ({ state: "maybe", why, f }), hand = (why) => ({ state: "hand", why, f });
   if (!b.t || !(b.a || []).length) return no("ناقصه اسم الكتاب أو المؤلف");
   if (onList(b, opt.list)) return no("موجود في لستتك");
   const cat = await catalog(b, deps).catch(() => ({}));
@@ -145,7 +173,7 @@ export async function checkBook(b, deps, opt) {
     const html = decode(r.buf, r.headers), text = pageText(html);
     const m = titleIn(b.t, text), au = authorIn(b.a, text);
     if (m >= 0.7 && (au || m === 1)) {
-      if (!page || (au && !page.au)) page = { u: r.url, text, au };
+      if (!page || (au && !page.au)) page = { u: r.url, text, au, html };
       const links = pdfLinks(html, r.url, b.t).filter((u) => !["pirate", "shop"].includes(kind(u))).slice(0, 4);
       queue.unshift(...links.map((u) => ({ u, page: r.url })));
     }
@@ -158,11 +186,13 @@ export async function checkBook(b, deps, opt) {
   }
    f.page = page && page.u;
   if (!pdf) {
+    const parts = page && page.html ? chapterLinks(page.html, page.u) : [];
+    if (parts.length >= 5) { f.parts = parts; f.pages = null; return finish(null); }
     if (best && best.good && best.pages < opt.minPages) return no(`الملف المجاني ${best.pages} صفحة بس، يعني فصل أو عينة`);
     // some publishers' sites (Springer, OAPEN) turn a tool away; the scientific index still records the whole book as free from its publisher
     if (cat.whole && cat.year >= opt.minYear && (!opened || dead)) { f.year = cat.year; f.yearFrom = "من الفهرس العلمي"; f.page = (page && page.u) || (cat.pages || [])[0] || (cat.pdfs || [])[0] || b.u; f.pdf = (cat.pdfs || [])[0] || null; f.unread = true; f.how = ["الفهرس العلمي مسجله كتاب كامل ومجاني من ناشره"]; return { state: "ok", why: "", f }; }
-    if (!opened) return dead ? maybe("صفحته ما انفتحت للأداة") : no("ما له رابط شغال");
-    if (page && (LICENCE.test(page.text) || cat.oa || kind(page.u) === "open")) { f.pages = null; return finish("صفحته تقول إنه مجاني، بس ما لقيت ملف PDF كامل واحد"); }
+    if (!opened) { f.page = b.u; return dead ? (cat.seen ? hand("الكتاب موجود في الفهارس، بس موقعه ما فتح للأداة") : maybe("صفحته ما انفتحت للأداة")) : no("ما له رابط شغال"); }
+    if (page && (LICENCE.test(page.text) || cat.oa || kind(page.u) === "open")) { f.pages = null; return finish("مجاني من صفحته، بس ما لقيت له ملف PDF"); }
     if (page) return no("صفحته موجودة، بس ما فيها نسخة PDF مجانية كاملة");
     return no(best ? "الملف اللي في الرابط مو نفس الكتاب" : "الرابط ما يوصل لصفحة الكتاب");
   }
@@ -196,7 +226,7 @@ export async function checkBook(b, deps, opt) {
     if (!legit.length && page && page.au && site(page.u) === site(src) && (LICENCE.test(ptxt) || (FREE.test(ptxt) && deep <= (/\.(?:github|gitlab|netlify|readthedocs)\.io$|\.netlify\.app$/.test(host(page.u)) ? 1 : 0)))) legit.push("موقع الكتاب نفسه");
     f.how = legit;
     if (!legit.length) return maybe("لقيت ملف كامل، بس ما تأكدت إنه النسخة الرسمية");
-    if (soft) return maybe(soft);
+    if (soft) return hand(soft);
     if (!y) return maybe("كامل ومجاني، بس ما لقيت سنته");
     return { state: "ok", why: "", f };
   }
