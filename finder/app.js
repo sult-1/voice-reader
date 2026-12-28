@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const W = await import("./web.js" + Q);
-export const VERSION = "3.5", NEED_CORE = "1.1";
+export const VERSION = "3.6", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", tab: "new", books: [], run: null, alt: { books: [], run: null }, joined: [] }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -295,7 +295,7 @@ function build() {
     if (!list.length) continue;
     html += `<h2 dir="rtl">${esc(g.ar)}</h2>`; text += `\n${g.ar}\n`;
     for (const b of list) {
-      const f = b.f, rows = [["المؤلف", (b.a || []).join(", ")], ["السنة والناشر", [f.year || b.gy, b.p || (f.cat || {}).publisher, f.pages && f.pages + " صفحة"].filter(Boolean).join("، ")], ["الشرح", b.x], ["السعر", "مجاني"], ["التوفر ومكان الوجود", (f.parts ? `منشور فصول، ${f.parts.length} ملف PDF مجاني.${f.joined ? ` مجموعة في ملف واحد: ${f.joined}.` : ""}` : f.unread ? `${(f.how || []).join("، ")}. ملفه ما انفتح للأداة (${day}).` : `الكتاب كامل ملف PDF مجاني. ${(f.how || []).join("، ")}. تأكدت منه الأداة في ${day}.`)]];
+      const f = b.f, rows = [["المؤلف", (b.a || []).join(", ")], ["السنة والناشر", [f.year || b.gy, b.p || (f.cat || {}).publisher, f.pages && f.pages + " صفحة"].filter(Boolean).join("، ")], ["الشرح", b.x], ["السعر", "مجاني"], ["التوفر ومكان الوجود", (f.parts ? `منشور فصول، ${f.parts.length} ملف PDF مجاني.${f.joined ? ` مجموعة في ملف واحد: ${f.joined}.` : ""}` : f.unread ? `كامل ومجاني من ناشره، وملفه ما انفتح للأداة (${day}).` : `الكتاب كامل ملف PDF مجاني، انفتح وتأكدت منه الأداة في ${day}.`)]];
       const no = g.n || n++, title = `${no}. ${b.ar ? b.ar + " " : ""}(${b.t}${EDW(b)})`;
       html += `<h3 dir="rtl">${esc(title)}</h3>` + rows.filter((r) => r[1]).map(([k, v]) => `<p dir="rtl"><b>${k}:</b> ${esc(v)}</p>`).join("");
       text += `\n${title}\n` + rows.filter((r) => r[1]).map(([k, v]) => `${k}: ${v}`).join("\n");
