@@ -1,10 +1,11 @@
-// His books as files. In the factory's own folder on this computer («ملخص الكتب») there are two more folders:
-// «الجاهز» holds only books that were opened and found whole, one PDF each with its number first, and the factory takes from it;
+// His books as files. In the factory's own folder on this computer («ملخص الكتب») the factory
+// takes its books from «الكتب»: a book that was opened and found whole goes there, one PDF with its number first.
+// A file already there is never written over, renamed or removed, and a number that is taken stays as it is;
 // «تحت الشغل» holds what still needs something, and any PDF he puts there himself is checked and
-// moves to «الجاهز» with its number. A number that already has a file is never fetched again.
+// moves to «الكتب» with its number. A number that already has a file is never fetched again.
 const Q = new URL(import.meta.url).search;
 const C = await import("./check.js" + Q), J = await import("./merge.js" + Q), W = await import("./web.js" + Q);
-export const TOP = "ملخص الكتب", FINAL = "الكتب النهائية", PARTS = "الأجزاء", READY = "الجاهز", WORK = "تحت الشغل", FACTORY = "الكتب";
+export const TOP = "ملخص الكتب", FINAL = "الكتب النهائية", PARTS = "الأجزاء", READY = "الكتب", WORK = "تحت الشغل";
 const TEST = /[?&]shelf=test\b/.test(location.search), RW = { mode: "readwrite" };
 const sub = (d, n, create = false) => d.getDirectoryHandle(n, { create });
 const has = async (d, n) => { try { return await sub(d, n); } catch (e) { return null; } };
@@ -29,16 +30,16 @@ export async function where(ask, make) {
 export const HUGE = 2500;   // the factory takes books by number, so one giant would hold up all that follow it
 const numOf = (n) => { const m = /^\s*(\d{1,4})/.exec(n); return m ? +m[1] : null; };
 async function files(d) { const out = []; if (!d) return out; try { for await (const [name, h] of d.entries()) if (h.kind === "file" && /\.pdf$/i.test(name) && !/ Short\.pdf$/i.test(name)) { const f = await h.getFile(); out.push({ name, n: numOf(name), h, size: f.size }); } } catch (e) { /* the disk went away */ } return out; }
-/** Every PDF there is: in «الجاهز», in «تحت الشغل» and in the factory's «الكتب»; and the numbers whose summary is made. */
+/** Every PDF there is, in «الكتب» and in «تحت الشغل»; and the numbers whose summary is made. */
 export async function scan() {
   const w = await where(false), root = w.root;
-  const [ready, work, factory] = await Promise.all([files(w.ready), files(w.work), files(root && await has(root, FACTORY))]), done = new Set();
+  const [ready, work] = await Promise.all([files(w.ready), files(w.work)]), done = new Set();
   if (root) {
     const fin = await has(root, FINAL); if (fin) for await (const k of fin.keys()) if (/ Short\.pdf$/i.test(k) && numOf(k)) done.add(numOf(k));
     // a summary he moved off the computer: the factory's own notes still say it was finished
     const parts = await has(root, PARTS); if (parts) for await (const [k, h] of parts.entries()) { const n = numOf(k); if (h.kind !== "directory" || !n || done.has(n)) continue; try { const t = await (await (await h.getFileHandle("الحالة.json")).getFile()).text(); if (["built", "done"].includes(JSON.parse(t).status)) done.add(n); } catch (e) { /* no notes */ } }
   }
-  return { ...w, files: { ready, work, factory }, done };
+  return { ...w, files: { ready, work }, done };
 }
 
 // ------------------------------------------------------------ one file --
@@ -63,6 +64,8 @@ async function put(dir, name, data) {
   try { if (data.stream) await data.stream().pipeTo(w); else { await w.write(data); await w.close(); } } catch (e) { try { await w.abort(); } catch (x) { /* closed */ } throw new Error(/quota|space/i.test(e.name + e.message) ? "ما فيه مساحة كافية" : "ما قدرت أكتب في المجلد (" + e.message + ")"); }
   const size = data.size != null ? data.size : data.byteLength, now = (await h.getFile()).size; if (now !== size) throw new Error("الملف انكتب ناقص"); return size;
 }
+/** Into «الكتب», only when its number has no file there yet. */
+async function shelve(dirs, name, file) { const n = numOf(name), old = (await files(dirs.ready)).find((f) => f.n === n); if (old) throw new Error(`رقم ${n} له ملف في «${READY}» من قبل («${old.name}»)، فما لمسته`); return put(dirs.ready, name, file); }
 const gone = async (dir, name) => { try { await dir.removeEntry(name); } catch (e) { /* not there */ } };
 
 // ------------------------------------------------------- fetching one --
@@ -107,8 +110,8 @@ export async function bring(e, src, dirs, deps) {
     file = new File([r.bytes], name, { type: "application/pdf" }); own = true; if (r.missing.length) gap = "ناقصه " + r.missing.join("، ");
   }
   say("أفتحه وأتأكد منه", 1);
-  const x = await check(file, e, deps.pdfjs, own); pages = x.pages || 0; const why = x.why || (deps.force ? "" : gap) || (!deps.force && pages > HUGE ? `كامل، بس ضخم: ${pages.toLocaleString("en")} صفحة، يعني أيام في المصنع. اضغط الزر لو تبيه` : ""); if (stop()) return null;
-  say("أحفظه", 1); const size = await put(why ? dirs.work : dirs.ready, name, file); await gone(why ? dirs.ready : dirs.work, name);
+  const x = await check(file, e, deps.pdfjs, own); pages = x.pages || 0; const why = x.why || (deps.force ? "" : gap) || (!deps.force && !src.last && pages > HUGE ? `كامل، بس ضخم: ${pages.toLocaleString("en")} صفحة، يعني أيام في المصنع. اضغط الزر لو تبيه` : ""); if (stop()) return null;
+  say("أحفظه", 1); const size = why ? await put(dirs.work, name, file) : await shelve(dirs, name, file); if (!why) await gone(dirs.work, name);
   return { st: why ? "work" : "ready", name, pages, mb: Math.round(size / 1e5) / 10, why };
 }
 /** Files he put in «تحت الشغل» himself: matched to a number, checked, and moved when whole. */
@@ -121,9 +124,9 @@ export async function sort(dirs, list, known, deps) {
     if (!e && x.first) { const T = C.norm(f.name + " " + x.meta + " " + x.first.slice(0, 3000)); e = list.find((y) => C.norm(C.mainTitle(y.t)).length > 6 && (" " + T + " ").includes(" " + C.norm(C.mainTitle(y.t)) + " ")); }
     if (!e) { out.push({ n: null, st: "work", name: f.name, size: f.size, why: "ما عرفت أي كتاب هو. اكتب رقمه في أول اسمه" }); continue; }
     if (x.why) { out.push({ n: e.n, st: "work", name: f.name, size: f.size, pages: x.pages, why: x.why }); continue; }
-    const name = fileName(e), size = await put(dirs.ready, name, file); await gone(dirs.work, f.name); out.push({ n: e.n, st: "ready", name, pages: x.pages, mb: Math.round(size / 1e5) / 10, why: "" });
+    const name = fileName(e); let size; try { size = await shelve(dirs, name, file); } catch (z) { out.push({ n: e.n, st: "work", name: f.name, size: f.size, pages: x.pages, why: z.message }); continue; } await gone(dirs.work, f.name); out.push({ n: e.n, st: "ready", name, pages: x.pages, mb: Math.round(size / 1e5) / 10, why: "" });
   }
   return out;
 }
 /** He says a book with a small gap is fine as it is. */
-export async function accept(dirs, rec) { const f = await (await dirs.work.getFileHandle(rec.name)).getFile(); await put(dirs.ready, rec.name, f); await gone(dirs.work, rec.name); }
+export async function accept(dirs, rec) { const f = await (await dirs.work.getFileHandle(rec.name)).getFile(); await shelve(dirs, rec.name, f); await gone(dirs.work, rec.name); }

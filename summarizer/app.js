@@ -11,18 +11,18 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261228b";
-import { marked } from "./vendor/marked.esm.js?v=20261228b";
-import * as core from "./core.js?v=20261228b";
-import { readBook } from "./pdftext.js?v=20261228b";
-import { findFigures } from "./figures.js?v=20261228b";
-import { buildPdf } from "./pdfbuild.js?v=20261228b";
-import { svgToPng } from "./mathsvg.js?v=20261228b";
-import * as tts from "./tts.js?v=20261228b";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261228b";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261228c";
+import { marked } from "./vendor/marked.esm.js?v=20261228c";
+import * as core from "./core.js?v=20261228c";
+import { readBook } from "./pdftext.js?v=20261228c";
+import { findFigures } from "./figures.js?v=20261228c";
+import { buildPdf } from "./pdfbuild.js?v=20261228c";
+import { svgToPng } from "./mathsvg.js?v=20261228c";
+import * as tts from "./tts.js?v=20261228c";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261228c";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261228b";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261228c";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -173,33 +173,13 @@ const stemOf = (name) => name.replace(/\.pdf$/i, "");
 const numOf = (name) => { const m = /^\s*(\d+)/.exec(name); return m ? +m[1] : Infinity; };
 const titleOf = (stem) => stem.replace(/^\s*\d+[\s._-]*/, "").replace(/_/g, " ").trim() || stem;
 
-// 3.15 (his ask, Dec 28): books also come from «الجاهز», where the book finder puts every book that it opened
-// and found whole. 3.16: that folder is in this same folder on the computer (he no longer has the Drive disk).
-const READY = "الجاهز";
-let readyList = { t: 0, st: "none", m: new Map() }, readyJob = null;
-/** name -> file handle, looked up again every 10 seconds. */
-function readyBooks(now) {
-  if (!now && Date.now() - readyList.t < 10000) return Promise.resolve(readyList.m);
-  return readyJob || (readyJob = (async () => {
-    let st = "none"; const m = new Map();
-    try { const d = await sub(root, READY, false); st = "ok"; for await (const [n, h] of d.entries()) if (h.kind === "file" && isBook(n)) m.set(n, h); } catch (e) { m.clear(); }
-    readyList = { t: Date.now(), st, m }; paintReady(); return m;
-  })().finally(() => { readyJob = null; }));
-}
-function paintReady() {
-  const n = $("readyState"); if (!n) return; const { st, m } = readyList;
-  n.className = st === "ok" ? "ok" : "muted"; n.textContent = st === "ok" ? `«${READY}» ✓ فيه ${m.size} كتاب من باحث الكتب، والمصنع ياخذ منه بالرقم.` : `كتب باحث الكتب توصل هنا في مجلد «${READY}».`;
-}
-
-/** The books in «الكتب» and «الجاهز» in number order, each with its saved state. */
+/** The books in «الكتب» in number order, each with its saved state. */
 async function queue() {
   const out = [];
   const fin = await sub(root, FINAL);
   const redo = new Set((await kv("redo").catch(() => null)) || []);   // books he asked to summarize again
-  const names = new Map();
-  for await (const [name, h] of (await sub(root, IN)).entries()) if (h.kind === "file" && isBook(name)) names.set(name, false);
-  for (const name of (await readyBooks()).keys()) if (!names.has(name)) names.set(name, true);
-  for (const [name, ready] of names) {
+  for await (const [name, h] of (await sub(root, IN)).entries()) {
+    if (h.kind !== "file" || !isBook(name)) continue;
     const stem = stemOf(name);
     let s = await peekState(stem);
     // no work files (say after «بداية نظيفة») but the summary is already in «الكتب النهائية»: it's done
@@ -208,7 +188,7 @@ async function queue() {
       s = { v: 2, stem, book: name, created: Date.now(), got: {}, note: "", status: audio ? "done" : "built" };
       await locked(() => saveState(s));
     }
-    out.push({ name, stem, num: numOf(name), s, ready });
+    out.push({ name, stem, num: numOf(name), s });
   }
   return out.sort((a, b) => a.num - b.num || a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
@@ -261,9 +241,8 @@ async function suggestAhead() {
   if (suggesting || !root) return;
   suggesting = true;
   try {
-    let ahead = 0;   // only the next few are looked at early
     for (const b of await queue()) {
-      if (b.s || (b.ready && ++ahead > 5)) continue;
+      if (b.s) continue;
       const have = (await kv("suggest").catch(() => null)) || {};
       if (have[b.stem]) continue;
       while (audioBusy && factoryOn) await sleep(60000);              // reading a whole book competes with the audio: wait for a gap between books
@@ -457,21 +436,15 @@ async function addBooks(files) {
 }
 
 // ---------------------------------------------------------------- plan --
-// a book from «الجاهز» is a File read by pieces as its pages are needed: some are 500 MB, too much for memory at once
+// 3.17: a very large book is read by pieces as its pages are needed: some are 500 MB, too much for memory at once
 async function openPdf(data) {
   if (!(data instanceof Blob)) return pdfjs.getDocument({ ...PDF_OPTS, data }).promise;
   const T = new pdfjs.PDFDataRangeTransport(data.size, new Uint8Array(await data.slice(0, 1 << 20).arrayBuffer()));
   let bad = () => {}; const broken = new Promise((_, no) => { bad = no; }); broken.catch(() => {});
-  T.requestDataRange = async (a, z) => { for (let i = 0; ; i++) { try { return T.onDataRange(a, new Uint8Array(await data.slice(a, z).arrayBuffer())); } catch (e) { if (i > 4) return bad(new Error("ملف الكتاب ما انقرأ من «الجاهز»")); await sleep(3000); } } };
+  T.requestDataRange = async (a, z) => { for (let i = 0; ; i++) { try { return T.onDataRange(a, new Uint8Array(await data.slice(a, z).arrayBuffer())); } catch (e) { if (i > 4) return bad(new Error(`ملف الكتاب ما انقرأ من «${IN}»`)); await sleep(3000); } } };
   return Promise.race([pdfjs.getDocument({ ...PDF_OPTS, range: T, rangeChunkSize: 1 << 20, disableAutoFetch: true, disableStream: true }).promise, broken]);
 }
-async function bookData(name) {
-  const d = await sub(root, IN);
-  if (await exists(d, name)) return new Uint8Array(await (await read(d, name)).arrayBuffer());
-  const h = (await readyBooks()).get(name) || (await readyBooks(true)).get(name);
-  if (!h) throw new Error(`ملف الكتاب مو في «${IN}» ولا في «${READY}»`);
-  return h.getFile();
-}
+async function bookData(name) { const f = await read(await sub(root, IN), name); return f.size > 160e6 ? f : new Uint8Array(await f.arrayBuffer()); }
 
 async function plan(b) {
   const stem = b.stem;
@@ -995,11 +968,7 @@ async function geminiLane() {
       }
       if (s.status === "gemini") { await nap(20000); continue; }   // the Gemini tab reports back
       if (s.status === "replies") await doing("pdf", build(stem));
-    } catch (e) {
-      // its file was moved away in the middle: the book isn't bad, it waits until the file is back
-      if (b.ready && !(await readyBooks(true)).has(b.name)) { console.warn(e); setLive(stem, null); paintSoon(); await nap(30000); continue; }
-      await fail(stem, at, e);
-    }
+    } catch (e) { await fail(stem, at, e); }
   }
 }
 

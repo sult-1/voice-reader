@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const F = await import("./shelf.js" + Q);
-export const VERSION = "4.1", NEED_CORE = "1.1";
+export const VERSION = "4.2", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", src: {}, lib: {}, auto: false, tab: "new", books: [], run: null, alt: { books: [], run: null } }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -374,10 +374,10 @@ const books = () => { const m = new Map(); for (const e of entries()) if (!m.has
 const AHEAD = 5, LOW = 2;   // books come a few at a time so his disk doesn't fill: up to five wait for the factory, and more come when two are left
 /** Where each numbered book stands now, read from the folders themselves. */
 async function account() {
-  const s = await F.scan(), by = (l) => { const m = new Map(); for (const f of l) if (f.n && !m.has(f.n)) m.set(f.n, f); return m; }, R1 = by(s.files.ready), F1 = by(s.files.factory), W1 = by(s.files.work);
+  const s = await F.scan(), by = (l) => { const m = new Map(); for (const f of l) if (f.n && !m.has(f.n)) m.set(f.n, f); return m; }, R1 = by(s.files.ready), W1 = by(s.files.work);
   const rows = books().map((e) => {
-    const l = S.lib[e.n] || {}, src = S.src[e.n] || {}, done = s.done && s.done.has(e.n), f = R1.get(e.n) || F1.get(e.n) || W1.get(e.n);
-    const st = done ? "done" : R1.has(e.n) || F1.has(e.n) ? "ready" : W1.has(e.n) ? "work" : "miss", tried = l.st === "miss" && !!l.why;
+    const l = S.lib[e.n] || {}, src = S.src[e.n] || {}, done = s.done && s.done.has(e.n), f = R1.get(e.n) || W1.get(e.n);
+    const st = done ? "done" : R1.has(e.n) ? "ready" : W1.has(e.n) ? "work" : "miss", tried = l.st === "miss" && !!l.why;
     const why = st === "work" ? l.why || "ينتظر الفحص" : st !== "miss" ? "" : tried ? l.why + (src.page && /موقعه|ملفه ميت|يفتح صفحة/.test(l.why) ? `. نزّله من صفحته وحطه في «${F.WORK}»` : "") : src.none || src.hold || (src.files || src.web ? "ينزل لما يجي دوره" : "ما دوّرت ملفه للحين");
     return { ...e, st, file: f, pages: l.pages, why, page: src.page || (src.files && src.files.length === 1 ? src.files[0].u : ""), none: !!src.none, hold: st === "miss" && !!src.hold, tried, next: st === "miss" && !tried && !src.none && !src.hold };
   });
@@ -388,7 +388,7 @@ let painted = 0;
 async function paintFiles() {
   const turn = ++painted, a = await account(); if (turn !== painted) return a; const st = a.st, box = (id, n) => $(id).classList.toggle("hide", !n);
   $("where").className = st === "ok" ? "ok" : st === "ask" ? "muted" : "bad";
-  $("where").textContent = st === "ok" ? `مجلد «${F.TOP}» على الكمبيوتر ✓ الكامل ينحفظ في «${F.READY}»، والناقص في «${F.WORK}».` : st === "ask" ? "كروم يبي إذنك لمجلد المصنع مرة ثانية. اختر «السماح في كل زيارة»." : st === "gone" ? "مجلد المصنع ما ألقاه على الكمبيوتر." : "افتح المصنع في نفس المتصفح واختر مجلده أول.";
+  $("where").textContent = st === "ok" ? `مجلد «${F.TOP}» على الكمبيوتر ✓ الكتاب الكامل ينحفظ في «${F.READY}» اللي ياخذ منه المصنع، والناقص في «${F.WORK}».` : st === "ask" ? "كروم يبي إذنك لمجلد المصنع مرة ثانية. اختر «السماح في كل زيارة»." : st === "gone" ? "مجلد المصنع ما ألقاه على الكمبيوتر." : "افتح المصنع في نفس المتصفح واختر مجلده أول.";
   $("dir").classList.toggle("hide", st !== "ask");
   const L = (k) => a.rows.filter((r) => r.st === k), ready = L("ready"), fin = L("done"), work = L("work"), miss = L("miss"), next = miss.filter((r) => r.next), need = miss.filter((r) => !r.next);
   $("count").textContent = st !== "ok" ? "" : `${fin.length} من ${a.rows.length} تلخصت، و${ready.length} جاهزة تنتظر المصنع، و${next.length} تنزل لحالها بالدور، و${need.length + work.length} تحتاج منك شي.`;
@@ -396,7 +396,7 @@ async function paintFiles() {
   const row = (r) => { const d = el("div", "book"), w = el("div", "row"); d.append(el("b", "", r.n + ". "), el("b", "en", r.t)); if (r.why) d.append(el("div", "facts " + (r.next ? "" : r.tried ? "bad" : "warn"), r.why)); else if (r.file) d.append(el("div", "facts", [r.pages && r.pages + " صفحة", mb(r.file.size)].filter(Boolean).join("، ")));
     if (r.st === "miss" && r.page && !r.next) { const x = el("a", "", "صفحة الكتاب"); x.href = r.page; x.target = "_blank"; x.rel = "noopener noreferrer"; w.append(x); }
     if (r.hold) { const x = el("button", "", "أبيه كذا، نزّله"); x.disabled = running || !link || !S.allow2; x.onclick = () => collect({ only: [r.n], force: true }); w.append(x); }
-    if (r.st === "work") { const x = el("button", "", "تمام كذا، انقله للجاهز"); x.disabled = running; x.onclick = async () => { x.disabled = true; try { await F.accept(await F.where(true, true), r.file); S.lib[r.n] = { ...(S.lib[r.n] || {}), st: "ready", why: "" }; save(); } catch (e) { say("ما انتقل: " + e.message); } paintFiles(); }; w.append(x); }
+    if (r.st === "work") { const x = el("button", "", "تمام كذا، انقله للكتب"); x.disabled = running; x.onclick = async () => { x.disabled = true; try { await F.accept(await F.where(true, true), r.file); S.lib[r.n] = { ...(S.lib[r.n] || {}), st: "ready", why: "" }; save(); } catch (e) { say("ما انتقل: " + e.message); } paintFiles(); }; w.append(x); }
     if (w.childNodes.length) d.append(w); return d; };
   $("missN").textContent = `(${need.length})`; $("missL").replaceChildren(...need.map(row)); box("missBox", need.length);
   $("workN").textContent = `(${work.length + a.stray.length})`; $("workL").replaceChildren(...work.map(row), ...a.stray.map((f) => { const d = el("div", "book"); d.append(el("b", "", f.name), el("div", "facts warn", (Object.values(S.lib).find((l) => l.name === f.name) || {}).why || "ينفحص لما تضغط «اجمع». لو عرفت رقمه اكتبه في أول اسمه")); return d; })); box("workBox", work.length + a.stray.length);
@@ -429,8 +429,8 @@ async function collect({ only, force, retry, quiet } = {}) {
   try {
     const list = books(), known = Object.entries(S.lib).map(([n, l]) => ({ n: +n, ...l }));
     for (const r of await F.sort(w, list, known, { pdfjs: await reader(), say: step, stop })) if (r.n) { S.lib[r.n] = { ...r, at: Date.now() }; if (r.st === "ready") put++; }
-    save(); const a = await paintFiles(), waiting = a.rows.filter((r) => r.st === "ready").length, src = (n) => S.src[n] || {};
-    const todo = a.rows.filter((r) => r.st === "miss" && (only ? only.includes(r.n) : !r.hold && !r.none && (!r.tried || retry))).sort((x, y) => !!src(x.n).web - !!src(y.n).web || x.n - y.n);   // whole sites take longest, so they come last
+    save(); const a = await paintFiles(), waiting = a.rows.filter((r) => r.st === "ready").length, src = (n) => S.src[n] || {}, late = (n) => src(n).last || (src(n).web ? 1 : 0);
+    const todo = a.rows.filter((r) => r.st === "miss" && (only ? only.includes(r.n) : !r.hold && !r.none && (!r.tried || retry))).sort((x, y) => late(x.n) - late(y.n) || x.n - y.n);   // the largest files, the giants and whole sites come last
     const room = only ? todo.length : Math.max(0, AHEAD - waiting); total = Math.min(room, todo.length);
     for (const e of todo) {
       if (stopped || got >= room) break; tag = `${e.n}. ${e.t}: `; let r = null;
@@ -444,7 +444,7 @@ async function collect({ only, force, retry, quiet } = {}) {
     }
     const b = await account(), left = b.rows.filter((r) => r.next).length, wait1 = b.rows.filter((r) => r.st === "ready").length;
     if (stopped) S.auto = false;
-    say(stopped ? "وقفت. اضغط «اجمع الكتب» وتكمل من مكانها." : (put ? `نقلت ${put} من «${F.WORK}» للجاهز. ` : "") + (got ? `نزّلت ${got}. ` : "") + (left ? `${wait1} تنتظر المصنع، وأنزّل الباقي لما يخلصون.` : "كل كتاب أقدر أنزّله صار عندك."));
+    say(stopped ? "وقفت. اضغط «اجمع الكتب» وتكمل من مكانها." : (put ? `نقلت ${put} من «${F.WORK}» إلى «${F.READY}». ` : "") + (got ? `نزّلت ${got}. ` : "") + (left ? `${wait1} تنتظر المصنع، وأنزّل الباقي لما يخلصون.` : "كل كتاب أقدر أنزّله صار عندك."));
   } catch (e) { S.auto = false; say("وقف الجمع: " + e.message); }
   running = false; setBar(null); save(); lock(); paintFiles();
 }

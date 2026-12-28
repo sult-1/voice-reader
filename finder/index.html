@@ -43,7 +43,7 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
 <body>
 <div id="fail" class="panel bad hide" style="margin:12px"></div>
 <div class="top">
-  <h1>باحث الكتب <small id="ver">نسخة 4.1</small></h1>
+  <h1>باحث الكتب <small id="ver">نسخة 4.2</small></h1>
   <a href="../summarizer/">← مصنع الكتب</a>
 </div>
 <div class="wrap">
@@ -93,7 +93,7 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
     <div id="where" class="muted">…</div>
     <div id="count" style="margin-top:6px"></div>
     <div class="row"><button class="primary" id="goFiles">اجمع الكتب</button><button id="dir" class="hide">اسمح بالمجلد</button><span class="ok" id="autoSaid"></span></div>
-    <div class="muted" style="margin-top:8px">الكتب تنزل بالدور، خمسة خمسة، ورقم كل كتاب في أول اسمه. وأي كتاب تجيبه بنفسك حطه في «تحت الشغل» واضغط «اجمع»، والأداة تفحصه وتنقله للجاهز برقمه.</div>
+    <div class="muted" style="margin-top:8px">الكتب تنزل بالدور، خمسة خمسة، ورقم كل كتاب في أول اسمه. وأي كتاب تجيبه بنفسك حطه في «تحت الشغل» واضغط «اجمع»، والأداة تفحصه وتنقله إلى «الكتب» برقمه.</div>
     <details id="missBox" open style="margin-top:12px"><summary>تحتاج منك شي <span id="missN"></span></summary><div id="missL"></div></details>
     <details id="workBox" open><summary>تحت الشغل <span id="workN"></span></summary><div id="workL"></div></details>
     <details id="readyBox" open><summary>جاهزة تنتظر المصنع <span id="readyN"></span></summary><div id="readyL"></div></details>
@@ -136,6 +136,6 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
 window.bfFail=function(e){if(window.bfOK)return;var b=document.getElementById('fail');b.classList.remove('hide');b.textContent='الصفحة ما اشتغلت: '+(e&&e.message||e)+'. حدّث الصفحة، وإذا تكرر صوّر هالسطر.'};
 addEventListener('error',function(e){bfFail(e.error||e.message)});addEventListener('unhandledrejection',function(e){bfFail(e.reason)});
 </script>
-<script type="module">import("./app.js?v=51").catch(bfFail)</script>
+<script type="module">import("./app.js?v=52").catch(bfFail)</script>
 </body>
 </html>
