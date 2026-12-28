@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>باحث الكتب</title>
+<meta name="theme-color" content="#1d5c5a">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#121316);--ink:light-dark(#1b1a1f,#ecebef);--mute:light-dark(#625f69,#a19ea8);--paper:light-dark(#f2f4f2,#1b1f1f);--line:light-dark(#dbe0dc,#2d3433);--acc:light-dark(#1d5c5a,#7fd0c8);--accbg:light-dark(#dcefec,#17393a);--ok:light-dark(#2d6a3e,#7fd39a);--bad:light-dark(#b3261e,#ff8a80);--warn:light-dark(#7a5200,#f0c26b)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "IBM Plex Sans Arabic",system-ui,sans-serif}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px max(4vw,14px);border-bottom:1px solid var(--line);flex-wrap:wrap}
+h1{font-size:20px;margin:0}h1 small{font-size:12px;font-weight:400;color:var(--mute)}
+h2{font-size:17px;margin:0 0 8px}h3{font-size:16px;margin:18px 0 4px;color:var(--acc)}
+a{color:var(--acc)}
+.wrap{max-width:900px;margin:0 auto;padding:14px max(4vw,14px) 60px;display:grid;gap:14px}
+.panel{background:var(--paper);border-radius:16px;padding:16px}
+button{font:inherit;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;padding:0 16px}
+button:disabled{opacity:.45;cursor:default}
+.primary{background:var(--acc);color:var(--bg);border-color:var(--acc);font-weight:700}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.muted{color:var(--mute);font-size:14px}.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+.hide{display:none!important}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips button{min-height:40px;border-radius:20px;padding:0 14px;font-size:15px}
+.chips button[aria-pressed=true]{background:var(--accbg);border-color:var(--acc);font-weight:600}
+input[type=number]{font:inherit;width:84px;min-height:40px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 10px}
+textarea{width:100%;min-height:96px;font:14px/1.6 inherit;font-family:inherit;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:10px}
+label{display:inline-flex;gap:6px;align-items:center}
+summary{cursor:pointer;min-height:36px;font-weight:600}
+.book{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-top:10px}
+.book b{font-size:16px}.book .en{direction:ltr;unicode-bidi:isolate}
+.book .facts{font-size:14px;color:var(--mute)}
+.book .row{margin-top:6px}.book .row button{min-height:36px;font-size:14px;padding:0 12px}
+.bar{height:8px;background:var(--line);border-radius:6px;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;background:var(--acc);width:0;transition:width .4s}
+#tally{font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<div id="fail" class="panel bad hide" style="margin:12px"></div>
+<div class="top">
+  <h1>باحث الكتب <small id="ver">نسخة 1.0</small></h1>
+  <a href="../summarizer/">← مصنع الكتب</a>
+</div>
+<div class="wrap">
+  <section class="panel hide" id="linkPanel">
+    <h2>خطوة وحدة قبل نبدأ</h2>
+    <div>اضغط «ركّب الوصلة»، وفي صفحة Tampermonkey اللي تفتح اضغط <b>Install</b>، وارجع هنا.</div>
+    <div class="muted">الوصلة تخلي الصفحة تكلم جيميناي وتقرأ صفحات الكتب. ما تلمس تبويبات المصنع، وتحديثاتها توصل لحالها.</div>
+    <div class="row"><button class="primary" id="install">ركّب الوصلة</button></div>
+  </section>
+
+  <section class="panel" id="ask">
+    <h2>وش العلوم اللي تبيها؟</h2>
+    <div class="chips" id="chips"></div>
+    <div class="row">
+      <button id="all">اختر الكل</button><button id="none">ولا واحد</button>
+      <label>كم كتاب لكل علم <input type="number" id="per" min="1" max="5"></label>
+      <label>من سنة <input type="number" id="minYear" min="1990" max="2030"></label>
+    </div>
+    <details style="margin-top:10px"><summary>بدّل كتاب بفلوس بكتاب مجاني</summary>
+      <div class="muted">اكتب اسم الكتاب اللي بفلوس، كل كتاب في سطر، وأدور لك مجاني بنفس المجال والعمق.</div>
+      <textarea id="swaps" placeholder="Janeway's Immunobiology — Kenneth Murphy"></textarea>
+    </details>
+    <details><summary>لستتك <span class="muted" id="listInfo"></span></summary>
+      <div class="muted">عشان ما أقترح كتاب عندك. إذا غيّرت المستند، انسخه كله والصقه هنا.</div>
+      <textarea id="list" style="min-height:180px"></textarea>
+      <label class="muted">الترقيم الجديد يبدأ من <input type="number" id="next" min="1"></label>
+    </details>
+    <div class="row"><button class="primary" id="go">ابحث</button><button class="hide" id="stop">وقّف</button></div>
+    <div id="status" class="muted" style="margin-top:8px"></div>
+    <div class="bar hide" id="bar"><i></i></div>
+  </section>
+
+  <section class="panel hide" id="out">
+    <h2>الكتب <span class="muted" id="tally"></span></h2>
+    <div class="row"><button class="primary" id="copy">انسخ اللستة</button><a class="hide" id="doc" target="_blank" rel="noopener">افتح المستند</a><span id="copied" class="ok"></span></div>
+    <div id="books"></div>
+    <details id="maybeBox"><summary>ما تأكدت منها <span class="muted" id="maybeN"></span></summary><div id="maybes"></div></details>
+    <details id="noBox"><summary>استبعدتها <span class="muted" id="noN"></span></summary><div id="nos"></div></details>
+  </section>
+</div>
+<script>
+window.bfFail=function(e){if(window.bfOK)return;var b=document.getElementById('fail');b.classList.remove('hide');b.textContent='الصفحة ما اشتغلت: '+(e&&e.message||e)+'. حدّث الصفحة، وإذا تكرر صوّر هالسطر.'};
+addEventListener('error',function(e){bfFail(e.error||e.message)});addEventListener('unhandledrejection',function(e){bfFail(e.reason)});
+</script>
+<script type="module">import("./app.js?v=10").catch(bfFail)</script>
+</body>
+</html>
