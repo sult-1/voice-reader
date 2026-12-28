@@ -43,13 +43,13 @@ ol{margin:6px 0;padding-inline-start:22px}
 .meter .spark{letter-spacing:1px;font-family:monospace}
 </style>
 <script>if(!window.crossOriginIsolated&&'serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('../coi.js').then(r=>{if(sessionStorage.getItem('coi'))return;sessionStorage.setItem('coi','1');if(navigator.serviceWorker.controller)location.reload();else navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload())}).catch(()=>{})}</script>
-<script src="vendor/pdf-lib.min.js?v=20261222i"></script>
-<script src="vendor/fontkit.umd.min.js?v=20261222i"></script>
+<script src="vendor/pdf-lib.min.js?v=20261228a"></script>
+<script src="vendor/fontkit.umd.min.js?v=20261228a"></script>
 </head>
 <body>
 <div id="loadFail" class="panel hide" style="background:#fde8e8;color:#7a1010;margin:12px auto;max-width:780px"></div>
 <div class="top">
-  <h1>مصنع الكتب <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 3.14</small></h1>
+  <h1>مصنع الكتب <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 3.15</small></h1>
   <a href="../">← القارئ الصوتي</a>
 </div>
 <div class="wrap">
@@ -58,9 +58,12 @@ ol{margin:6px 0;padding-inline-start:22px}
   <section class="panel" id="folderPanel">
     <h2>مجلد المصنع</h2>
     <div id="folderState" class="muted">…</div>
+    <div id="readyState" class="muted"></div>
     <div class="row">
       <button id="pickFolder" class="primary hide">اختر المجلد</button>
       <button id="allowFolder" class="primary hide">اسمح بالمجلد</button>
+      <button id="allowReady" class="primary hide">اسمح بمجلد الجاهز</button>
+      <a id="goFinder" class="btn hide" href="../finder/">باحث الكتب</a>
       <button id="changeFolder" class="hide">غيّر المجلد</button>
     </div>
   </section>
@@ -132,6 +135,6 @@ addEventListener('error',function(e){window.__bsumFail(e.error||e.message)});
 addEventListener('unhandledrejection',function(e){window.__bsumFail(e.reason)});
 setTimeout(function(){if(!window.__bsumOK)window.__bsumFail('ما اشتغل الكود بعد 20 ثانية')},20000);
 </script>
-<script type="module">import("./app.js?v=20261222i").catch(function(e){window.__bsumFail(e)})</script>
+<script type="module">import("./app.js?v=20261228a").catch(function(e){window.__bsumFail(e)})</script>
 </body>
 </html>
