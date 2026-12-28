@@ -159,7 +159,7 @@ export async function checkBook(b, deps, opt) {
   f.cat = cat;
   const urls = [];
   const push = (u, from) => { if (u && /^https?:\/\//.test(u) && !urls.some((x) => x.u === u)) urls.push({ u, from }); };
-  if (cat.publisher === "OpenStax") push(cat.pdfs[0], "الفهرس"); push(b.d, "جيميناي"); for (const u of cat.pdfs || []) push(u, "الفهرس"); push(b.u, "جيميناي"); for (const u of cat.pages || []) push(u, "الفهرس");
+  if (cat.publisher === "OpenStax" || cat.libre) push(cat.pdfs[0], "الفهرس"); push(b.d, "جيميناي"); for (const u of cat.pdfs || []) push(u, "الفهرس"); push(b.u, "جيميناي"); for (const u of cat.pages || []) push(u, "الفهرس");
   const clean = urls.filter((x) => !["pirate", "shop", "bad"].includes(kind(x.u)));
   if (!clean.length) return no(urls.length ? "روابطه لمتاجر أو مواقع مو رسمية" : "ما له رابط");
   let page = null, pdf = null, opened = false, best = null, dead = 0;
@@ -221,12 +221,14 @@ export async function checkBook(b, deps, opt) {
     const own = pdf ? yearsIn(pdf.first) : [], ys = own.map((x) => x.y);
     const pageY = page ? yearsIn(page.text.slice(0, 60000)).filter((x) => x.w !== "التاريخ").map((x) => x.y) : [];
     let y = ys.length ? Math.max(...ys) : cat.year || (pageY.length ? Math.max(...pageY) : 0);
+    if (cat.libre && cat.year) y = cat.year;   // its files print the day they were made, not the book's year
     f.year = y || null; f.yearFrom = ys.length ? "من الكتاب نفسه" : cat.year ? "من الفهرس" : y ? "من صفحته" : null;
     if (!y && f.parts) {   // chapter files: the newest date the server gives for them
       for (const p of f.parts.slice(1, 5)) { const r = await deps.get(p.u, { range: [0, 1023] }), m = /last-modified:[^\n]*?((?:19|20)\d\d)/i.exec(r.headers || ""); if (m) y = Math.max(y, +m[1]); }
       if (y) { f.year = y; f.yearFrom = "من تاريخ ملفاته"; }
     }
     if (cat.first && y && cat.first < y - 1) f.firstYear = cat.first;
+    if (cat.libre && cat.year) f.yearFrom = "آخر تحديث في LibreTexts";
     if (y && y < opt.minYear) return no(`قديم: ${y}`);
     // who offers this copy
     const ptxt = (page && page.text) || "", src = pdf ? pdf.u : page.u, near = page && (site(page.u) === site(src) || (pdf && site(page.u) === site(pdf.link)));
@@ -255,6 +257,11 @@ export async function checkBook(b, deps, opt) {
 const alike = (b, t, names) => { const a = tokens(mainTitle(b.t)), c = new Set(tokens(t)); return a.length && a.filter((x) => c.has(x)).length / a.length >= 0.8 && (!names || !names.length || authorIn(b.a, names.join(" "))); };
 let stax = null;   // OpenStax writes its pages with scripts, so its own book list (title, date, file) is read once
 const openstax = (deps) => stax || (stax = deps.json("https://openstax.org/apps/cms/api/v2/pages/?type=books.Book&fields=title,book_state,publish_date,high_resolution_pdf_url&limit=250").then((r) => (r && r.items) || (stax = null) || []));
+let libreList = null;   // LibreTexts' own list of its books: each has one address for the whole book as a PDF
+export const libre = (deps) => libreList || (libreList = deps.json("https://commons.libretexts.org/api/v1/commons/catalog?limit=6000&location=central").then((r) => {
+  const L = ((r && r.books) || []).filter((x) => x.bookID && x.title).map((x) => ({ id: x.bookID, lib: x.bookID.split("-")[0], t: x.title, a: String(x.author || "").split(/\s*(?:,|;|&| and )\s*/).filter(Boolean).slice(0, 3), y: +(/\b(20\d\d)\b/.exec(x.lastUpdated || "") || [])[1] || 0, u: (x.links || {}).online || "", d: `https://downloads.libretexts.org/api/v1/download/${x.bookID}/pdf` }));
+  if (!L.length) libreList = null; return L;
+}).catch(() => { libreList = null; return []; }));
 export async function catalog(b, deps) {
   const out = { pdfs: [], pages: [], hosts: [] };
   const q = encodeURIComponent(mainTitle(b.t).replace(/[,|]/g, " ").trim());
@@ -296,11 +303,17 @@ export async function catalog(b, deps) {
       }
     })(),
   ];
+  if (/libretexts/i.test(b.p + " " + b.u + " " + b.d)) jobs.push((async () => {
+    const plain = (t) => norm(String(t).replace(/\s*[(（].*$/, "")), L = await libre(deps), key = (u) => decodeURIComponent(String(u)).toLowerCase().replace(/[?#].*$/, "").replace(/\/$/, "");
+    const w = L.find((x) => x.u && key(x.u) === key(b.u)) || L.find((x) => plain(x.t) === plain(b.t) && (!x.a.length || authorIn(b.a, x.a.join(" ")))) || L.find((x) => plain(x.t) === plain(b.t));
+    if (w) { out.oa = out.seen = out.libre = true; out.year = w.y || out.year; out.publisher = "LibreTexts"; out.pdfs.unshift(w.d); if (w.u) out.pages.unshift(w.u); }
+  })());
   if (/openstax/i.test(b.p + " " + b.u + " " + b.d)) jobs.push((async () => {
     const plain = (t) => norm(t).replace(/ \d+e$/, ""), w = (await openstax(deps)).filter((x) => x.book_state === "live" && plain(x.title) === plain(b.t)).sort((x, y) => String(y.publish_date).localeCompare(String(x.publish_date)))[0];
     if (w && w.high_resolution_pdf_url) { out.oa = out.seen = true; out.year = +String(w.publish_date).slice(0, 4) || out.year; out.publisher = "OpenStax"; out.pdfs.unshift(w.high_resolution_pdf_url); out.pages.unshift(w.meta.html_url); }
   })());
   await Promise.all(jobs.map((p) => p.catch(() => null)));
+  if (out.libre) delete out.first;
   if (out.first === 9999) delete out.first;
   out.pdfs = [...new Set(out.pdfs)].slice(0, 3); out.pages = [...new Set(out.pages)].slice(0, 3); out.hosts = [...out.pdfs, ...out.pages].map(host);
   return out;

@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const W = await import("./web.js" + Q);
-export const VERSION = "1.9", NEED_CORE = "1.1";
+export const VERSION = "2.0", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", tab: "new", books: [], run: null, alt: { books: [], run: null }, joined: [] }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -30,10 +30,10 @@ addEventListener("message", (e) => {
 });
 const post = (m) => new Promise((r) => { const id = Date.now().toString(36) + "-" + (++seq); wait.set(id, r); postMessage({ ...m, id }, location.origin); });
 let running = false, stopped = false;
-let slots = 6; const line = [];
+let slots = 8; const line = [];
 async function limited(fn) { if (slots <= 0) await new Promise((r) => line.push(r)); slots--; try { return await fn(); } finally { slots++; const n = line.shift(); if (n) n(); } }
 // OAPEN answers one request at a time and asks for a pause when hurried
-const turn = {}; const SLOW = /(?:^|\.)(?:oapen\.org|doabooks\.org)$/;
+const turn = {}; const SLOW = /(?:^|\.)(?:oapen\.org|doabooks\.org)$|^(?!commons|downloads)[a-z]+\.libretexts\.org$/;
 async function get(url, o) {
   let h = ""; try { h = new URL(url).hostname; } catch (e) { /* the helper says so */ }
   if (!SLOW.test(h)) return limited(() => post({ bf: "get", url, ...o }));
@@ -59,17 +59,22 @@ const SKIP = /proceedings|conference|congress|\breport\b|guidelines?|yearbook|st
 async function candidates(s) {
   const out = [];
   const add = (t, a, y, p, u) => { if (t && !SKIP.test(t) && !C.onList({ t, a }, known()) && !out.some((x) => C.norm(x.t) === C.norm(t))) out.push({ t, a: a.slice(0, 3), y, p, u }); };
-  const [oa, otl] = await Promise.all([
-    s.oa && json(`https://api.openalex.org/works?filter=type:book,is_oa:true,language:en,from_publication_date:${Math.max(S.minYear, GOOD_YEAR)}-01-01,${s.oa}&sort=cited_by_count:desc&per-page=100&select=display_name,publication_year,open_access,best_oa_location,primary_location,authorships`),
-    s.otl && json(`https://open.umn.edu/opentextbooks/textbooks.json?q=${encodeURIComponent(s.otl)}`),
+  const [oa, lib, ...otl] = await Promise.all([
+    json(`https://api.openalex.org/works?filter=type:book,is_oa:true,language:en,from_publication_date:${Math.max(S.minYear, GOOD_YEAR)}-01-01,${s.oa}&sort=cited_by_count:desc&per-page=100&select=display_name,publication_year,open_access,best_oa_location,primary_location,authorships`),
+    C.libre({ json }),
+    ...s.otl.map((q) => json(`https://open.umn.edu/opentextbooks/textbooks.json?q=${encodeURIComponent(q)}`)),
   ]);
+  for (const o of otl) for (const w of ((o && o.data) || []).filter((w) => (w.copyright_year || 0) >= S.minYear)) add(w.title, (w.contributors || []).map((c) => [c.first_name, c.last_name].filter(Boolean).join(" ")), w.copyright_year, ((w.publishers || [])[0] || {}).name, w.url);
+  let n = 0;
   for (const w of (oa && oa.results) || []) {
     const src = (w.primary_location || {}).source || {}, p = src.host_organization_name || src.display_name || "";
-    if (/intech/i.test(p + src.display_name) || !["gold", "hybrid", "diamond"].includes(w.open_access.oa_status) || !w.authorships.length || w.authorships.length > 5 || !CORE.test(w.display_name)) continue;
+    if (/intech|mdpi|multidisciplinary digital/i.test(p + src.display_name) || !["gold", "hybrid", "diamond"].includes(w.open_access.oa_status) || !w.authorships.length || w.authorships.length > 5 || !CORE.test(w.display_name)) continue;
     add(w.display_name, w.authorships.map((a) => a.author.display_name), w.publication_year, p, (w.best_oa_location || {}).landing_page_url);
-    if (out.length >= 9) break;
+    if (++n >= 10) break;
   }
-  for (const w of ((otl && otl.data) || []).filter((w) => (w.copyright_year || 0) >= S.minYear).slice(0, 6)) add(w.title, (w.contributors || []).map((c) => [c.first_name, c.last_name].filter(Boolean).join(" ")), w.copyright_year, ((w.publishers || [])[0] || {}).name, w.url);
+  // LibreTexts: titles only, the whole shelf, so Gemini picks from books that are really there
+  const shelf = (lib || []).filter((x) => s.libs.includes(x.lib) && x.y >= S.minYear && !/^(?:map|book|remixer|supplement|exercises?|worksheets?|lab)\b|introductory chemistry|preparatory|survey of|concepts in|for allied|high school|k-?12/i.test(x.t) && !C.onList({ t: x.t, a: x.a }, known()));
+  out.shelf = shelf.map((x) => x.t + (x.a[0] ? " (" + x.a[0] + ")" : "")).slice(0, 140);
   return out;
 }
 
@@ -103,6 +108,7 @@ function prompt(group, cands, round) {
     L.push(`[${g.id}] ${g.en}. Give exactly ${Math.min(8, g.need * 2 + (g.swap ? 3 : 2))} different books, the best and deepest first, on different topics${g.swap ? " if possible" : " within the field"}.`);
     const c = cands[g.id] || [];
     if (c.length) L.push("  Hints only, free books seen in open catalogues (most are too narrow; take one only if it meets every rule): " + c.map((x) => `"${x.t}" (${x.a.join(", ")}, ${x.y || "?"}${x.p ? ", " + x.p : ""})`).join("; "));
+    if (c.shelf && c.shelf.length) L.push("  Books that LibreTexts holds whole as one free PDF (publisher \"LibreTexts\", give its libretexts.org page in \"u\"); take the deepest that fit, if any: " + c.shelf.join("; "));
     if (g.fails && g.fails.length) L.push("  Already checked and rejected, do not repeat: " + g.fails.slice(-14).map((x) => `"${x.t}" (${x.why})`).join("; "));
     const have = R().books.filter((b) => b.s === g.id && b.state === "ok").map((b) => b.t); if (have.length) L.push("  Already accepted, do not repeat: " + have.join("; "));
   }
@@ -196,7 +202,7 @@ async function go(mode) {
         const doing = () => { say(`${tag}: أتأكد من ${left} كتاب، كل واحد في صفحته`); setBar((step + 1 - left / Math.max(1, list.length) * 0.8) / steps); };
         doing();
         const q = [...list];
-        await Promise.all([0, 1, 2].map(async () => { while (q.length && !stopped) {
+        await Promise.all([0, 1, 2, 3, 4].map(async () => { while (q.length && !stopped) {
           const b = q.shift(); let r;
           try { r = await C.checkBook(b, { get, json, openPdf }, { minYear: S.minYear, minPages: MIN_PAGES, list: known() }); } catch (e) { r = { state: "maybe", why: "التأكد وقف: " + e.message, f: {} }; }
           Object.assign(b, r); store.books.push(b); const g = short.find((x) => x.id === b.s);
