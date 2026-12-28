@@ -138,6 +138,7 @@ export function pageText(html) {
 // ------------------------------------------------------------ one book --
 // A range asked of a web page can come back cut (servers cut the compressed bytes), so only an
 // address that looks like a file is read by pieces; anything too big that way is asked again in pieces.
+const CDN = /(?:^|\.)(?:wpmucdn\.com|squarespace\.com|squarespace-cdn\.com|amazonaws\.com|cloudfront\.net|wixstatic\.com|wp\.com|website-files\.com|githubusercontent\.com|googleapis\.com|b-cdn\.net|su\.domains)$/i;
 const FILEISH = /\.pdf(?:$|\?)|\/pdf\b|bitstream|\bdownload\b|viewcontent|format=pdf|type=pdf/i;
 export async function open(url, get) {
   const R = { range: [0, 1572863] };
@@ -155,6 +156,7 @@ export async function checkBook(b, deps, opt) {
   if (!b.t || !(b.a || []).length) return no("ناقصه اسم الكتاب أو المؤلف");
   if (onList(b, opt.list)) return no("موجود في لستتك");
   if (/intech|mdpi/i.test(b.p + " " + b.u + " " + b.d)) return no("مجموعة مقالات متفرقة، مو كتاب واحد");
+  if (opt.paid && opt.paid(b)) return no("هو نفسه الكتاب المدفوع");
   const cat = await catalog(b, deps).catch(() => ({}));
   f.cat = cat;
   const urls = [];
@@ -180,7 +182,14 @@ export async function checkBook(b, deps, opt) {
       const good = m >= 0.7 && (au || m === 1 && x.page);
       const cand = { ...p, u: r.url, link: x.u, m, au, good, page: x.page || null };
       if (!best || (cand.good && !best.good) || (cand.good === best.good && cand.pages > best.pages)) best = cand;
-      if (good && p.pages >= opt.minPages) { pdf = cand; break; }
+      if (good && p.pages >= opt.minPages) {
+        // a book's page can offer several editions: look at the files beside this one too and keep the newest
+        const yr = (c) => Math.max(0, ...yearsIn(c.first).map((z) => z.y));
+        if (!pdf || yr(cand) > yr(pdf)) pdf = cand;
+        const more = x.page && pdfTries < 3 ? queue.findIndex((q) => q.page === x.page && !done.has(q.u)) : -1;
+        if (more < 0) break; queue.unshift(...queue.splice(more, 1)); continue;
+      }
+      if (pdf) break;
       continue;
     }
     const html = decode(r.buf, r.headers), text = pageText(html);
@@ -195,7 +204,7 @@ export async function checkBook(b, deps, opt) {
   // when the PDF was reached first, his page still helps (a link for people, and what it says about being free)
   if (pdf && !page && b.u && !done.has(b.u) && !["pirate", "shop", "bad"].includes(kind(b.u))) {
     const r = await open(b.u, deps.get);
-    if ((r.status === 200 || r.status === 206) && r.buf && !isPdf(r.buf)) { const text = pageText(decode(r.buf, r.headers)); if (titleIn(b.t, text) >= 0.7) page = { u: r.url, text, au: authorIn(b.a, text) }; }
+    if ((r.status === 200 || r.status === 206) && r.buf && !isPdf(r.buf)) { const text = pageText(decode(r.buf, r.headers)); if (titleIn(b.t, text) >= 0.7) page = { u: r.url, text, au: authorIn(b.a, text), site: decode(r.buf, r.headers) }; }
   }
    f.page = page && page.u;
   const parts = page && page.html ? chapterLinks(page.html, page.u) : [];
@@ -231,7 +240,8 @@ export async function checkBook(b, deps, opt) {
     if (cat.libre && cat.year) f.yearFrom = "آخر تحديث في LibreTexts";
     if (y && y < opt.minYear) return no(`قديم: ${y}`);
     // who offers this copy
-    const ptxt = (page && page.text) || "", src = pdf ? pdf.u : page.u, near = page && (site(page.u) === site(src) || (pdf && site(page.u) === site(pdf.link)));
+    const ptxt = (page && page.text) || "", src = pdf ? pdf.u : page.u, file = pdf ? [pdf.u, pdf.link].map((u) => u.replace(/[?#].*$/, "").split("/").pop()).filter((n) => n.length > 6) : [],
+      near = page && (site(page.u) === site(src) || (pdf && site(page.u) === site(pdf.link)) || (kind(page.u) === "academic" || CDN.test(host(src))) && file.some((n) => String(page.html || page.site || "").includes(n)));   // many sites keep their files on a storage host
     const legit = [];
     if (pdf && LICENCE.test(pdf.first)) legit.push("مجاني من صاحبه");
     if (cat.doab) legit.push("مسجل في دليل الكتب المجانية DOAB");
@@ -246,6 +256,7 @@ export async function checkBook(b, deps, opt) {
     const deep = page ? new URL(page.u).pathname.split("/").filter((x) => x && !/^index\./.test(x)).length : 9;
     if (!legit.length && near && page.au && (LICENCE.test(ptxt) || (FREE.test(ptxt) && deep <= (/\.(?:github|gitlab|netlify|readthedocs)\.io$|\.netlify\.app$/.test(host(page.u)) ? 1 : 0)))) legit.push("موقع الكتاب نفسه");
     f.how = legit;
+    if (!legit.length && !page) return no("ما له صفحة رسمية تعرضه مجاني");
     if (!legit.length) return maybe("لقيت ملف كامل، بس ما تأكدت إنه النسخة الرسمية");
     if (soft) return hand(soft);
     if (!y) return maybe("كامل ومجاني، بس ما لقيت سنته");
