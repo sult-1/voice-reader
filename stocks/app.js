@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=5.5";
-import * as S from "./sources.js?v=5.5";
+import * as C from "./calc.js?v=5.6";
+import * as S from "./sources.js?v=5.6";
 
-const VERSION = "5.5", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "5.6", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -111,7 +111,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=5.5")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=5.6")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -213,7 +213,8 @@ function snapshotOf() {
   const n = d.c.length, k = Math.max(0, n - 260), a = analyze(), S_ = ownSplit();
   const t = d.t.slice(k), c = d.c.slice(k).map(r2), v = d.v.slice(Math.max(0, n - 60)).map((x) => (x ? Math.round(x / 1000) : 0));
   const mk = {}; for (const [s] of MARKET) { const r = mkt.rows[s]; if (r && Number.isFinite(r.p)) mk[s] = [r2(r.p), r2(r.prev), Math.round((r.t || 0) / 1000)]; }
-  return { v: 1, sym, at: Math.round(Date.now() / 1000), t0: t[0], dt: t.slice(1).map((x, i) => Math.round((x - t[i]) / 86400)), c, vol: v, mk,
+  const o27 = odds27Live();
+  return { v: 1, sym, at: Math.round(Date.now() / 1000), od: o27 ? { d: dateOf(t[t.length - 1]), od: o27.od } : null, t0: t[0], dt: t.slice(1).map((x, i) => Math.round((x - t[i]) / 86400)), c, vol: v, mk,
     sp: S_ ? { line: S_.line && +S_.line.toFixed(2), rows: S_.rows.slice(-10).map((r) => [r.date, +r.stock.toFixed(2), +r.market.toFixed(2), +r.own.toFixed(2), r.z == null ? null : +r.z.toFixed(2)]) } : null };
 }
 window.__boardSnap = () => { try { return JSON.stringify(snapshotOf()); } catch (e) { return "ERR " + e.message; } };
@@ -585,6 +586,7 @@ function verdict(d, actual, my) {
   return parts.join("، ") + read;
 }
 function paintPriced(a) {
+  const vb = $("valueBox"); if (vb) { const vp = valuePanel(); vb.replaceChildren(...(vp ? [vp] : [])); if (!L6) loadLab6().then((x) => x && paintPriced(analyze())); }
   const box_ = $("drivers"); if (!box_) return;
   if (!research) { loadPriced().then(() => research && paintPriced(analyze())); $("pricedAt").textContent = "أجيب البحث…"; return; }
   $("pricedAt").textContent = `آخر تحديث للبحث: ${research.updated}. الأرقام المنشورة معها مصدرها وتاريخها.`;
@@ -791,7 +793,8 @@ function hisPlanPanel(a) {
   return el("div", {},
     el("div", { className: "verdict", textContent: "تشتري أقل منطقة في أبريل 2027 بكل المحفظة على 370 أو 350، وتبيع في ديسمبر 2027 لما تجي أخبار نزول الفايدة، وأوبتموس يتسعّر 20%، وأمريكا تقفل 15 ولاية مغطية بالكامل." }),
     changedPanel(a),
-    fold("أسباب خطتك: القراءات بتواريخها", false, reasonsBlock()),
+    fold("طريق خطتك: كل سبب وين هو، والمطلوب، والسرعة الفعلية", false, roadBlock()),
+    fold("وش مسعّر السوق لديسمبر 2027", false, oddsPanel()),
     fold("قيمة الحساب في ديسمبر (50 ألف = 4 عقود)", false, el("div", { className: "scroll" }, t),
     el("div", { className: "muted", textContent: "4 عقود هي اللي تشتريها 50 ألف، مو توصية. تقدير بلاك شولز على IV ‏46% بعد 8 شهور." })),
     fold("نفس الصفقة بالماضي", false, el("div", { className: "scroll" }, h),
@@ -1320,26 +1323,139 @@ function eventCases(ev) {
 const SER_AR = { dot_end_2027: "توقع أعضاء الفيد لنهاية 2027 (%)", fed_mid: "وسط فايدة الفيد (%)", line_status: "مرحلة خط أوبتيموس", states_no_monitor: "ولايات فيها سيارات بدون مراقب", metros_no_monitor: "مدن بدون مراقب", active: "FSD النشط (مليون)", cars: "تسليمات السيارات", storage: "التخزين (GWh)" };
 const VAL_AR = { "in R&D, not used in factories in a material way": "بحث وتطوير، ما ينستخدم بالمصانع بشكل يذكر", construction: "بناء", "early ramp": "بداية الإنتاج", "installation and commissioning complete": "التركيب والتشغيل خلص" };
 const ST_AR = { confirmed: "مؤكد", claimed: "تسلا تقول" };
-function reasonsBlock() {
-  const R = L5 && L5.rs; if (!R) return el("div", { className: "muted", textContent: "أجيب قراءات الأسباب…" });
-  const cardsEl = R.cards.map((c) => {
-    const done = c.now.filter((x) => x.status !== "هدف"), goal = c.now.filter((x) => x.status === "هدف");
-    const hist = Object.entries(c.series || {}).map(([k, rows]) => {
-      const t = el("table", { className: "tbl" }, el("tr", {}, ...["التاريخ", SER_AR[k] || k, "الحالة"].map((h) => el("th", { textContent: h }))));
-      for (const r of rows.slice().reverse()) t.append(el("tr", {}, el("td", { textContent: nbd(r[0]) }), el("td", { textContent: VAL_AR[r[1]] || (k === "cars" ? (+r[1]).toLocaleString("en") : r[1]), style: "white-space:normal" }), el("td", { textContent: ST_AR[r[2]] || r[2] })));
-      return el("div", { className: "scroll" }, t);
-    });
-    return el("div", { className: "card" },
-      el("div", { style: "font-weight:700", textContent: c.ar }),
-      ...done.map((x) => el("div", { textContent: `${x.ar}: ${iso(x.value)}`, title: x.status }, el("span", { className: "muted", textContent: ` (${nbd(x.date)} · ${x.status})` }))),
-      ...goal.map((x) => el("div", { className: "muted", textContent: `الهدف، مو اللي صار: ${x.ar} ${x.value} (${nbd(x.date)})` })),
-      c.note ? el("div", { className: "muted", textContent: c.note }) : "",
-      c.next && c.next.length ? el("div", { className: "muted", textContent: "الجاي: " + c.next.map((x) => `${x.date ? nbd(x.date) : "بدون تاريخ"} ${x.ar} (${x.status})`).join(" · ") }) : "",
-      hist.length ? fold("التاريخ", false, ...hist) : "");
+function reasonCardBody(c) {
+  const done = c.now.filter((x) => x.status !== "هدف"), goal = c.now.filter((x) => x.status === "هدف");
+  const hist = Object.entries(c.series || {}).map(([k, rows]) => {
+    const t = el("table", { className: "tbl" }, el("tr", {}, ...["التاريخ", SER_AR[k] || k, "الحالة"].map((h) => el("th", { textContent: h }))));
+    for (const r of rows.slice().reverse()) t.append(el("tr", {}, el("td", { textContent: nbd(r[0]) }), el("td", { textContent: VAL_AR[r[1]] || (k === "cars" ? (+r[1]).toLocaleString("en") : r[1]), style: "white-space:normal" }), el("td", { textContent: ST_AR[r[2]] || r[2] })));
+    return el("div", { className: "scroll" }, t);
   });
-  return el("div", {}, el("div", { className: "row3 grid" }, ...cardsEl),
-    el("div", { className: "muted", textContent: `${R.rule_ar}. قراءات لين ${R.asof}، بدون حكم على خطتك. تنحدّث: الفايدة بعد كل قرار للفيد، التسليمات 2-4 يناير، FSD وأوبتيموس مع الأرباح حوالي 27 يناير، والولايات لما تفتح مدينة جديدة.` }));
+  return el("div", {},
+    ...done.map((x) => el("div", { textContent: `${x.ar}: ${iso(x.value)}`, title: x.status }, el("span", { className: "muted", textContent: ` (${nbd(x.date)} · ${x.status})` }))),
+    ...goal.map((x) => el("div", { className: "muted", textContent: `الهدف، مو اللي صار: ${x.ar} ${x.value} (${nbd(x.date)})` })),
+    c.note ? el("div", { className: "muted", textContent: c.note }) : "",
+    c.next && c.next.length ? el("div", { className: "muted", textContent: "الجاي: " + c.next.map((x) => `${x.date ? nbd(x.date) : "بدون تاريخ"} ${x.ar} (${x.status})`).join(" · ") }) : "",
+    hist.length ? fold("التاريخ", false, ...hist) : "");
 }
+// Dec 2027 odds from Tesla calls (lab6 odds.json method): IV as a cubic in log(K/S) weighted by open interest,
+// calls priced on the forward with one rate, odds above K = -exp(rT) dC/dK.
+const ncdf = (x) => { const s = x < 0 ? -1 : 1, z = Math.abs(x) / Math.SQRT2, t = 1 / (1 + 0.3275911 * z);
+  const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-z * z); return 0.5 * (1 + s * y); };
+function oddsFrom(chain, S0, r, t, levels) {
+  const pts = chain.filter((c) => c[0] > 0 && c[2] > 0 && c[3] > 0); if (pts.length < 8) return null;
+  const A = [0, 1, 2, 3].map(() => [0, 0, 0, 0]), b = [0, 0, 0, 0];
+  for (const [K, , iv, oi] of pts) { const k = Math.log(K / S0), x = [1, k, k * k, k * k * k], y = iv / 100;
+    for (let i = 0; i < 4; i++) { b[i] += oi * x[i] * y; for (let j = 0; j < 4; j++) A[i][j] += oi * x[i] * x[j]; } }
+  const w = solve(A, b); if (!w) return null;
+  const sm = (K) => { const k = Math.log(K / S0); return w[0] + w[1] * k + w[2] * k * k + w[3] * k * k * k; };
+  const F = S0 * Math.exp(r * t), bs = (K, s) => { const d1 = (Math.log(F / K) + 0.5 * s * s * t) / (s * Math.sqrt(t)); return Math.exp(-r * t) * (F * ncdf(d1) - K * ncdf(d1 - s * Math.sqrt(t))); };
+  const above = (K) => -Math.exp(r * t) * (bs(K + 0.5, sm(K + 0.5)) - bs(K - 0.5, sm(K - 0.5)));
+  const out = {}; for (const L of levels) out[L] = Math.round(100 * above(L)); return out;
+}
+
+// ------------------------------------------------ Lab 6 (Dec 28): the road of his plan --
+// road.json: each reason, now / needed pace / real pace / next date (merged with lab5 readings, one place per reason);
+// odds.json: what Dec 17 2027 calls price, live from the board's chain or saved with its date; lows.json: how
+// bottoms formed and counters from Mar 1 2027 (no bottom score); value.json: analysts' split and what 20% Optimus adds.
+let L6 = null, L6busy = false;
+async function loadLab6() {
+  if (L6 || L6busy) return L6; L6busy = true;
+  try { const f = (n) => fetch(`lab6/${n}.json?t=` + Date.now(), { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const [road, odds, lows, value] = await Promise.all([f("road"), f("odds"), f("lows"), f("value")]); if (road || odds) L6 = { road, odds, lows, value }; } finally { L6busy = false; }
+  return L6;
+}
+const LV27 = [350, 370, 400, 440, 484, 500];
+function odds27Live() {
+  const o = D[sym] && D[sym].opt, a = analyze(); if (!o || !o.chains || !a || !a.price) return null;
+  const d = o.dates.find((x) => dateOf(x) === "2027-12-17"); if (!d || !o.chains[d]) return null;
+  const rows = legRows(o.chains[d], a.price, "C").filter((x) => x.ivc && x.oi > 0 && x.K >= a.price * 0.45 && x.K <= a.price * 2.2);
+  const od = oddsFrom(rows.map((x) => [x.K, x.mid, x.ivc * 100, x.oi]), a.price, (L6 && L6.odds && L6.odds.rate) || 0.046, yearsTo(d), LV27);
+  return od ? { od, at: optRefT || Date.now(), n: rows.length } : null;
+}
+function oddsPanel() {
+  const O = L6 && L6.odds; if (!O) return el("div", { className: "muted", textContent: "أجيب ملف المختبر…" });
+  const live = !snapNow() && bridgeOk() ? odds27Live() : null, sv = SNAP && SNAP.od && !live ? SNAP.od : null;
+  const cur = live ? live.od : sv ? sv.od : O.implied_above;
+  const src = live ? `حي من سلسلة ياهو (${live.n} سعر، ${tRiyadh(live.at)})` : sv ? `آخر أرقام محفوظة: إغلاق ${sv.d}` : `أرقام المختبر: إغلاق ${O.asof}`;
+  const H = O.history_165, hi = (k) => H[k].above;
+  const t = el("table", { className: "tbl" }, el("tr", {}, ...["السهم فوق", "عقود 17 ديسمبر 2027", `تاريخ تسلا: من أول يوم إغلاق أدنى جديد (${H.first_new_low_day.n})`, `أي يوم من 2019 (${H.all_starts_2019.n})`].map((h) => el("th", { textContent: h }))));
+  LV27.forEach((L, i) => { const g = Math.round((L / O.spot - 1) * 100); const j = H.gains.findIndex((x) => Math.abs(x * 100 - g) <= 1);
+    t.append(el("tr", {}, el("td", { textContent: String(L) }), el("td", { textContent: cur[L] != null ? cur[L] + "%" : "—", style: "font-weight:700" }),
+      el("td", { textContent: j >= 0 ? `${hi("first_new_low_day")[j]}% (+${g}%)` : "—" }), el("td", { textContent: j >= 0 ? `${hi("all_starts_2019")[j]}%` : "—" }))); });
+  return el("div", {}, el("div", { className: live ? "muted" : "muted bad", textContent: src + ". " + O.note_ar + "." }), el("div", { className: "scroll" }, t),
+    el("div", { className: "muted", textContent: `عمود التاريخ: نسبة فترات 165 جلسة اللي خلصت فوق الزيادة المكتوبة (من ${O.spot}). الفترات متداخلة (حوالي 11 منفصلة من 2019)، فهي جنب العقود مو مخلوطة معها. ${O.band_check.ar}.` }));
+}
+const ROAD_R5 = { states: "states", rates: "rates", optimus: "optimus", fsd: "fsd_subs" };
+function roadBlock() {
+  const R = L6 && L6.road, R5 = L5 && L5.rs; if (!R && !R5) return el("div", { className: "muted", textContent: "أجيب القراءات…" });
+  const cards = [];
+  for (const c of (R ? R.cards : [])) {
+    const kids = [el("div", { style: "font-weight:700", textContent: c.ar }), el("div", { textContent: `الحين: ${c.now}`, title: c.date }, el("span", { className: "muted", textContent: ` (${nbd(c.date)})` }))];
+    if (c.needed_per_month != null) kids.push(el("div", { textContent: `المطلوب لين 10 ديسمبر 2027: ${c.needed_per_month} بالشهر · الفعلي: ${c.real_per_month} بالشهر (${c.real_note})` }), el("div", { className: "muted", textContent: `${c.best_reference.ar}، يعني ${c.best_reference.per_month} بالشهر. خط «المطلوب» حساب مستقيم للمقارنة، مو توقع.` }));
+    if (c.if_last_hike) { const last = c.if_last_hike.filter((x) => x.date <= nyDay(Date.now())).pop() || c.if_last_hike[0];
+      kids.push(el("div", { textContent: `لو كانت رفعة ${nbd(last.date)} آخر رفعة: ${last.cycles_with_cut_by_nov17} دورات من ${last.of} جا فيها أول تخفيض قبل 17 نوفمبر.` }),
+        el("div", { className: "muted", textContent: `من آخر رفعة لأول تخفيض: ${c.last_hike_to_cut_months.join("، ")} شهر (الوسط ${c.median_months}). ${c.dots_record.ar}. ${c.two_year.ar} ${c.two_year.value}% (${nbd(c.two_year.date)}).` }),
+        fold("لو آخر رفعة في…", false, ...c.if_last_hike.map((x) => el("div", { textContent: `${nbd(x.date)}: ${x.cycles_with_cut_by_nov17} من ${x.of}` })))); }
+    if (c.target) kids.push(el("div", { className: "muted", textContent: `هدف، مو اللي صار: ${c.target}` }), el("div", { className: "muted", textContent: c.reference }));
+    if (c.path) kids.push(el("div", { className: "muted", textContent: `${c.path.ar}: ${c.path.low} إلى ${c.path.high} مليون` }));
+    for (const f of c.facts || []) kids.push(el("div", { className: "muted", textContent: "• " + f }));
+    if (c.next && c.next.length) kids.push(el("div", { className: "muted", textContent: "الجاي: " + c.next.map((x) => `${x.date ? nbd(x.date) : "بدون تاريخ"} ${x.ar}`).join(" · ") }));
+    if (c.id === "optimus") kids.push(fold("كم يضيف أوبتيموس 20% للسعر", false, valueReadings()));
+    const r5 = R5 && R5.cards.find((x) => x.id === ROAD_R5[c.id]); if (r5) kids.push(fold("القراءات بتواريخها", false, reasonCardBody(r5)));
+    cards.push(el("div", { className: "card" }, ...kids));
+  }
+  if (R5) for (const c of R5.cards) if (!Object.values(ROAD_R5).includes(c.id)) cards.push(el("div", { className: "card" }, el("div", { style: "font-weight:700", textContent: c.ar }), reasonCardBody(c)));
+  return el("div", {}, el("div", { className: "row3 grid" }, ...cards),
+    el("div", { className: "muted", textContent: `${R ? R.rule_ar + ". " : ""}قراءات لين ${R ? R.asof : R5.asof}، بدون حكم على خطتك.` }));
+}
+function valueReadings() {
+  const V = L6 && L6.value; if (!V) return el("div", { className: "muted", textContent: "—" });
+  const t = el("table", { className: "tbl" }, el("tr", {}, ...["المسعّر له الحين", "يضيف للسعر"].map((h) => el("th", { textContent: h }))));
+  for (const r of V.readings) t.append(el("tr", {}, el("td", { textContent: `${r.share}%: ${r.ar}`, style: "text-align:right;white-space:normal" }), el("td", { textContent: iso(sg(r.change)) })));
+  return el("div", {}, el("div", { className: "muted bad", textContent: "بشرط إن باقي أجزاء الشركة ما يتحرك. حساب، مو توقع." }), el("div", { className: "scroll" }, t),
+    el("div", { className: "muted", textContent: "ستيفل 32% من مصدرين صغار ممكن أصلهم واحد. والحصة ممكن توصل 20% بدون ما يطلع السهم، إذا نزلت قيمة الباقي." }));
+}
+const PART_AR = { auto: "السيارات", energy: "الطاقة", fsd: "FSD والخدمات", robotaxi: "الروبوتاكسي", optimus: "أوبتيموس", other: "الباقي" };
+function valuePanel() {
+  const V = L6 && L6.value; if (!V) return null;
+  const keys = ["auto", "energy", "fsd", "robotaxi", "optimus", "other"];
+  const t = el("table", { className: "tbl" }, el("tr", {}, ...["التاريخ", "البنك", "الهدف", ...keys.map((k) => PART_AR[k])].map((h) => el("th", { textContent: h }))));
+  for (const b of V.banks) { const old = b.date < nyDay(Date.now() - 300 * DAY);
+    t.append(el("tr", { style: old ? "opacity:.6" : "" }, el("td", { textContent: nbd(b.date) + (old ? " (قديم)" : "") }), el("td", { textContent: b.firm }), el("td", { textContent: b.target ?? "—" }),
+      ...keys.map((k) => { const p = b.parts[k]; return el("td", { textContent: p && p.pct != null ? `${p.pct}%${p.status === "single" ? "" : p.status === "computed" ? " (محسوب)" : " ²"}` : "—", title: p ? p.status : "" }); }))); }
+  const ms = el("table", { className: "tbl" }, el("tr", {}, ...["مورغان ستانلي", "قبل سنة", "الحين"].map((h) => el("th", { textContent: h }))));
+  for (const [n, a, b] of V.ms_year.parts) ms.append(el("tr", {}, el("td", { textContent: n, style: "text-align:right" }), el("td", { textContent: "$" + a }), el("td", { textContent: "$" + b })));
+  return el("div", { className: "panel" }, el("h2", { textContent: "كم يسوى كل سبب عند المحللين" }),
+    el("div", { className: "muted", textContent: V.note_ar + "." }),
+    fold("أوبتيموس 20%: كم يضيف", false, valueReadings()),
+    fold(V.ms_year.ar, false, el("div", { className: "scroll" }, ms)),
+    fold("تقسيم البنوك بتواريخه", false, el("div", { className: "scroll" }, t),
+      el("div", { className: "muted", textContent: "² من مصدرين. اللي عمره أكثر من 10 شهور باهت ومكتوب عليه قديم، مثل RBC ‏36% (أكتوبر 2025). ستيفل ديسمبر 2026 من مواقع صغيرة ممكن أصلها واحد." })));
+}
+function lowsPanel(a) {
+  const W = L6 && L6.lows; if (!W) return null;
+  const d = box(sym).daily, today = nyDay(Date.now()), live = [];
+  if (d && d.c && d.c.length > 252) {
+    const days = d.t.map((x) => nyDay(x * 1000)), c = d.c, n = c.length, hi = Math.max(...c.slice(n - 252).filter(Number.isFinite)), dd = c[n - 1] / hi - 1;
+    live.push(`الحين ${iso(pct(dd, 1))} من أعلى إغلاق بسنة (${n2(hi)})${dd <= -0.2 ? ": داخل هبوط 20%" : ": مو داخل هبوط 20%"}${snapNow() ? " · من آخر أسعار محفوظة" : ""}.`);
+    const i0 = days.findIndex((x) => x >= "2027-03-01");
+    if (i0 < 0 || today < "2027-03-01") live.push("عدّادات القاع تبدأ من 1 مارس 2027: كم إغلاق أدنى جديد، وكم جلسة داخل 5% من أقل إغلاق.");
+    else { let lo = Infinity, nl = 0; for (let i = i0; i < n; i++) if (c[i] < lo) { lo = c[i]; nl++; }
+      const in5 = c.slice(i0).filter((x) => x <= lo * 1.05).length;
+      live.push(`من 1 مارس: أقل إغلاق ${n2(lo)}، و${nl} إغلاق أدنى جديد، و${in5} جلسة داخل 5% منه. القاع والارتداد ينعرفون بعد ما ينعرف القاع.`); }
+  }
+  const t = el("table", { className: "tbl" }, el("tr", {}, ...["السنة", "قاع مارس-أبريل", "تحت إغلاق فبراير", "أيام داخل 5%", "نزل تحته قبل 10 ديسمبر"].map((h) => el("th", { textContent: h }))));
+  for (const s of W.spring.slice().reverse()) t.append(el("tr", {}, el("td", { textContent: s.year }), el("td", { textContent: nbd(s.day) }), el("td", { textContent: iso(sg(s.vsFeb)) }), el("td", { textContent: s.in5 }), el("td", { textContent: s.later_low ? iso(sg(s.later_low)) : "لا" })));
+  const f = el("table", { className: "tbl" }, el("tr", {}, ...["بداية الهبوط", "القاع", "إغلاقات أدنى جديدة", "جلسات داخل 5%", "بعد القاع بـ10 جلسات"].map((h) => el("th", { textContent: h }))));
+  for (const x of W.falls.slice().reverse()) f.append(el("tr", {}, el("td", { textContent: nbd(x.start) }), el("td", { textContent: nbd(x.bottom) }), el("td", { textContent: x.new_low_days }), el("td", { textContent: x.within5 }), el("td", { textContent: iso(sg(x.plus10)) })));
+  return el("div", { className: "panel" }, el("h2", { textContent: "القاع: كيف تكوّنت القيعان" }),
+    ...live.map((l) => el("div", { className: "verdict", style: "margin-bottom:6px", textContent: l })),
+    el("div", { textContent: `${W.falls} هبوط 20% أو أكثر من 2010، كلها انتهت. ${W.new_low_days} يوم سجّل إغلاق أدنى جديد، ${W.were_bottom} منها كان القاع. بعدها نزل بالوسط ${Math.abs(W.median_further_fall)}%. السعر بقى داخل 5% من القاع ${W.median_within["5"]} جلسات بالوسط.` }),
+    el("div", { className: "muted", textContent: `${W.line.ar}. ${W.line.stretches} فترة تحته، نصها ${W.line.median} جلسة أو أقل، و${W.line.upto_month} خلصت خلال شهر تداول. ${W.score_verdict_ar}.` }),
+    fold("قيعان مارس وأبريل بالسنين", false, el("div", { className: "scroll" }, t)),
+    fold(`الهبوطات الـ${W.falls}`, false, el("div", { className: "scroll" }, f)));
+}
+
 
 // What changed since the previous session (Dec 28): one compact card beside his plan that gathers what the
 // page already has: distance to 370/350, market vs Tesla's own move and its cause, new dated readings for
@@ -1386,6 +1502,7 @@ function paintPlan(a) {
   const hp = $("hisPlan"); if (hp) hp.replaceChildren(hisPlanPanel(a));
   const sp = $("split"); if (sp) sp.replaceChildren(splitPanel());
   if (!L5 && !L5busy) loadLab5().then((x) => { if (x) paint(); });
+  if (!L6 && !L6busy) loadLab6().then((x) => { if (x) paint(); });
   if (!L4 && !l4Tried) { l4Tried = true; loadLab4().then((x) => { if (x) paint(); }); }
   const inp = (key, label, w = 90, type = "number") => el("label", { className: "f" }, label, el("input", { type, step: "any", value: p[key] ?? "", style: `width:${w}px`,
     onchange: (e) => { const v = type !== "number" ? e.target.value || null : (e.target.value === "" ? null : +e.target.value); mine.plan = mine.plan || {}; mine.plan[sym] = Object.assign({}, planOf(), { [key]: v, t: Date.now() }); saveMine(); paintPlan(analyze()); } }));
@@ -1943,6 +2060,7 @@ function deepFalls(h, D) {
 const pc0 = (x) => pct(x, 0);
 
 function paintFalls(a) {
+  const lwb = $("lowsBox"); if (lwb) { const lp = lowsPanel(a); lwb.replaceChildren(...(lp ? [lp] : [])); if (!L6) loadLab6().then((x) => x && paintFalls(analyze())); }
   const root = $("falls"); if (!root) return;
   const h = box(sym).hist;
   if (!h || !h.c || h.c.length < 300) { $("fallsAt").textContent = yw("أجيب التاريخ الكامل من ياهو…"); root.replaceChildren(); return; }
