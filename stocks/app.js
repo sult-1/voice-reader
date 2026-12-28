@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=5.4";
-import * as S from "./sources.js?v=5.4";
+import * as C from "./calc.js?v=5.5";
+import * as S from "./sources.js?v=5.5";
 
-const VERSION = "5.4", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "5.5", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -111,7 +111,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=5.4")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=5.5")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -227,6 +227,8 @@ function useSnap() {
   return true;
 }
 const snapDay = () => (SNAP ? nyDay(SNAP.at * 1000) : "");
+const snapClose = () => { const d = box(sym).daily; return d && d.t.length ? dateOf(d.t[d.t.length - 1]) : ""; };
+const yw = (m) => (bridgeOk() ? m : "يحتاج أسعار ياهو الحية، وهذي تجي على الكمبيوتر مع الجسر.");
 
 // --------------------------------------------------------------- metrics --
 function analyze() {
@@ -686,7 +688,7 @@ async function loadMarket2() {
   } catch (e) { /* keep the last copy */ }
 }
 function accountPanel() {
-  const m = mk2; if (!m) return el("div", { className: "muted", textContent: "أضواء السوق: أجيب بيانات S&P وإنفيديا…" });
+  const m = mk2; if (!m) return el("div", { className: "muted", textContent: "أضواء السوق: " + yw("أجيب بيانات S&P وإنفيديا…") });
   const idle = m.spy > m.sma200, fallOn = m.spy <= m.fallLine, fresh = m.age <= 90, nvOn = fallOn && fresh && m.nv <= m.nvLine;
   const wrap = el("div", { style: "margin-top:4px" },
     el("div", { className: "verdict", textContent: "نص الحساب لخطة تسلا، ونص لصندوق S&P أو أذونات الخزينة (وفلوس تسلا وهي تنتظر نفس الشي). المتوقع حوالي 12% بالسنة بالحالة الوسط، وحوالي صفر لو تسلا كسبت 10%. خطط لنزول 45%." }),
@@ -736,7 +738,7 @@ async function loadChips() {
   try { const s = await S.chart(get, "SMH", "1y", "1d"), c = s.c.filter(Number.isFinite); const hi = Math.max(...c), last = c[c.length - 1]; chips = { last, hi, line: hi * 0.8, on: last <= hi * 0.8, at: Date.now() }; } catch (e) { /* keep */ }
 }
 function brakeCard() {
-  const b = chips; if (!b) return card("فرملة الشرائح", "—", "أجيب SMH…");
+  const b = chips; if (!b) return card("فرملة الشرائح", "—", yw("أجيب SMH…"));
   return card("فرملة الشرائح (SMH)", b.on ? "شغّالة" : "طافية", `SMH ${n2(b.last)} مقابل 80% من أعلى إغلاق بسنة: ${n2(b.line, 1)} (القمة ${n2(b.hi)}) · وهي شغّالة الاختبار كان أأمن بعقد واحد بالكل (صفقة الحدث ضمنه). عدد العقود تقرره وقتها`, { tone: b.on ? "down" : "" });
 }
 function contextLines2() {
@@ -752,7 +754,7 @@ function contextLines2() {
 // the narrower quote), bought with a limit from the middle from 5:45 PM Riyadh; one line for the
 // whole account at 30k; the odds of 130k with the ladder shown as his choice, with its price.
 function buyCard(a) {
-  const o = D[sym] && D[sym].opt; if (!o) return card("عقد الشراء عند 370", "كول 350", "أجيب الأسعار…");
+  const o = D[sym] && D[sym].opt; if (!o) return card("عقد الشراء عند 370", "كول 350", yw("أجيب الأسعار…"));
   const q = [];
   for (const d of o.dates) { const ds = dateOf(d); if (!/^2028-12|^2029-01/.test(ds) || !o.chains[d]) continue;
     const x = (o.chains[d].calls || []).find((c) => c.K === 350); if (!x || !(x.bid > 0 && x.ask > 0)) continue;
@@ -1274,7 +1276,7 @@ function splitPanel() {
     }
     kids.push(el("div", { className: "scroll", style: "margin-top:6px" }, t),
       S_.saved ? el("div", { className: "muted bad", textContent: `آخر أرقام محفوظة (${snapDay()})، مو حية.` }) : "",
-      el("div", { className: "muted", textContent: "● يوم كبير: حركة تسلا نفسها فوق ضعف تذبذبها في آخر 63 جلسة. السبب ينكتب بعد الحركة من قراءة الأخبار، فهو وصف ومو إثبات إن الخبر هو السبب. محسوب حي من أسعار ياهو بمعاملات آخر 252 جلسة، وأرقامه لوغاريتمية فتنجمع." }));
+      el("div", { className: "muted", textContent: `● يوم كبير: حركة تسلا نفسها فوق ضعف تذبذبها في آخر 63 جلسة. السبب ينكتب بعد الحركة من قراءة الأخبار، فهو وصف ومو إثبات إن الخبر هو السبب. ${S_.saved ? "محسوب" : "محسوب حي"} من أسعار ياهو بمعاملات آخر 252 جلسة، وأرقامه لوغاريتمية فتنجمع.` }));
   } else if (O && O.days && O.days.length) {
     kids.push(el("div", { className: "muted", textContent: `${bridgeOk() ? "أجيب أسعار السوق من ياهو للحساب الحي…" : "التقسيم الحي ينحسب على الكمبيوتر مع الجسر."} آخر يوم كبير عند المختبر ${O.now.last_big}، وخط اليوم الكبير ±${O.now.big_day_line}% (${O.asof}).` }));
   } else kids.push(el("div", { className: "muted", textContent: "أجيب البيانات…" }));
@@ -1349,7 +1351,7 @@ function changedPanel(a) {
   const prev = dl.length > 1 ? dl[dl.length - 2] : null;
   const today = nyDay(Date.now()), L = [];
   const li = (label, text, extra) => el("div", { style: "margin:3px 0" }, el("b", { textContent: label + ": " }), text, extra || "");
-  if (a && a.price) L.push(li(snapNow() ? `آخر سعر محفوظ (${snapDay()})` : "السعر", `${n2(a.price)} (${pct(a.chg, 1)} من الإغلاق اللي قبل). المسافة لـ370 ${pct(370 / a.price - 1, 1)}، ولـ350 ${pct(350 / a.price - 1, 1)}.`));
+  if (a && a.price) L.push(li(snapNow() ? `آخر سعر محفوظ (إغلاق ${nbd(snapClose())})` : "السعر", `${n2(a.price)} (${pct(a.chg, 1)} من الإغلاق اللي قبل). المسافة لـ370 ${pct(370 / a.price - 1, 1)}، ولـ350 ${pct(350 / a.price - 1, 1)}.`));
   if (x) {
     const big = x.z != null && Math.abs(x.z) >= 2, c = causeOf(x.date);
     L.push(li(`آخر جلسة ${nbd(x.date)}${S_.saved ? " (محفوظة)" : ""}`, `السوق ${iso(sg(x.market))} وتسلا نفسها ${iso(sg(x.own))}${big ? "، يوم كبير" : `، تحت خط اليوم الكبير ±${S_.line ? S_.line.toFixed(1) : "—"}%`}.${c ? ` السبب اللي ذكرته المصادر: ${c.why}` : big ? " ما انكتب سببه بعد." : ""}`));
@@ -1400,7 +1402,7 @@ function paintPlan(a) {
     cards.push(buyCard(a));
     cards.push(card("خط الطوارئ للحساب", "30 ألف", "الحساب كله عند 30 ألف (60% من فلوسك): بع تسلا، وقف، وراجع قبل ما تبدأ من جديد. يشتغل مرة وحدة على الحساب، مو ستوب على صفقة", { tone: "" }));
     cards.push(card("الجلسات الباقية من 126", L.left != null ? String(Math.max(L.left, 0)) : "—", L.left != null ? (L.left <= 0 ? "خلصت المدة: يتباع" : "بعدها يتباع لو ما وصل خط البيع") : "تبدأ مع أول شراء (حط سعره وتاريخه فوق)", { tone: L.left != null && L.left <= 10 ? "down" : "" }));
-  } else cards.push(card("الخط", "—", "أجيب التاريخ الكامل من ياهو…"));
+  } else cards.push(card("الخط", "—", yw("أجيب التاريخ الكامل من ياهو…")));
   const ne = nasdaqToEntry(a.price, L ? L.line : p.entry);
   if (ne && L && a.price > L.line) cards.push(card(`نزول ناسداك اللي يوصل ${n2(L.line, 0)} (تقدير)`, pct(ne.ndx, 1), `حساسية تسلا لناسداك آخر ${ne.n} أسبوع ${n2(ne.beta, 2)} · لو ما فيه خبر خاص بتسلا`));
   box_.append(el("div", { className: "row3 grid", style: "margin-top:8px" }, ...cards));
@@ -1943,7 +1945,7 @@ const pc0 = (x) => pct(x, 0);
 function paintFalls(a) {
   const root = $("falls"); if (!root) return;
   const h = box(sym).hist;
-  if (!h || !h.c || h.c.length < 300) { $("fallsAt").textContent = "أجيب التاريخ الكامل من ياهو…"; root.replaceChildren(); return; }
+  if (!h || !h.c || h.c.length < 300) { $("fallsAt").textContent = yw("أجيب التاريخ الكامل من ياهو…"); root.replaceChildren(); return; }
   const d = histDays(h), price = (a && a.price) || h.c[h.c.length - 1], p = planOf();
   $("fallsAt").textContent = `${h.c.length.toLocaleString("en-US")} إغلاق يومي من ياهو (معدّل للتجزئة) من ${d[0]} إلى ${d[d.length - 1]}. الحساب على إغلاقات اليوم، مو أدنى سعر خلال اليوم.`;
   root.replaceChildren();
