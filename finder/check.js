@@ -150,6 +150,7 @@ export function pageText(html) {
 const CDN = /(?:^|\.)(?:wpmucdn\.com|squarespace\.com|squarespace-cdn\.com|amazonaws\.com|cloudfront\.net|wixstatic\.com|wp\.com|website-files\.com|githubusercontent\.com|googleapis\.com|b-cdn\.net|su\.domains)$/i;
 const FILEISH = /\.pdf(?:$|\?)|\/pdf\b|bitstream|\bdownload\b|viewcontent|format=pdf|type=pdf/i;
 export async function open(url, get) {
+  url = url.replace(/^(https:\/\/github\.com\/[^/]+\/[^/]+)\/blob\/(.+\.pdf)$/i, "$1/raw/$2");   // GitHub shows a file inside a page; this is the file
   const R = { range: [0, 1572863] };
   if (FILEISH.test(url)) { const r = await get(url, R); return (r.status === 206 && r.buf && !isPdf(r.buf)) || r.status === 416 ? get(url, { max: 30e6 }) : r; }
   const r = await get(url, { max: 8e6 }); return r.err === "big" ? get(url, R) : r;

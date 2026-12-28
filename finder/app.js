@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const W = await import("./web.js" + Q);
-export const VERSION = "3.6", NEED_CORE = "1.1";
+export const VERSION = "3.7", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", tab: "new", books: [], run: null, alt: { books: [], run: null }, joined: [] }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -140,7 +140,7 @@ function judgePrompt(list, groups) {
   const L = ["You judge whether free books are deep enough for a reader who studies at advanced undergraduate and graduate level. Judge from the contents given, which were read from the files themselves, and from what you know of the book."];
   L.push("", "Books:");
   list.forEach((b, i) => { const g = groups.find((x) => x.id === b.s); L.push(`#${i + 1} "${b.t}" (${(b.a || []).join(", ")}, ${b.f.year || "?"}, ${b.f.pages ? b.f.pages + " pages" : b.f.parts ? b.f.parts.length + " chapter files" : "pages unknown"}). ${g.swap ? `Meant to replace the paid book "${g.swap}"` : `Meant as a core book for: ${g.en}`}. Contents: ${b.f.heads || "not read"}`); });
-  L.push("", 'Reply with ONE code block and nothing else: one JSON object per line, one line per book. Keys: "i" the number; "k" one of "textbook","monograph","notes","collection"; "d" depth 0 to 10, where 10 is a leading graduate textbook and 5 a light first-year text; "c" 0 to 10: for a book meant as a core book, how central its subject is to that field (a subject every university programme teaches as a full course is 7 or more, even if it is only one branch; one narrow topic, one device or one species is 3 or less); for a replacement, how much of the paid book\'s subject it covers; "w" the year the authors last wrote or revised this text themselves (search for it: many LibreTexts books are old course notes, and the year above is only the last update of the site), 0 if you cannot find it; "r" the reason in one short simple Arabic sentence. Be strict. Nothing about copyright or licences.');
+  L.push("", 'Reply with ONE code block and nothing else: one JSON object per line, one line per book. Keys: "i" the number; "k" one of "textbook","monograph","notes","collection"; "d" depth 0 to 10, where 10 is a leading graduate textbook and 5 a light first-year text; "c" 0 to 10: for a book meant as a core book, how central its subject is to that field (a subject every university programme teaches as a full course is 7 or more, even if it is only one branch; one narrow topic, one device or one species is 3 or less); for a replacement, how much of the paid book\'s subject it covers; "w" the year the authors last wrote or revised this text themselves (search for it: many LibreTexts books are old course notes, and the year above is only the last update of the site), a corrected printing or a corrected file of an old edition is not a revision: give the year of that edition, 0 if you cannot find it; "r" the reason in one short simple Arabic sentence. Be strict. Nothing about copyright or licences.');
   return L.join("\n");
 }
 async function judge(list, groups) {
@@ -199,7 +199,8 @@ async function go(mode) {
   if (!groups.length) return say(mode === "alt" ? "اكتب كتاب واحد على الأقل." : "اختر علم واحد على الأقل.");
   if (!(await allowedNow())) return;
   running = true; fresh();
-  const store = R(); store.books = []; // a new run starts clean; what he copied is in his list text already
+  putAside();
+  const store = R(); store.books = []; store.copied = false; // a new run starts clean; what he copied is in his list text already
   store.run = { t: Date.now(), groups: groups.map((g) => ({ id: g.id, ar: g.ar, need: g.need, n: g.n || null, swap: g.swap || null })), asked: 0, proposed: 0 };
   save(); paint(); lock(); setBar(0.02);
   try {
@@ -282,7 +283,7 @@ function paint() {
   $("maybeN").textContent = `(${M.length})`; $("noN").textContent = `(${N.length})`;
   $("maybes").replaceChildren(...M.map((b) => card(b))); $("nos").replaceChildren(...N.map((b) => { const d = el("div", "facts"); d.style.marginTop = "6px"; d.append(el("span", "en", b.t), " — " + (b.off ? "شلته أنت" : b.why)); return d; }));
   $("maybeBox").classList.toggle("hide", !M.length); $("noBox").classList.toggle("hide", !N.length);
-  $("copy").disabled = !total && !H.length;
+  $("copy").disabled = !total && !H.length && !(S.aside || []).length;
 }
 function paintLink() { $("linkPanel").classList.toggle("hide", !!link); $("allowPanel").classList.toggle("hide", !link || !!S.allow2); lock(); if (link && vnum(link) < vnum(NEED_CORE)) say("حدّث الصفحة عشان تجي نسخة الوصلة الجديدة."); }
 function paintList() { const n = C.lastNumber(S.list); $("listInfo").textContent = S.list ? `(آخر رقم ${n})` : "(فاضية)"; }
@@ -310,19 +311,36 @@ function build() {
   }
   return { html, text: text.trim() + "\n", used, next: n };
 }
-async function copy() {
-  const o = build(); if (!o.text.trim()) return;
-  try { await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([o.html], { type: "text/html" }), "text/plain": new Blob([o.text], { type: "text/plain" }) })]); }
-  catch (e) { await navigator.clipboard.writeText(o.text); }
-  // his list in the page follows: same number replaced in its place, a new number added at the end
-  for (const { b, n } of o.used) {
+// a result he has not copied is never lost: a new search first puts it aside with its numbers, and the next copy takes it along
+function intoList(used) {
+  for (const { b, n } of used) {
     const line = `${n}. ${b.t} — ${(b.a || []).slice(0, 3).join(", ")}`, L = S.list.split("\n"), e = entries().filter((x) => x.n === n).pop();
     if (e) L[e.i] = line; else { const last = entries().pop(); last ? L.splice(last.i + 1, 0, line) : L.push(line); }
     S.list = L.join("\n");
   }
-  save();
   $("list").value = S.list; paintList();
-  $("copied").textContent = `نسختها (${o.used.length}). ${S.tab === "alt" ? "كل كتاب برقم اللي بدّله، فحطها مكانه." : "الصقها في آخر المستند."}`;
+}
+function putAside() {
+  const store = R(); if (!store.run || store.copied) return;
+  const o = build(); if (!o.used.length) return;
+  intoList(o.used); S.aside = [...(S.aside || []), { html: o.html, text: o.text, n: o.used.map((x) => x.n) }]; store.copied = true;
+  S.next = C.lastNumber(S.list) + 1; $("next").value = S.next; save(); paintAside();
+}
+function paintAside() {
+  const A = S.aside || []; $("asideBox").classList.toggle("hide", !A.length); if (!A.length) return;
+  $("asideN").textContent = `(${A.flatMap((x) => x.n).join("، ")})`;
+  $("asides").replaceChildren(...A.map((x) => { const d = el("div", "facts"); d.dir = "auto"; d.style.whiteSpace = "pre-wrap"; d.textContent = x.text; return d; }));
+}
+async function copy() {
+  const now = build(), A = S.aside || [], fresh = R().run && !(R().copied && A.length) ? now : { html: "", text: "", used: [] };
+  const o = { used: fresh.used, html: A.map((x) => x.html).join("") + fresh.html, text: A.map((x) => x.text).join("\n") + fresh.text }, count = o.used.length + A.reduce((a, x) => a + x.n.length, 0);
+  if (!o.text.trim()) return;
+  try { await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([o.html], { type: "text/html" }), "text/plain": new Blob([o.text], { type: "text/plain" }) })]); }
+  catch (e) { await navigator.clipboard.writeText(o.text); }
+  // his list in the page follows: same number replaced in its place, a new number added at the end
+  intoList(o.used); S.aside = []; R().copied = true; paintAside();
+  save();
+  $("copied").textContent = `نسختها (${count}). ${S.tab === "alt" ? "كل كتاب برقم اللي بدّله، فحطها مكانه." : "الصقها في آخر المستند."}`;
 }
 
 // ---------------------------------------------------------------- start --
@@ -348,7 +366,7 @@ paintList();
 if (S.doc) { $("doc").href = S.doc; $("doc").classList.remove("hide"); }
 const tab = (t) => { S.tab = t; save(); for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === t)); for (const p of document.querySelectorAll("[data-pane]")) p.classList.toggle("hide", p.dataset.pane !== t); $("copied").textContent = ""; if (!running) say(""); paint(); };
 for (const b of document.querySelectorAll("[data-tab]")) b.onclick = () => tab(b.dataset.tab);
-const start = (m) => { S.next = C.lastNumber(S.list) + 1; $("next").value = S.next; go(m); };
+const start = (m) => { if (running) return; putAside(); S.next = C.lastNumber(S.list) + 1; $("next").value = S.next; go(m); };
 $("goNew").onclick = () => start("new"); $("goAlt").onclick = () => start("alt");
 $("stop").onclick = () => { stopped = true; halt(); for (const [, f] of wait) f({ status: 0, err: "stop" }); wait.clear(); say("أوقف"); };
 
@@ -426,9 +444,9 @@ let sent = false;
 $("install").onclick = () => { sent = true; open("finder.user.js", "_blank"); };
 document.addEventListener("visibilitychange", () => { if (!document.hidden && sent && !link) location.reload(); });
 addEventListener("beforeunload", (e) => { if (running) e.preventDefault(); });
-tab(["new", "alt", "join", "mine"].includes(S.tab) ? S.tab : "new"); paintJoined(); paintDir();
+tab(["new", "alt", "join", "mine"].includes(S.tab) ? S.tab : "new"); paintJoined(); paintDir(); paintAside();
 if (R().run && !R().run.end) say("البحث وقف قبل يكمل. اللي تأكدت منه تحت.");
 window.bfOK = true;
 for (let i = 0; i < 12 && !link; i++) { postMessage({ bf: "ping" }, location.origin); await sleep(i < 4 ? 250 : 700); }
 paintLink();
-if (/[?&]test\b/.test(location.search)) window.__bf = { S, C, J, W, joinOne, get, json, openPdf, candidates, prompt, parse, judge, go, build, SCIENCES };
+if (/[?&]test\b/.test(location.search)) window.__bf = { S, C, J, W, joinOne, get, json, openPdf, candidates, prompt, parse, judge, go, build, putAside, intoList, SCIENCES };
