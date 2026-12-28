@@ -377,7 +377,7 @@ async function account() {
   const rows = books().map((e) => {
     const l = S.lib[e.n] || {}, src = S.src[e.n] || {}, f = R1.get(e.n) || F1.get(e.n) || W1.get(e.n);
     const st = R1.has(e.n) ? "ready" : F1.has(e.n) ? "factory" : W1.has(e.n) ? "work" : "miss";
-    return { ...e, st, file: f, pages: l.pages, why: st === "work" ? l.why || "ينتظر الفحص" : st === "miss" ? (l.st === "miss" && l.why) || src.none || "ما نزّلته للحين" : "", page: src.page || (src.files && src.files.length === 1 ? src.files[0].u : ""), none: !!src.none };
+    return { ...e, st, file: f, pages: l.pages, why: st === "work" ? l.why || "ينتظر الفحص" : st === "miss" ? (l.st === "miss" && l.why && l.why + (src.page && /موقعه|ملفه ميت|يفتح صفحة/.test(l.why) ? `. نزّله من صفحته وحطه في «${F.WORK}»` : "")) || src.none || (src.files || src.web ? "ملفه معروف، ينزل لما تضغط «اجمع»" : "ما دوّرت ملفه للحين") : "", page: src.page || (src.files && src.files.length === 1 ? src.files[0].u : ""), none: !!src.none };
   });
   return { ...s, rows, stray: s.files.work.filter((f) => !f.n) };
 }
@@ -419,8 +419,8 @@ async function collect(only) {
   const step = (t, share) => { say(tag + t); if (total) setBar((done + Math.min(1, share || 0)) / total); };
   try {
     const list = books(), known = Object.entries(S.lib).map(([n, l]) => ({ n: +n, ...l }));
-    for (const r of await F.sort(w, list, known, { pdfjs: await reader(), say: step, stop })) if (r.n) S.lib[r.n] = { ...r, at: Date.now() };
-    save(); const a = await paintFiles(), todo = a.rows.filter((r) => (only ? only.includes(r.n) : r.st === "miss") && !(S.src[r.n] || {}).none && r.st !== "ready" && r.st !== "factory"); total = todo.length;
+    const moved = await F.sort(w, list, known, { pdfjs: await reader(), say: step, stop }), put = moved.filter((r) => r.st === "ready").length; for (const r of moved) if (r.n) S.lib[r.n] = { ...r, at: Date.now() };
+    save(); const a = await paintFiles(), todo = a.rows.filter((r) => (only ? only.includes(r.n) : r.st === "miss") && !(S.src[r.n] || {}).none && r.st !== "ready" && r.st !== "factory").sort((x, y) => !!(S.src[x.n] || {}).web - !!(S.src[y.n] || {}).web || x.n - y.n); total = todo.length;   // whole sites take longest, so they come last
     for (const e of todo) {
       if (stopped) break; tag = `${e.n}. ${e.t} (${done + 1} من ${total}): `; let r = null;
       try {
@@ -432,7 +432,7 @@ async function collect(only) {
       done++; save(); await paintFiles();
     }
     const L = todo.map((e) => S.lib[e.n]).filter(Boolean), got = L.filter((x) => x.st === "ready").length;
-    say(stopped ? `وقفت بعد ${done} من ${total}. اضغط «اجمع» وتكمل من مكانها.` : total ? `خلصت: ${got} من ${total} صارت في «${F.READY}».` : "كل كتاب له مصدر صار عندك.");
+    say(stopped ? `وقفت بعد ${done} من ${total}. اضغط «اجمع» وتكمل من مكانها.` : (put ? `نقلت ${put} من «${F.WORK}» للجاهز. ` : "") + (total ? `خلصت: ${got} من ${total} صارت في «${F.READY}».` : "ما بقى كتاب أعرف مصدره وما نزلته."));
   } catch (e) { say("وقف الجمع: " + e.message); }
   running = false; setBar(null); save(); lock(); paintFiles();
 }

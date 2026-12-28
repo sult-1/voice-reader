@@ -27,7 +27,7 @@ export async function paper(get) {
       let w, h, src;
       if (blob.type.includes("svg")) { const i = new Image(), o = URL.createObjectURL(blob); try { await new Promise((ok, no) => { i.onload = ok; i.onerror = no; i.src = o; setTimeout(no, 15000); }); w = i.naturalWidth || 600; h = i.naturalHeight || 400; const c = new OffscreenCanvas(w * 2, h * 2); c.getContext("2d").drawImage(i, 0, 0, w * 2, h * 2); src = c; } finally { URL.revokeObjectURL(o); } }
       else { const bm = await createImageBitmap(blob); w = bm.width; h = bm.height; if (blob.type === "image/jpeg" && w <= 1500) return { w, h, img: await doc.embedJpg(await blob.arrayBuffer()) }; const k = Math.min(1, 1400 / w, 1800 / h); src = new OffscreenCanvas(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))); src.getContext("2d").drawImage(bm, 0, 0, src.width, src.height); bm.close(); }
-      const big = src.width * src.height > 250000, x = src.getContext("2d");
+      const big = src.width * src.height > 60000, x = src.getContext("2d");   // a large PNG takes this library a second to unpack
       if (big) { x.globalCompositeOperation = "destination-over"; x.fillStyle = "#fff"; x.fillRect(0, 0, src.width, src.height); }
       const out = await (await src.convertToBlob(big ? { type: "image/jpeg", quality: 0.86 } : { type: "image/png" })).arrayBuffer();
       return { w, h, img: big ? await doc.embedJpg(out) : await doc.embedPng(out) };

@@ -93,14 +93,15 @@ export async function bring(e, src, dirs, deps) {
     const T = await import("./typeset.js" + Q); say("أقرأ فهرسه", 0);
     const r = await get(src.web, { timeout: 120000, max: 60e6 }); if (r.status !== 200 || !r.buf) return { st: "miss", why: REFUSED(r.status) };
     let list = W.branch(W.pagesOf(C.decode(r.buf, r.headers), r.url || src.web)); const one = list.length < 3 && r.buf.byteLength > 3e5; if (one) list = [{ u: r.url || src.web, t: e.t }]; else if (list.length < 3) return { st: "miss", why: "ما لقيت فهرس لصفحات الموقع" };
-    const P = await T.paper(get); let got = 0, i = 0; const lost = [], seen = new Set(list.map((x) => x.u)), queue = [...list];
+    const P = await T.paper(get); let got = 0, i = 0; const lost = [], seen = new Set(list.map((x) => x.u)), queue = [...list], ahead = new Map();
+    const page = (u) => { let p = ahead.get(u); if (!p) ahead.set(u, p = (async () => { let q = null; for (let k = 0; k < 2 && !stop(); k++) { q = await get(u, { timeout: 60000 }); if (q.status) break; } return q || {}; })()); return p; };
     while (queue.length && i < 1500) {   // a page is followed at once by the pages under it, so the book keeps its order
       const x = queue.shift(); i++; if (stop()) return null; say(`صفحة ${i} من ${i + queue.length}: ${x.t}`, i / (i + queue.length));
-      let q = r; if (!one) { for (let k = 0; k < 2; k++) { q = await get(x.u, { timeout: 60000 }); if (q.status) break; } }
+      let q = r; if (!one) { const p = page(x.u); queue.slice(0, 2).forEach((n) => page(n.u)); q = await p; ahead.delete(x.u); }
       const ok = q.status === 200 && q.buf, b = ok ? W.clean(q.buf, q.headers, q.url || x.u) : null;
       if (!b) { lost.push(x.t); continue; }
       if (!one) { const kids = W.under(C.decode(q.buf, q.headers), q.url || x.u).filter((k) => !seen.has(k.u)); kids.forEach((k) => seen.add(k.u)); queue.unshift(...kids); }
-      await P.add(one ? "" : x.t, b, one); got++; if (!one) await new Promise((s) => setTimeout(s, 400));   // his site is not hurried
+      await P.add(one ? "" : x.t, b, one); got++;   // at most three of its pages are asked for at a time
     }
     if (!got) return { st: "miss", why: "ولا صفحة انفتحت" };
     say("أكتب الملف", 1); const o = await P.save(e.t, (e.a || []).join(", ")); file = new File([o.bytes], name, { type: "application/pdf" }); own = true;
