@@ -41,17 +41,18 @@ async function openPdf(url, r) {
 }
 
 // ---------------------------------------------------------- candidates --
+const CORE = /introduction|principles|fundamentals?|foundations?|theory|theoretical|methods|mathematic|lectures?|course|textbook|primer|analysis|modell?ing|dynamics|mechanics|physics|chemistry|biology|statistic|econom|engineering|comput|algorithm|learning|systems|geology|climate/i;
 const SKIP = /proceedings|conference|congress|\breport\b|guidelines?|yearbook|statistics 20|global .* 20\d\d|workshop|selected papers|abstracts|festschrift/i;
 async function candidates(s) {
   const out = [];
   const add = (t, a, y, p, u) => { if (t && !SKIP.test(t) && !C.onList({ t, a }, known()) && !out.some((x) => C.norm(x.t) === C.norm(t))) out.push({ t, a: a.slice(0, 3), y, p, u }); };
   const [oa, otl] = await Promise.all([
-    s.oa && json(`https://api.openalex.org/works?filter=type:book,is_oa:true,language:en,from_publication_date:${Math.max(S.minYear, GOOD_YEAR)}-01-01,${s.oa}&sort=cited_by_count:desc&per-page=50&select=display_name,publication_year,open_access,best_oa_location,primary_location,authorships`),
+    s.oa && json(`https://api.openalex.org/works?filter=type:book,is_oa:true,language:en,from_publication_date:${Math.max(S.minYear, GOOD_YEAR)}-01-01,${s.oa}&sort=cited_by_count:desc&per-page=100&select=display_name,publication_year,open_access,best_oa_location,primary_location,authorships`),
     s.otl && json(`https://open.umn.edu/opentextbooks/textbooks.json?q=${encodeURIComponent(s.otl)}`),
   ]);
   for (const w of (oa && oa.results) || []) {
     const src = (w.primary_location || {}).source || {}, p = src.host_organization_name || src.display_name || "";
-    if (/intech/i.test(p + src.display_name) || !["gold", "hybrid", "diamond"].includes(w.open_access.oa_status) || !w.authorships.length) continue;
+    if (/intech/i.test(p + src.display_name) || !["gold", "hybrid", "diamond"].includes(w.open_access.oa_status) || !w.authorships.length || w.authorships.length > 5 || !CORE.test(w.display_name)) continue;
     add(w.display_name, w.authorships.map((a) => a.author.display_name), w.publication_year, p, (w.best_oa_location || {}).landing_page_url);
     if (out.length >= 9) break;
   }
@@ -72,6 +73,7 @@ function prompt(group, cands, round) {
   L.push("", "Rules:");
   L.push(`- Edition or last update in ${S.minYear} or later, ${GOOD_YEAR} or later preferred. Give the newest free edition and its true year.`);
   L.push("- University level or above; prefer advanced undergraduate and graduate textbooks or monographs with real mathematics, methods or evidence. No popular science, no school level, no thin introductions.");
+  L.push("- Choose the core of the field first: a full course textbook a professor would assign, or a broad reference. Start from the well-known free textbooks that authors and universities put online themselves. Avoid narrow topics (one species, one drug, one instrument, one country) and edited collections of chapters.");
   L.push("- The complete book, at least 200 pages, in one PDF. Not a sample, a single chapter, slides, a journal issue, conference proceedings or an edited pile of unrelated papers.");
   L.push("- No psychology, self-help, philosophy or anything speculative or unproven.");
   L.push("- Never a pirated copy or a shop page. Good places: authors' own pages, university sites, Springer Open, Cambridge/MIT/Princeton open access, OAPEN/DOAB, LibreTexts, Open Book Publishers, arXiv books.");
@@ -81,7 +83,7 @@ function prompt(group, cands, round) {
   for (const g of group) {
     L.push(`[${g.id}] ${g.en}. Give ${Math.min(8, g.need * 2 + 2)} different books, the best and deepest first, on different topics${g.swap ? " if possible" : " within the field"}.`);
     const c = cands[g.id] || [];
-    if (c.length) L.push("  Free books found in open catalogues (use one only if it is truly a deep textbook or monograph): " + c.map((x) => `"${x.t}" (${x.a.join(", ")}, ${x.y || "?"}${x.p ? ", " + x.p : ""})`).join("; "));
+    if (c.length) L.push("  Hints only, free books seen in open catalogues (most are too narrow; take one only if it meets every rule): " + c.map((x) => `"${x.t}" (${x.a.join(", ")}, ${x.y || "?"}${x.p ? ", " + x.p : ""})`).join("; "));
     if (g.fails && g.fails.length) L.push("  Already checked and rejected, do not repeat: " + g.fails.slice(-14).map((x) => `"${x.t}" (${x.why})`).join("; "));
     const have = S.books.filter((b) => b.s === g.id && b.state === "ok").map((b) => b.t); if (have.length) L.push("  Already accepted, do not repeat: " + have.join("; "));
   }
