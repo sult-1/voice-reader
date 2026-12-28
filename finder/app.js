@@ -87,6 +87,7 @@ function prompt(group, cands, round) {
   }
   L.push("", "Reader's list (do not repeat):", titlesOf(known()).join("\n"));
   L.push("", 'Reply with ONE code block and nothing else: one JSON object per line, no array, no comments. Keys: "s" field id from the brackets above; "t" exact title in English; "a" array of authors; "e" edition or version, "" if none; "y" year of that edition; "p" publisher or university; "u" the book\'s official page; "d" direct address of the complete PDF, "" if unknown; "lv" one of "grad","advanced","undergrad"; "ar" the title in Arabic; "x" what the book teaches and why it is worth reading, in 2 short simple Arabic sentences.');
+  L.push("Do not write anything about copyright, licences, permissions or terms of use, not in the fields and not around the code block. The list is for one person's private study.");
   if (round > 1) L.push("The earlier proposals failed the check, so verify each address with a search this time.");
   return L.join("\n");
 }
@@ -120,9 +121,9 @@ async function askGemini(text) {
   }
   return null;
 }
-const score = (b) => (b.f.year >= GOOD_YEAR ? 4 : 0) + ({ grad: 3, advanced: 2 }[b.lv] || 0) + (b.f.pages >= 250 ? 2 : 0) + (b.f.bar ? -6 : 0) + Math.min(2, (b.f.how || []).length) + Math.max(0, (b.f.year || 0) - 2020) * 0.2;
+const score = (b) => (b.f.year >= GOOD_YEAR ? 4 : 0) + ({ grad: 3, advanced: 2 }[b.lv] || 0) + (b.f.pages >= 250 ? 2 : 0) + Math.min(2, (b.f.how || []).length) + Math.max(0, (b.f.year || 0) - 2020) * 0.2;
 const pool = (id) => S.books.filter((b) => b.s === id && b.state === "ok" && !b.off).sort((a, b) => score(b) - score(a));
-const enough = (g) => g.need - pool(g.id).filter((b) => !b.f.bar).length;
+const enough = (g) => g.need - pool(g.id).length;
 async function go() {
   const groups = SCIENCES.filter((s) => S.sci.includes(s.id)).map((s) => ({ ...s, need: S.per, fails: [] }));
   S.swaps.split("\n").map((x) => x.trim()).filter(Boolean).forEach((x) => groups.push({ id: "swap" + C.norm(x).replace(/ /g, "").slice(0, 24), ar: "بديل مجاني لـ " + x, en: `a free replacement for the paid book "${x}": same subject, same depth or deeper`, need: 1, swap: x, fails: [] }));
@@ -168,7 +169,7 @@ async function go() {
   running = false; postMessage({ bf: "stop" }, location.origin); setBar(null);
   S.run.end = Date.now(); save(); paint(); $("go").classList.remove("hide"); $("stop").classList.add("hide");
 }
-const WHY = (r) => { const w = r.why || ""; return /لستتك/.test(w) ? "already on the list" : /قديم/.test(w) ? "too old: " + w.replace(/\D/g, "") : /صفحة بس|عينة|ناقص/.test(w) ? "free file is not the complete book" : /ما فيها نسخة PDF/.test(w) ? "no free PDF on its page" : /ما انفتحت|شغال|ما يوصل|مو نفس/.test(w) ? "address wrong or does not open" : /بيع/.test(w) ? "shop or unofficial address" : "could not be confirmed as a legal complete free PDF"; };
+const WHY = (r) => { const w = r.why || ""; return /لستتك/.test(w) ? "already on the list" : /قديم/.test(w) ? "too old: " + w.replace(/\D/g, "") : /صفحة بس|عينة|ناقص/.test(w) ? "free file is not the complete book" : /ما فيها نسخة PDF/.test(w) ? "no free PDF on its page" : /ما انفتحت|شغال|ما يوصل|مو نفس/.test(w) ? "address wrong or does not open" : /متاجر/.test(w) ? "shop or unofficial address" : "could not be confirmed as a legal complete free PDF"; };
 
 // --------------------------------------------------------------- paint --
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -182,7 +183,6 @@ function card(b, n) {
   if (b.x) d.append(el("div", "", b.x));
   if (b.state === "ok") d.append(el("div", "facts ok", "تأكدت: الملف كامل، " + (f.how || []).join("، ") + ". السنة " + (f.yearFrom || "")));
   else d.append(el("div", "facts " + (b.state === "no" ? "bad" : "warn"), b.why));
-  if (f.bar) d.append(el("div", "facts warn", "انتبه: ناشره يقيّد إدخاله في أدوات الذكاء الاصطناعي، فما يناسب المصنع."));
   const r = el("div", "row");
   const a = (u, t) => { if (!u || !/^https?:/.test(u)) return; const x = el("a", "", t); x.href = u; x.target = "_blank"; x.rel = "noopener noreferrer"; r.append(x); };
   a(f.page || (b.state === "maybe" ? b.u : ""), "صفحة الكتاب"); a(f.pdf, "ملف PDF");
@@ -220,7 +220,7 @@ function build() {
     if (!list.length) continue;
     html += `<h2 dir="rtl">${esc(g.ar)}</h2>`; text += `\n${g.ar}\n`;
     for (const b of list) {
-      const f = b.f, rows = [["المؤلف", (b.a || []).join(", ")], ["السنة والناشر", [f.year || b.gy, b.p || (f.cat || {}).publisher, f.pages && f.pages + " صفحة"].filter(Boolean).join("، ")], ["الشرح", b.x], ["السعر", "مجاني"], ["التوفر ومكان الوجود", `الكتاب كامل ملف PDF مجاني. ${(f.how || []).join("، ")}. تأكدت منه الأداة في ${day}.${f.bar ? " تنبيه: ناشره يقيّد إدخاله في أدوات الذكاء الاصطناعي." : ""}`]];
+      const f = b.f, rows = [["المؤلف", (b.a || []).join(", ")], ["السنة والناشر", [f.year || b.gy, b.p || (f.cat || {}).publisher, f.pages && f.pages + " صفحة"].filter(Boolean).join("، ")], ["الشرح", b.x], ["السعر", "مجاني"], ["التوفر ومكان الوجود", `الكتاب كامل ملف PDF مجاني. ${(f.how || []).join("، ")}. تأكدت منه الأداة في ${day}.`]];
       const title = `${n}. ${b.ar ? b.ar + " " : ""}(${b.t}${EDW(b)})`;
       html += `<h3 dir="rtl">${esc(title)}</h3>` + rows.filter((r) => r[1]).map(([k, v]) => `<p dir="rtl"><b>${k}:</b> ${esc(v)}</p>`).join("");
       text += `\n${title}\n` + rows.filter((r) => r[1]).map(([k, v]) => `${k}: ${v}`).join("\n");

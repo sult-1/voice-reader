@@ -9,7 +9,10 @@
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_deleteValue
+// @grant        GM_listValues
 // @grant        GM_addValueChangeListener
+// @grant        GM_removeValueChangeListener
+// @grant        GM_setClipboard
 // @grant        GM_openInTab
 // @grant        window.close
 // @grant        unsafeWindow
@@ -61,7 +64,7 @@
   const W = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
   const required = typeof bookFinderCore === "function" ? bookFinderCore : null;   // from @require
   const looksRight = (t) => typeof t === "string" && t.length > 2000 && t.includes("var bookFinderCore = function");
-  const GM = { xhr: GM_xmlhttpRequest, set: GM_setValue, get: GM_getValue, del: GM_deleteValue, on: GM_addValueChangeListener, open: GM_openInTab, close: () => window.close(), W, LOADER };
+  const GM = { xhr: GM_xmlhttpRequest, set: GM_setValue, get: GM_getValue, del: GM_deleteValue, list: GM_listValues, on: GM_addValueChangeListener, off: GM_removeValueChangeListener, clip: GM_setClipboard, open: GM_openInTab, close: () => window.close(), W, LOADER };
   function get(url) {
     return new Promise((done) => {
       const t = setTimeout(() => done(null), 12000);

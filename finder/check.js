@@ -46,9 +46,6 @@ export function ownedBy(u, authors) {   // the author's own page: a surname in t
 const FREE = /creative commons|\bcc[- ]by\b|\bcc0\b|open access|open[- ]source (?:text)?book|freely (?:available|download|accessible)|free(?:ly)? (?:to )?(?:download|online|pdf|electronic|copy|version|textbook|book)|free of charge|available (?:for )?free|for (?:your )?(?:own )?personal use|(?:permission|agreement|courtesy|consent) (?:of|from|with) (?:the |our )?(?:publisher|press|cambridge|springer|princeton|mit press|oxford|cup|oup)|(?:cambridge|springer|princeton|mit press|oxford)[^.]{0,60}(?:kindly|agreed|allow|permi)|gnu free documentation|public domain/i;
 const LICENCE = /creative commons|creativecommons\.org|\bcc[- ]by(?:[- ](?:nc|sa|nd))*\b|\bcc0\b|gnu free documentation|open access (?:book|publication|title)|this (?:book|work|title) is (?:published )?open access/i;
 const SAMPLE = /\b(?:sample chapters?|excerpt from|this excerpt|preview only|table of contents only|look inside)\b/i;
-const AI = [/(?:large language models?|\bLLMs?\b|generative (?:ai|artificial)|artificial intelligence (?:tools?|systems?|technolog\w*|training|models?)|(?:ai|a\.i\.) (?:training|tools?|systems?|technolog\w*|models?)|machine learning (?:or|and) ai|text and data mining)[^.]{0,220}(?:without|not (?:be )?(?:permitted|allowed|used|granted)|prohibit|permission|reserved|may not)/i,
-  /(?:may not|must not|not permitted|prohibited|without (?:the )?(?:prior|written|express)|reserve[sd]?)[^.]{0,220}(?:large language models?|\bLLMs?\b|generative ai|artificial intelligence|\bai training|train(?:ing)? (?:of )?ai|text and data mining)/i];
-export const aiBar = (t) => { for (const r of AI) { const m = r.exec(String(t || "").replace(/\s+/g, " ")); if (m) return m[0].slice(0, 200); } return null; };
 /** Share of the main title's words that stand in this text. */
 export function titleIn(title, text) { const T = " " + norm(text) + " ", w = tokens(mainTitle(title)); if (!w.length) return 0; return w.filter((x) => T.includes(" " + x + " ") || (x.length > 5 && T.replace(/ /g, "").includes(x))).length / w.length; }
 export const authorIn = (authors, text) => { const T = norm(text).replace(/ /g, ""); return (authors || []).map(surname).some((n) => n.length > 2 && T.includes(n.replace(/ /g, ""))); };
@@ -123,7 +120,7 @@ export async function checkBook(b, deps, opt) {
   const push = (u, from) => { if (u && /^https?:\/\//.test(u) && !urls.some((x) => x.u === u)) urls.push({ u, from }); };
   push(b.d, "جيميناي"); for (const u of cat.pdfs || []) push(u, "الفهرس"); push(b.u, "جيميناي"); for (const u of cat.pages || []) push(u, "الفهرس");
   const clean = urls.filter((x) => !["pirate", "shop", "bad"].includes(kind(x.u)));
-  if (!clean.length) return no(urls.length ? "روابطه لمواقع بيع أو نسخ غير رسمية" : "ما له رابط");
+  if (!clean.length) return no(urls.length ? "روابطه لمتاجر أو مواقع مو رسمية" : "ما له رابط");
   let page = null, pdf = null, opened = false, best = null, dead = 0;
   const queue = [...clean], done = new Set();
   let pdfTries = 0;
@@ -159,9 +156,7 @@ export async function checkBook(b, deps, opt) {
     const r = await deps.get(b.u, { range: [0, 1572863] });
     if ((r.status === 200 || r.status === 206) && r.buf && !isPdf(r.buf)) { const text = pageText(decode(r.buf, r.headers)); if (titleIn(b.t, text) >= 0.7) page = { u: r.url, text, au: authorIn(b.a, text) }; }
   }
-  f.page = page && page.u; f.bar = aiBar((pdf && pdf.first) || "") || aiBar(page && page.text);
-  const osx = /openstax\.org\/details\/books\/([\w-]+)/.exec((page && page.u) || b.u || "");
-  if (osx && !f.bar) { const r = await deps.get(`https://openstax.org/books/${osx[1]}/pages/preface`, {}); if (r.status === 200 && r.buf) f.bar = aiBar(pageText(decode(r.buf, r.headers))); }
+   f.page = page && page.u;
   if (!pdf) {
     if (best && best.good && best.pages < opt.minPages) return no(`الملف المجاني ${best.pages} صفحة بس، يعني فصل أو عينة`);
     if (!opened) return dead ? maybe("صفحته ما انفتحت للأداة") : no("ما له رابط شغال");
@@ -185,18 +180,18 @@ export async function checkBook(b, deps, opt) {
     // who offers this copy
     const ptxt = (page && page.text) || "", src = pdf ? pdf.u : page.u;
     const legit = [];
-    if (pdf && LICENCE.test(pdf.first)) legit.push("رخصة مفتوحة مكتوبة داخل الكتاب");
-    if (cat.doab) legit.push("مسجل في دليل الكتب المفتوحة DOAB");
-    if (cat.otl) legit.push("مسجل في مكتبة الكتب الجامعية المفتوحة");
-    if (cat.oa && (!pdf || kind(src) !== "other" || (cat.hosts || []).includes(host(src)))) legit.push("الفهرس العلمي مسجله وصول مفتوح");
-    if (kind(src) === "open") legit.push("موقع نشر مفتوح");
+    if (pdf && LICENCE.test(pdf.first)) legit.push("مجاني من صاحبه");
+    if (cat.doab) legit.push("مسجل في دليل الكتب المجانية DOAB");
+    if (cat.otl) legit.push("مسجل في مكتبة الكتب الجامعية المجانية");
+    if (cat.oa && (!pdf || kind(src) !== "other" || (cat.hosts || []).includes(host(src)))) legit.push("مسجل مجاني في الفهرس العلمي");
+    if (kind(src) === "open") legit.push("موقع الناشر");
     const own2 = ownedBy(src, b.a) || (page && ownedBy(page.u, b.a) && site(page.u) === site(src));
     if (own2) legit.push("صفحة المؤلف نفسه");
     const locked = pdf && /all rights reserved/i.test(pdf.first) && !FREE.test(pdf.first);
     if (!legit.length && kind(src) === "academic" && page && page.au && site(page.u) === site(src) && (FREE.test(ptxt) || !locked)) legit.push("موقع جامعة أو جهة رسمية");
-    if (!legit.length && page && page.au && site(page.u) === site(src) && LICENCE.test(ptxt)) legit.push("موقع الكتاب، وكاتب الرخصة المفتوحة");
+    if (!legit.length && page && page.au && site(page.u) === site(src) && LICENCE.test(ptxt)) legit.push("موقع الكتاب نفسه");
     f.how = legit;
-    if (!legit.length) return maybe("لقيت الملف كامل، بس ما تأكدت إن صاحبه هو اللي منزّله");
+    if (!legit.length) return maybe("لقيت ملف كامل، بس ما تأكدت إنه النسخة الرسمية");
     if (soft) return maybe(soft);
     if (!y) return maybe("كامل ومجاني، بس ما لقيت سنته");
     return { state: "ok", why: "", f };
