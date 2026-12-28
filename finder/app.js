@@ -5,7 +5,7 @@
 const Q = new URL(import.meta.url).search;
 const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
-export const VERSION = "1.1", NEED_CORE = "1.0";
+export const VERSION = "1.2", NEED_CORE = "1.0";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", books: [], run: null }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -78,10 +78,10 @@ function prompt(group, cands, round) {
   L.push("- No psychology, self-help, philosophy or anything speculative or unproven.");
   L.push("- Never a pirated copy or a shop page. Good places: authors' own pages, university sites, Springer Open, Cambridge/MIT/Princeton open access, OAPEN/DOAB, LibreTexts, Open Book Publishers, arXiv books.");
   L.push("- Never a book on the reader's list below, in any edition.");
-  L.push("- If you are not sure a free complete PDF exists, leave the book out.");
+  L.push("- Fill every field with the full number of books asked. If you know the book is free but not the PDF's address, give its page in \"u\" and leave \"d\" empty; every book is checked afterwards.");
   L.push("", "Fields to fill:");
   for (const g of group) {
-    L.push(`[${g.id}] ${g.en}. Give ${Math.min(8, g.need * 2 + 2)} different books, the best and deepest first, on different topics${g.swap ? " if possible" : " within the field"}.`);
+    L.push(`[${g.id}] ${g.en}. Give exactly ${Math.min(8, g.need * 2 + 2)} different books, the best and deepest first, on different topics${g.swap ? " if possible" : " within the field"}.`);
     const c = cands[g.id] || [];
     if (c.length) L.push("  Hints only, free books seen in open catalogues (most are too narrow; take one only if it meets every rule): " + c.map((x) => `"${x.t}" (${x.a.join(", ")}, ${x.y || "?"}${x.p ? ", " + x.p : ""})`).join("; "));
     if (g.fails && g.fails.length) L.push("  Already checked and rejected, do not repeat: " + g.fails.slice(-14).map((x) => `"${x.t}" (${x.why})`).join("; "));
@@ -211,7 +211,7 @@ function paint() {
   $("maybeBox").classList.toggle("hide", !M.length); $("noBox").classList.toggle("hide", !N.length);
   $("copy").disabled = !total;
 }
-function paintLink() { $("linkPanel").classList.toggle("hide", !!link); $("allowPanel").classList.toggle("hide", !link || S.allowed); $("go").disabled = !link || !S.allowed || running; if (link && vnum(link) < vnum(NEED_CORE)) say("حدّث الصفحة عشان تجي نسخة الوصلة الجديدة."); }
+function paintLink() { $("linkPanel").classList.toggle("hide", !!link); $("allowPanel").classList.toggle("hide", !link || !!S.allowed); $("go").disabled = !link || !S.allowed || running; if (link && vnum(link) < vnum(NEED_CORE)) say("حدّث الصفحة عشان تجي نسخة الوصلة الجديدة."); }
 function paintList() { const n = C.lastNumber(S.list); $("listInfo").textContent = S.list ? `(آخر رقم ${n})` : "(فاضية)"; }
 
 // ---------------------------------------------------------------- copy --
@@ -260,8 +260,12 @@ $("go").onclick = () => { S.next = C.lastNumber(S.list) + 1; $("next").value = S
 $("stop").onclick = () => { stopped = true; for (const [, f] of wait) f({ status: 0, err: "stop" }); wait.clear(); say("أوقف"); };
 $("copy").onclick = () => copy().catch((e) => { $("copied").textContent = "النسخ ما ضبط: " + e.message; });
 // Tampermonkey asks once whether the helper may read any site. A small neutral page tells whether he allowed it.
-async function probe() { const r = await post({ bf: "get", url: "https://example.com/", timeout: 90000 }); S.allowed = r.status === 200; save(); paintLink(); return S.allowed; }
-$("allow").onclick = async () => { $("allow").disabled = true; $("allowSaid").textContent = "أنتظر ضغطتك في صفحة Tampermonkey…"; const ok = await probe(); $("allow").disabled = false; $("allowSaid").textContent = ok ? "" : "ما وصلني السماح. اضغط الزر مرة ثانية."; if (ok) say("تمام، كل شيء جاهز. اختر العلوم واضغط «ابحث»."); };
+// "Allow once" covers one request, so two sites must answer, and quickly.
+async function probe() {
+  const one = (u) => Promise.race([post({ bf: "get", url: u, timeout: 60000 }), sleep(12000).then(() => ({ status: 0 }))]);
+  S.allowed = (await one("https://example.com/")).status === 200 && (await one("https://www.iana.org/")).status === 200; save(); paintLink(); return S.allowed;
+}
+$("allow").onclick = async () => { $("allow").disabled = true; $("allowSaid").textContent = "أجرب…"; const ok = await probe(); $("allow").disabled = false; $("allowSaid").textContent = ok ? "" : "للحين ما انفتح السماح. تأكد إن النجمة * انضافت وانحفظت، وحدّث الصفحة."; if (ok) say("تمام، كل شيء جاهز. اختر العلوم واضغط «ابحث»."); };
 let sent = false;
 $("install").onclick = () => { sent = true; open("finder.user.js", "_blank"); };
 document.addEventListener("visibilitychange", () => { if (!document.hidden && sent && !link) location.reload(); });
