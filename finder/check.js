@@ -159,6 +159,8 @@ export async function checkBook(b, deps, opt) {
    f.page = page && page.u;
   if (!pdf) {
     if (best && best.good && best.pages < opt.minPages) return no(`الملف المجاني ${best.pages} صفحة بس، يعني فصل أو عينة`);
+    // some publishers' sites (Springer, OAPEN) turn a tool away; the scientific index still records the whole book as free from its publisher
+    if (cat.whole && cat.year >= opt.minYear && (!opened || dead)) { f.year = cat.year; f.yearFrom = "من الفهرس العلمي"; f.page = (page && page.u) || (cat.pages || [])[0] || (cat.pdfs || [])[0] || b.u; f.pdf = (cat.pdfs || [])[0] || null; f.unread = true; f.how = ["الفهرس العلمي مسجله كتاب كامل ومجاني من ناشره"]; return { state: "ok", why: "", f }; }
     if (!opened) return dead ? maybe("صفحته ما انفتحت للأداة") : no("ما له رابط شغال");
     if (page && (LICENCE.test(page.text) || cat.oa || kind(page.u) === "open")) { f.pages = null; return finish("صفحته تقول إنه مجاني، بس ما لقيت ملف PDF كامل واحد"); }
     if (page) return no("صفحته موجودة، بس ما فيها نسخة PDF مجانية كاملة");
@@ -214,7 +216,7 @@ export async function catalog(b, deps) {
         if (w.publication_year) { out.year = Math.max(out.year || 0, w.publication_year); out.first = Math.min(out.first || 9999, w.publication_year); }
         const l = w.best_oa_location || {};
         if (w.open_access && w.open_access.is_oa) {
-          if (l.license || ["gold", "hybrid", "diamond"].includes(w.open_access.oa_status)) out.oa = true;
+          if (l.license || ["gold", "hybrid", "diamond"].includes(w.open_access.oa_status)) { out.oa = true; if (w.type === "book" && ["gold", "hybrid", "diamond"].includes(w.open_access.oa_status)) out.whole = true; }
           if (l.pdf_url) out.pdfs.push(l.pdf_url); if (l.landing_page_url) out.pages.push(l.landing_page_url); if (w.open_access.oa_url) out.pages.push(w.open_access.oa_url);
         }
         const s = (w.primary_location || {}).source; if (s && !out.publisher) out.publisher = (s.host_organization_name || s.display_name || "").replace(/ eBooks$/, "");

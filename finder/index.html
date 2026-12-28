@@ -41,7 +41,7 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
 <body>
 <div id="fail" class="panel bad hide" style="margin:12px"></div>
 <div class="top">
-  <h1>باحث الكتب <small id="ver">نسخة 1.0</small></h1>
+  <h1>باحث الكتب <small id="ver">نسخة 1.1</small></h1>
   <a href="../summarizer/">← مصنع الكتب</a>
 </div>
 <div class="wrap">
@@ -50,6 +50,13 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
     <div>اضغط «ركّب الوصلة»، وفي صفحة Tampermonkey اللي تفتح اضغط <b>Install</b>، وارجع هنا.</div>
     <div class="muted">الوصلة تخلي الصفحة تكلم جيميناي وتقرأ صفحات الكتب. ما تلمس تبويبات المصنع، وتحديثاتها توصل لحالها.</div>
     <div class="row"><button class="primary" id="install">ركّب الوصلة</button></div>
+  </section>
+
+  <section class="panel hide" id="allowPanel">
+    <h2>الوصلة مركبة، وباقي السماح</h2>
+    <div>اضغط «اسمح بقراءة الصفحات»، وفي صفحة Tampermonkey اللي تفتح اختر <b>Always allow all domains</b>. مرة وحدة بس.</div>
+    <div class="muted">الكتب في مواقع مؤلفين وجامعات كثيرة، فلازم الأداة تقدر تقرأ أي موقع عشان تتأكد من الملف. قراءة بس، وبدون حساباتك.</div>
+    <div class="row"><button class="primary" id="allow">اسمح بقراءة الصفحات</button><span class="muted" id="allowSaid"></span></div>
   </section>
 
   <section class="panel" id="ask">
@@ -86,6 +93,6 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
 window.bfFail=function(e){if(window.bfOK)return;var b=document.getElementById('fail');b.classList.remove('hide');b.textContent='الصفحة ما اشتغلت: '+(e&&e.message||e)+'. حدّث الصفحة، وإذا تكرر صوّر هالسطر.'};
 addEventListener('error',function(e){bfFail(e.error||e.message)});addEventListener('unhandledrejection',function(e){bfFail(e.reason)});
 </script>
-<script type="module">import("./app.js?v=13").catch(bfFail)</script>
+<script type="module">import("./app.js?v=14").catch(bfFail)</script>
 </body>
 </html>

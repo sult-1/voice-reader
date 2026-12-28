@@ -5,7 +5,7 @@
 const Q = new URL(import.meta.url).search;
 const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
-export const VERSION = "1.0", NEED_CORE = "1.0";
+export const VERSION = "1.1", NEED_CORE = "1.0";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", books: [], run: null }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -123,7 +123,7 @@ async function askGemini(text) {
   }
   return null;
 }
-const score = (b) => (b.f.year >= GOOD_YEAR ? 4 : 0) + ({ grad: 3, advanced: 2 }[b.lv] || 0) + (b.f.pages >= 250 ? 2 : 0) + Math.min(2, (b.f.how || []).length) + Math.max(0, (b.f.year || 0) - 2020) * 0.2;
+const score = (b) => (b.f.year >= GOOD_YEAR ? 4 : 0) + ({ grad: 3, advanced: 2 }[b.lv] || 0) + (b.f.pages >= 250 ? 2 : 0) + Math.min(2, (b.f.how || []).length) + (b.f.unread ? -3 : 0) + Math.max(0, (b.f.year || 0) - 2020) * 0.2;
 const pool = (id) => S.books.filter((b) => b.s === id && b.state === "ok" && !b.off).sort((a, b) => score(b) - score(a));
 const enough = (g) => g.need - pool(g.id).length;
 async function go() {
@@ -183,7 +183,7 @@ function card(b, n) {
   const d = el("div", "book"), f = b.f || {};
   d.append(el("b", "", (n ? n + ". " : "") + (b.ar || "")), " ", el("span", "en", b.t + EDW(b)), el("div", "facts", facts(b)));
   if (b.x) d.append(el("div", "", b.x));
-  if (b.state === "ok") d.append(el("div", "facts ok", "تأكدت: الملف كامل، " + (f.how || []).join("، ") + ". السنة " + (f.yearFrom || "")));
+  if (b.state === "ok") d.append(el("div", "facts ok", f.unread ? (f.how || []).join("، ") + ". موقعه ما فتح ملفه للأداة، فافتحه أنت قبل تعتمده." : "تأكدت: فتحت الملف ولقيته كامل، " + (f.how || []).join("، ") + ". السنة " + (f.yearFrom || "")));
   else d.append(el("div", "facts " + (b.state === "no" ? "bad" : "warn"), b.why));
   const r = el("div", "row");
   const a = (u, t) => { if (!u || !/^https?:/.test(u)) return; const x = el("a", "", t); x.href = u; x.target = "_blank"; x.rel = "noopener noreferrer"; r.append(x); };
@@ -211,7 +211,7 @@ function paint() {
   $("maybeBox").classList.toggle("hide", !M.length); $("noBox").classList.toggle("hide", !N.length);
   $("copy").disabled = !total;
 }
-function paintLink() { $("linkPanel").classList.toggle("hide", !!link); $("go").disabled = !link || running; if (link && vnum(link) < vnum(NEED_CORE)) say("حدّث الصفحة عشان تجي نسخة الوصلة الجديدة."); }
+function paintLink() { $("linkPanel").classList.toggle("hide", !!link); $("allowPanel").classList.toggle("hide", !link || S.allowed); $("go").disabled = !link || !S.allowed || running; if (link && vnum(link) < vnum(NEED_CORE)) say("حدّث الصفحة عشان تجي نسخة الوصلة الجديدة."); }
 function paintList() { const n = C.lastNumber(S.list); $("listInfo").textContent = S.list ? `(آخر رقم ${n})` : "(فاضية)"; }
 
 // ---------------------------------------------------------------- copy --
@@ -222,7 +222,7 @@ function build() {
     if (!list.length) continue;
     html += `<h2 dir="rtl">${esc(g.ar)}</h2>`; text += `\n${g.ar}\n`;
     for (const b of list) {
-      const f = b.f, rows = [["المؤلف", (b.a || []).join(", ")], ["السنة والناشر", [f.year || b.gy, b.p || (f.cat || {}).publisher, f.pages && f.pages + " صفحة"].filter(Boolean).join("، ")], ["الشرح", b.x], ["السعر", "مجاني"], ["التوفر ومكان الوجود", `الكتاب كامل ملف PDF مجاني. ${(f.how || []).join("، ")}. تأكدت منه الأداة في ${day}.`]];
+      const f = b.f, rows = [["المؤلف", (b.a || []).join(", ")], ["السنة والناشر", [f.year || b.gy, b.p || (f.cat || {}).publisher, f.pages && f.pages + " صفحة"].filter(Boolean).join("، ")], ["الشرح", b.x], ["السعر", "مجاني"], ["التوفر ومكان الوجود", (f.unread ? `${(f.how || []).join("، ")}. ملفه ما انفتح للأداة (${day}).` : `الكتاب كامل ملف PDF مجاني. ${(f.how || []).join("، ")}. تأكدت منه الأداة في ${day}.`)]];
       const title = `${n}. ${b.ar ? b.ar + " " : ""}(${b.t}${EDW(b)})`;
       html += `<h3 dir="rtl">${esc(title)}</h3>` + rows.filter((r) => r[1]).map(([k, v]) => `<p dir="rtl"><b>${k}:</b> ${esc(v)}</p>`).join("");
       text += `\n${title}\n` + rows.filter((r) => r[1]).map(([k, v]) => `${k}: ${v}`).join("\n");
@@ -259,6 +259,9 @@ if (S.doc) { $("doc").href = S.doc; $("doc").classList.remove("hide"); }
 $("go").onclick = () => { S.next = C.lastNumber(S.list) + 1; $("next").value = S.next; go(); };
 $("stop").onclick = () => { stopped = true; for (const [, f] of wait) f({ status: 0, err: "stop" }); wait.clear(); say("أوقف"); };
 $("copy").onclick = () => copy().catch((e) => { $("copied").textContent = "النسخ ما ضبط: " + e.message; });
+// Tampermonkey asks once whether the helper may read any site. A small neutral page tells whether he allowed it.
+async function probe() { const r = await post({ bf: "get", url: "https://example.com/", timeout: 90000 }); S.allowed = r.status === 200; save(); paintLink(); return S.allowed; }
+$("allow").onclick = async () => { $("allow").disabled = true; $("allowSaid").textContent = "أنتظر ضغطتك في صفحة Tampermonkey…"; const ok = await probe(); $("allow").disabled = false; $("allowSaid").textContent = ok ? "" : "ما وصلني السماح. اضغط الزر مرة ثانية."; if (ok) say("تمام، كل شيء جاهز. اختر العلوم واضغط «ابحث»."); };
 let sent = false;
 $("install").onclick = () => { sent = true; open("finder.user.js", "_blank"); };
 document.addEventListener("visibilitychange", () => { if (!document.hidden && sent && !link) location.reload(); });
