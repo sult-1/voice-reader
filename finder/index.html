@@ -43,7 +43,7 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
 <body>
 <div id="fail" class="panel bad hide" style="margin:12px"></div>
 <div class="top">
-  <h1>باحث الكتب <small id="ver">نسخة 3.7</small></h1>
+  <h1>باحث الكتب <small id="ver">نسخة 4.0</small></h1>
   <a href="../summarizer/">← مصنع الكتب</a>
 </div>
 <div class="wrap">
@@ -67,7 +67,7 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
   </section>
 
   <div class="tabs" role="tablist">
-    <button role="tab" data-tab="new">كتب جديدة</button><button role="tab" data-tab="alt">بدائل مجانية</button><button role="tab" data-tab="join">دمج الفصول</button><button role="tab" data-tab="mine">لستتي</button>
+    <button role="tab" data-tab="new">كتب جديدة</button><button role="tab" data-tab="alt">بدائل مجانية</button><button role="tab" data-tab="files">الملفات</button><button role="tab" data-tab="mine">لستتي</button>
   </div>
 
   <section class="panel" data-pane="new">
@@ -88,12 +88,21 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
     <div class="row"><label>كم كتاب في كل محادثة <select id="batch"><option>2</option><option>3</option><option>5</option><option>10</option></select></label><button class="primary" id="goAlt">دوّر البدائل</button></div>
   </section>
 
-  <section class="panel hide" data-pane="join">
-    <h2>اجمع فصول الكتاب في PDF واحد</h2>
-    <div class="muted">الصق رابط صفحة الكتاب اللي فيها فصوله، كل كتاب في سطر، ورقمه قبل الرابط. وإذا الكتاب أجزاء في روابط، حطها كلها في نفس السطر بالترتيب. كل كتاب ياخذ مكان لحاله بفصوله، والملف ينحفظ برقمه.</div>
-    <textarea dir="ltr" id="joins" placeholder="65 https://pages.cs.wisc.edu/~remzi/OSTEP/"></textarea>
-    <div class="row"><button class="primary" id="goJoin">اجمع</button><button id="dir">اختر مجلد الحفظ</button><span class="muted" id="dirSaid"></span></div>
-    <div id="joined"></div>
+  <section class="panel hide" data-pane="files">
+    <h2>ملفات كتبك</h2>
+    <div id="where" class="muted">…</div>
+    <div id="count" style="margin-top:6px"></div>
+    <div class="row"><button class="primary" id="goFiles">اجمع الكتب الناقصة</button><button id="dir">اختر المجلد</button></div>
+    <div class="muted" style="margin-top:8px">كل كتاب ينزل PDF واحد ورقمه في أول اسمه. الكامل يروح «الجاهز» والمصنع ياخذ منه، واللي يحتاج شي يبقى في «تحت الشغل» وسببه مكتوب. وأي كتاب تجيبه بنفسك حطه في «تحت الشغل»، والأداة تفحصه وتنقله لما تضغط «اجمع».</div>
+    <details id="missBox" open style="margin-top:12px"><summary>ناقص <span id="missN"></span></summary><div id="missL"></div></details>
+    <details id="workBox" open><summary>تحت الشغل <span id="workN"></span></summary><div id="workL"></div></details>
+    <details id="readyBox"><summary>الجاهز <span id="readyN"></span></summary><div id="readyL"></div></details>
+    <details id="facBox"><summary>في مجلد المصنع من قبل <span id="facN"></span></summary><div id="facL"></div></details>
+    <details><summary>عندي رابط لكتاب</summary>
+      <div class="muted">كل كتاب في سطر، ورقمه قبل الرابط. رابط الملف نفسه، أو الصفحة اللي فيها فصوله. وإذا الكتاب أجزاء في روابط، حطها كلها في نفس السطر بالترتيب.</div>
+      <textarea dir="ltr" id="joins" placeholder="65 https://pages.cs.wisc.edu/~remzi/OSTEP/"></textarea>
+      <div class="row"><button id="goLinks">خذها من هالروابط</button></div>
+    </details>
   </section>
 
   <section class="panel hide" data-pane="mine">
@@ -126,6 +135,6 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
 window.bfFail=function(e){if(window.bfOK)return;var b=document.getElementById('fail');b.classList.remove('hide');b.textContent='الصفحة ما اشتغلت: '+(e&&e.message||e)+'. حدّث الصفحة، وإذا تكرر صوّر هالسطر.'};
 addEventListener('error',function(e){bfFail(e.error||e.message)});addEventListener('unhandledrejection',function(e){bfFail(e.reason)});
 </script>
-<script type="module">import("./app.js?v=46").catch(bfFail)</script>
+<script type="module">import("./app.js?v=47").catch(bfFail)</script>
 </body>
 </html>

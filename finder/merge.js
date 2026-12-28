@@ -48,13 +48,6 @@ export async function merge(parts, title, author, get, onStep, stopped) {
   return { bytes: await out.save(), pages: out.getPageCount(), missing, files: marks.length };
 }
 
-// ------------------------------------------------------------ the folder --
+// ------------------------------------------------------- what is remembered --
 const db = () => new Promise((ok, no) => { const r = indexedDB.open("bookfinder", 1); r.onupgradeneeded = () => r.result.createObjectStore("kv"); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
-const kv = async (k, v) => { const d = await db(); try { return await new Promise((ok, no) => { const t = d.transaction("kv", v === undefined ? "readonly" : "readwrite").objectStore("kv"); const q = v === undefined ? t.get(k) : t.put(v, k); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); }); } finally { d.close(); } };
-export async function folder(ask) {   // the saved folder when Chrome still allows it; `ask` may show Chrome's own question
-  let h = await kv("dir").catch(() => null);
-  if (h) { const o = { mode: "readwrite" }; let p = await h.queryPermission(o); if (p !== "granted" && ask) p = await h.requestPermission(o); if (p === "granted") return h; if (!ask) return null; }
-  return null;
-}
-export async function pickFolder() { const h = await showDirectoryPicker({ id: "bookfinder", mode: "readwrite" }); await kv("dir", h); return h; }
-export async function saveTo(dir, name, bytes) { const safe = name.replace(/[\\/:*?"<>|\n\r]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 150) + ".pdf"; const f = await dir.getFileHandle(safe, { create: true }); const w = await f.createWritable(); await w.write(bytes); await w.close(); return safe; }
+export const kv = async (k, v) => { const d = await db(); try { return await new Promise((ok, no) => { const t = d.transaction("kv", v === undefined ? "readonly" : "readwrite").objectStore("kv"); const q = v === undefined ? t.get(k) : t.put(v, k); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); }); } finally { d.close(); } };
