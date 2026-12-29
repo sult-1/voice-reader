@@ -34,7 +34,7 @@ label{display:inline-flex;gap:6px;align-items:center}
 summary{cursor:pointer;min-height:36px;font-weight:600}
 .book{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-top:10px}
 .book b{font-size:16px}.book .en{direction:ltr;unicode-bidi:isolate}
-.book>summary{min-height:0;font-weight:400}.book:not([open]){padding:6px 14px;margin-top:6px}.book:not([open]) b{font-size:15px}
+.book>summary{min-height:0;font-weight:400}.book:not([open]){padding:6px 14px;margin-top:6px}.book:not([open]) b{font-size:15px}.book:not([open]) .sec{display:none}
 .book .facts{font-size:14px;color:var(--mute)}
 .book .row{margin-top:6px}.book .row button{min-height:36px;font-size:14px;padding:0 12px}
 .bar{height:8px;background:var(--line);border-radius:6px;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;background:var(--acc);width:0;transition:width .4s}
@@ -139,6 +139,6 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
 window.bfFail=function(e){if(window.bfOK)return;var b=document.getElementById('fail');b.classList.remove('hide');b.textContent='الصفحة ما اشتغلت: '+(e&&e.message||e)+'. حدّث الصفحة، وإذا تكرر صوّر هالسطر.'};
 addEventListener('error',function(e){bfFail(e.error||e.message)});addEventListener('unhandledrejection',function(e){bfFail(e.reason)});
 </script>
-<script type="module">import("./app.js?v=62").catch(bfFail)</script>
+<script type="module">import("./app.js?v=63").catch(bfFail)</script>
 </body>
 </html>

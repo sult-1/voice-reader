@@ -327,7 +327,7 @@ let stand = new Map();   // number -> where its file is, from the last look at t
 const WHERE = (r) => (!r ? "" : r.st === "done" ? "تلخص ✓" : r.st === "ready" ? "ملفه جاهز، ينتظر المصنع" : r.st === "work" ? "ملفه تحت الشغل" : r.next ? "ملفه ينزل لحاله بالدور" : r.st === "later" ? "مؤجل" : "ملفه يحتاجك، شفه في «الملفات»");
 function card(b, n) {
   const d = el("details", "book"), f = b.f || {}, top = el("summary");
-  top.append(el("b", "", (n ? n + ". " : "") + (b.ar || "")), " ", el("span", "en", b.t + EDW(b))); if (b.no) top.append(" ", el("span", "facts", WHERE(stand.get(b.no))));
+  top.append(el("b", "", (n ? n + ". " : "") + (b.ar || "")), " ", el("span", "en" + (b.ar ? " sec" : ""), b.t + EDW(b))); if (b.no) top.append(" ", el("span", "facts", WHERE(stand.get(b.no))));
   d.append(top, el("div", "facts", facts(b))); fold(d, "b" + (b.no || C.norm(b.t).slice(0, 40)), !b.no);
   if (b.x) d.append(el("div", "", b.x));
   if (b.state === "ok") d.append(el("div", "facts ok", f.unread ? (f.how || []).join("، ") + ". موقعه ما فتح ملفه للأداة، فافتحه أنت قبل تعتمده." : f.parts ? `منشور فصول: ${f.parts.length} ملف PDF، ` + (f.how || []).join("، ") + ". تنجمع في ملف واحد من «الملفات»" : "تأكدت: فتحت الملف ولقيته كامل، " + (f.how || []).join("، ") + ". السنة " + (f.yearFrom || "")));
@@ -358,7 +358,7 @@ function paint() {
   if (fresh1) box.prepend(el("div", "warn", `${fresh1} تنتظر موافقتك:`)); else if (!running) box.append(el("div", "ok", "ما فيه شي ينتظر موافقتك."));
   if (mine.length) { const x = el("details"); x.append(el("summary", "", `اعتمدتها (${mine.length})`), ...mine.sort((a, b) => a.no - b.no).map((b) => card(b, b.no))); box.append(fold(x, "mine", true)); }
   if (none.length) { const x = el("details"); x.append(el("summary", "", `ما لقيت لها كتاب (${none.length})`), ...none.map((g) => el("div", "facts", (g.n ? g.n + ". " : "") + g.ar + (g.n ? "، ورقمه ياخذه أول كتاب جديد تعتمده" : "")))); box.append(fold(x, "none", false)); }
-  const M = R().books.filter((b) => b.state === "maybe"), H = R().books.filter((b) => b.state === "hand");
+  const M = R().books.filter((b) => b.state === "maybe"), H = R().books.filter((b) => b.state === "hand" && !ch.some((c) => c.g.id === b.s && c.g.n && c.list.length));   // a number that has its book needs nothing from him
   $("tally").textContent = M.length && !running ? `أعيد التأكد من ${M.length} لحالي` : "";
   $("handN").textContent = `(${H.length})`; $("hands").replaceChildren(...H.map((b) => card(b, (ch.find((c) => c.g.id === b.s && c.g.n && !c.list.length) || { g: {} }).g.n))); $("handBox").classList.toggle("hide", !H.length);
   $("take").disabled = searching() || !fresh1; $("take").classList.toggle("hide", !fresh1); $("take").textContent = `اعتمدها كلها، وتدخل المصنع لحالها (${fresh1})`;
