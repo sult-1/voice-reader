@@ -11,21 +11,21 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229h";
-import { marked } from "./vendor/marked.esm.js?v=20261229h";
-import * as core from "./core.js?v=20261229h";
-import { readBook } from "./pdftext.js?v=20261229h";
-import { findFigures } from "./figures.js?v=20261229h";
-import { buildPdf } from "./pdfbuild.js?v=20261229h";
-import { svgToPng } from "./mathsvg.js?v=20261229h";
-import * as tts from "./tts.js?v=20261229h";
-import * as web from "./drivesend.js?v=20261229h";
-import * as rev from "./review.js?v=20261229h";
-import { paintChain } from "./chain.js?v=20261229h";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229h";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229i";
+import { marked } from "./vendor/marked.esm.js?v=20261229i";
+import * as core from "./core.js?v=20261229i";
+import { readBook } from "./pdftext.js?v=20261229i";
+import { findFigures } from "./figures.js?v=20261229i";
+import { buildPdf } from "./pdfbuild.js?v=20261229i";
+import { svgToPng } from "./mathsvg.js?v=20261229i";
+import * as tts from "./tts.js?v=20261229i";
+import * as web from "./drivesend.js?v=20261229i";
+import * as rev from "./review.js?v=20261229i";
+import { paintChain } from "./chain.js?v=20261229i";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229i";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229h";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229i";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -336,14 +336,15 @@ async function chainNow() {
 }
 // 3.18: one page is enough to start the chain. While the factory runs, the helper opens Gemini or the
 // finder's page in the background when the work needs it and it isn't open.
-const tried = { gemini: 0, finder: 0 }; let noGem = 0, noFinder = 0;
+const tried = { gemini: 0, finder: 0 }; let noGem = 0, noFinder = 0, oneGem = 0;
 async function keepOpen() {
   if (!root || TEST || !factoryOn || !lanes || !web.linked()) return;
   const c = await chainNow(); if (!c) return;
   const wants = c.books.some((b) => !b.s || ["planned", "gemini"].includes(b.s.status));
   noGem = bridge && !gemPaused && wants && !geminiAlive() && !gemTabs ? noGem || Date.now() : 0;
+  oneGem = bridge && !gemPaused && wants && gemTabs === 1 ? oneGem || Date.now() : 0;   // 3.25: a tab that died leaves one working: after 10 minutes another takes its place
   noFinder = c.list && c.list.auto && !c.open && c.list.rows.some((r) => r.next) ? noFinder || Date.now() : 0;
-  for (const [k, since, gap] of [["gemini", noGem, 10], ["finder", noFinder, 30]]) if (since && Date.now() - since > 90000 && Date.now() - tried[k] > gap * 60000) { tried[k] = Date.now(); web.openTab(k); }
+  for (const [k, since, gap] of [["gemini", noGem, 10], ["gemini", oneGem && oneGem + 10 * 60000, 60], ["finder", noFinder, 30]]) if (since && Date.now() - since > 90000 && Date.now() - tried[k] > gap * 60000) { tried[k] = Date.now(); web.openTab(k); }
 }
 setInterval(() => { keepOpen().catch((e) => console.warn("keepOpen:", e)); }, 60000);
 let painting = null, paintAgain = false;
@@ -896,6 +897,7 @@ async function finishReplies(stem) {
     const sum = (f) => Object.values(c).reduce((a, x) => a + (x[f] || 0), 0), st = (await kv("checkStats").catch(() => null)) || {};
     st[stem] = { parts: s.plan.length, found: sum("found"), fixed: sum("fixed"), looks: sum("round"), min: Math.round(s.check.ms / 60000), old: !!s.audit, at: Date.now() }; await kv("checkStats", st);
     await update(stem, (x) => { x.check.done = Date.now(); });
+    if (s.audit && numOf(stem) <= AUDIT_FIRST) tellHim(stem, sum("fixed") ? `راجعته كله وصلّحت ${sum("fixed")}. أجهّز نسخته المصححة، والتفاصيل في صفحة المصنع.` : "راجعته كله وما فيه غلط. ملفاته مثل ما هي.", "كتاب خلصت مراجعته");
     if (s.audit && !sum("fixed")) { await update(stem, (x) => { Object.assign(x, { status: "done", audit: false }); }); return; }   // an old summary with nothing wrong stays as it is
   }
   if (s.audit) { const shelved = ((await kv("shelved").catch(() => null)) || []).filter((x) => x !== stem + core.SHORT_SUFFIX + ".vrbook"); await kv("shelved", shelved); const a = await kv("audio").catch(() => null); if (a && a.stem === stem) await dropAudio(); }
@@ -909,7 +911,9 @@ async function finishReplies(stem) {
   return startRun(stem, "math", Object.keys(by).map(Number), by);
 }
 // Old summaries made before the check (his pick, Dec 29: 21 to 44). They go one at a time beside the new books;
-// the old files stay as they are until the corrected ones take their place. kv «audit» = {from, to}: off when absent.
+// the old files stay as they are until the corrected ones take their place. kv «audit» = {from, to, then}: off when absent.
+// 3.25: «then» is the next range. It starts by itself once every book of the first one came out checked and finished;
+// a book that stopped there keeps it waiting, with the line at the top of the page.
 const AUDIT_FIRST = 22;
 async function auditNext(books) {
   const a = await kv("audit").catch(() => null); if (!a || books.some((x) => x.s && x.s.audit && x.s.status !== "failed" && x.s.status !== "done" && x.s.status !== "built")) return null;
@@ -920,20 +924,50 @@ async function auditNext(books) {
     if (!ok) { await update(b.stem, (x) => { x.auditNo = "ردوده أو نص كتابه مو محفوظة"; }); continue; }
     return b;
   }
+  const first = a.then ? books.filter((b) => b.num >= a.from && b.num <= a.to) : [];
+  if (first.length && first.every((b) => b.s && b.s.status === "done" && (b.s.check || b.s.auditNo)) && first.some((b) => b.s.check)) { await kv("audit", a.then); poke(); paintSoon(); }
   return null;
 }
 // What he sees when a book stops: a line at the top of the page, the tab's title, and Chrome's own notice if he allowed it.
-function tellHim(stem, why) { try { if (window.Notification && Notification.permission === "granted") new Notification("مصنع الكتب: كتاب وقف", { body: `${stem}\n${why}`, tag: stem, requireInteraction: true }); } catch (e) { /* the line at the top is enough */ } }
+function tellHim(stem, why, title = "كتاب وقف") { try { if (window.Notification && Notification.permission === "granted") new Notification("مصنع الكتب: " + title, { body: `${stem}\n${why}`, tag: stem, requireInteraction: true }); } catch (e) { /* the line at the top is enough */ } }
 const TITLE = document.title;
 async function paintHeld(books) {
   const l = books.filter((b) => b.s && b.s.status === "failed"), box = $("held"); box.classList.toggle("hide", !l.length); document.title = (l.length ? `⚠ ${l.length} وقف، ` : "") + TITLE;
   box.replaceChildren(...(l.length ? [el("b", { textContent: l.length === 1 ? "كتاب واحد وقف ويحتاجك. الباقي ماشي." : `${l.length} كتب وقفت وتحتاجك. الباقي ماشي.` }), ...l.map((b) => el("div", { textContent: `${b.stem}: ${b.s.note || "خطأ"}` }))] : []));
   if (l.length && window.Notification && Notification.permission === "default") { const x = el("button", { textContent: "نبهني من المتصفح لو وقف كتاب" }); x.onclick = () => Notification.requestPermission().then(() => paintSoon()); box.append(x); }
-  const st = Object.values((await kv("checkStats").catch(() => null)) || {}), sum = (f) => st.reduce((a, x) => a + (x[f] || 0), 0), cs = (await kv("causes").catch(() => null)) || [];
+  const all = (await kv("checkStats").catch(() => null)) || {}; await paintReviewed(books, all).catch((e) => console.warn(e));
+  const st = Object.values(all), sum = (f) => st.reduce((a, x) => a + (x[f] || 0), 0), cs = (await kv("causes").catch(() => null)) || [];
   $("checked").textContent = st.length ? `راجعت محتوى ${st.length} كتاب مع صفحاته: لقيت ${sum("found")} غلط وصلّحت ${sum("fixed")}. متوسط المراجعة ${Math.round(sum("min") / st.length)} دقيقة للكتاب.` : "";
   $("causesBox").classList.toggle("hide", !cs.length); $("causesN").textContent = `(${cs.length})`;
   $("causes").replaceChildren(...cs.slice(-40).reverse().map((c) => el("div", { className: "muted", textContent: `${new Date(c.t).toLocaleString("ar", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}، ${c.stem}، ${c.at}: ${c.why}` })));
 }
+
+/** 3.25: every checked book on a line of its own (how many mistakes, how many fixed, where its files are), and what was wrong opens under it. */
+const openRev = new Set(); let revSig = "";
+async function paintReviewed(books, all) {
+  const a = await kv("audit").catch(() => null), g = a && (a.then || a), in44 = g ? books.filter((b) => b.num >= g.from && b.num <= g.to) : [];
+  const checked = in44.filter((b) => all[b.stem]), now = books.find((b) => b.s && b.s.audit && ["replies", "gemini"].includes(b.s.status)), rows = Object.entries(all).sort((x, y) => numOf(x[0]) - numOf(y[0]));
+  const state = (stem, x) => {
+    const b = books.find((k) => k.stem === stem), s = b && b.s;
+    if (!x.fixed) return x.old ? "ما فيه غلط، وملفاته مثل ما هي" : "ما فيه غلط";
+    if (s && s.status === "failed") return "وقف: " + (s.note || "");
+    return !s || s.status === "done" ? "نسخته المصححة جاهزة" : "أجهّز نسخته المصححة";
+  };
+  const lines = rows.map(([stem, x]) => [stem, `${titleNum(stem)}: لقيت ${x.found} غلط وصلّحت ${x.fixed}. ${state(stem, x)}.`, x.min]);
+  const top = [];
+  if (in44.length) top.push(`ملخصاتك القديمة من ${g.from} إلى ${g.to}: راجعت ${checked.length} من ${in44.length}.` + (a.then ? ` تبدأ لحالها أول ما تخلص مراجعة الكتاب ${a.from}.` : ""));
+  const skipped = in44.filter((b) => b.s && b.s.auditNo && !all[b.stem]); if (skipped.length) top.push(`ما قدرت أراجع ${skipped.map((b) => b.num).join("، ")}: نصها مو محفوظ.`);
+  if (now) top.push(`الحين أراجع ${titleNum(now.stem)}.`);
+  const sig = JSON.stringify([top, lines]); if (sig === revSig) return; revSig = sig;
+  $("reviewPanel").classList.toggle("hide", !top.length && !lines.length);
+  $("reviewed").replaceChildren(...top.map((t) => el("div", { className: "muted", textContent: t })), ...lines.map(([stem, t, min]) => {
+    const d = el("details"), pre = el("div", { className: "muted" }); pre.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto"; pre.dir = "auto";
+    const fill = async () => { const dir = await workDir(stem, false).catch(() => null); pre.textContent = `أخذت المراجعة ${min} دقيقة.\n\n` + ((dir && (await readText(dir, REVIEW))) || "ما فيه شي تغيّر."); };
+    d.append(el("summary", { textContent: t }), pre); d.open = openRev.has(stem); if (d.open) fill();
+    d.ontoggle = () => { if (d.open) { openRev.add(stem); fill(); } else openRev.delete(stem); }; return d;
+  }));
+}
+const titleNum = (stem) => (Number.isFinite(numOf(stem)) ? numOf(stem) + ". " : "") + titleOf(stem);
 
 // ---------------------------------------------------------------- audio --
 const audioMode = () => (tts.superMode() ? "super" : tts.gameMode() ? "game" : "normal");
