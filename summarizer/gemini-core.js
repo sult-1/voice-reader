@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.7.1";   // 3.7.1: same as 3.7.0, published to watch the tabs update themselves
+  const VERSION = "3.7.2";   // 3.7.2: finds the new-chat button in a narrow window
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -262,7 +262,10 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     // Gemini's "New chat" in the side list (href /app). The Gemini logo ("Gemini – new chat")
     // does nothing inside a temporary chat, so it comes last.
     const plain = (b) => /^(new chat|محادثة جديدة|دردشة جديدة)$/i.test((b.getAttribute("aria-label") || "").trim()) || /^(new chat|محادثة جديدة|دردشة جديدة)$/i.test(txt(b));
-    return all.find((b) => /new[-_]?chat/i.test(b.getAttribute("data-test-id") || "")) ||
+    // 3.7.2 (Dec 29): in a narrow window Gemini marks the box around the button too, and a click on the box does
+    // nothing, so every chat after the first waited for him: the button inside is pressed, one that shows first.
+    const ids = all.filter((b) => /new[-_]?chat/i.test(b.getAttribute("data-test-id") || "")).map(pressable);
+    return ids.find(shown) || all.find((b) => plain(b) && shown(b)) || ids[0] ||
       all.find((b) => plain(b) && shown(b)) || all.find(plain) ||
       all.find((b) => NEWCHAT.test(label(b) + " " + txt(b)) && !/^gemini\b/i.test(label(b).trim())) ||
       all.find((b) => NEWCHAT.test(label(b) + " " + txt(b))) ||
