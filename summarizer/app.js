@@ -11,21 +11,21 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229g";
-import { marked } from "./vendor/marked.esm.js?v=20261229g";
-import * as core from "./core.js?v=20261229g";
-import { readBook } from "./pdftext.js?v=20261229g";
-import { findFigures } from "./figures.js?v=20261229g";
-import { buildPdf } from "./pdfbuild.js?v=20261229g";
-import { svgToPng } from "./mathsvg.js?v=20261229g";
-import * as tts from "./tts.js?v=20261229g";
-import * as web from "./drivesend.js?v=20261229g";
-import * as rev from "./review.js?v=20261229g";
-import { paintChain } from "./chain.js?v=20261229g";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229g";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229h";
+import { marked } from "./vendor/marked.esm.js?v=20261229h";
+import * as core from "./core.js?v=20261229h";
+import { readBook } from "./pdftext.js?v=20261229h";
+import { findFigures } from "./figures.js?v=20261229h";
+import { buildPdf } from "./pdfbuild.js?v=20261229h";
+import { svgToPng } from "./mathsvg.js?v=20261229h";
+import * as tts from "./tts.js?v=20261229h";
+import * as web from "./drivesend.js?v=20261229h";
+import * as rev from "./review.js?v=20261229h";
+import { paintChain } from "./chain.js?v=20261229h";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229h";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229g";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229h";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -638,7 +638,9 @@ async function onProgress(p) {
   if (!dir) return;
   if (!collected && String(p.id).startsWith("run-")) return onRun(p);
   const kept = await update(p.stem, async (s) => {
-    if (!collected && p.id !== s.job) return false;               // an older run of this book
+    // an older run of this book. 3.24: while a run of its own is out (missing parts, the check), the first run's
+    // old "done" news must not end it: with news read again every 2 minutes that started the check over and over
+    if (s.run || (!collected && p.id !== s.job)) return false;
     if (collected && ((p.t || 0) < s.created || !["gemini", "planned", "failed"].includes(s.status))) return false;
     if (!collected && s.status !== "gemini") return false;        // already past Gemini
     const old = splitByPart(await readText(dir, REPLIES) || "");
@@ -815,7 +817,7 @@ async function startRun(stem, kind, ks, extra) {
 async function onRun(p) {
   let ended = null;
   const kept = await update(p.stem, (s) => {
-    if (!s.run || s.run.id !== p.id || s.status !== "gemini") return false;
+    if (!s.run || s.run.id !== p.id || s.status !== "gemini") { if (["done", "failed", "stopped"].includes(p.state) && (!s.run || s.run.id !== p.id)) fire("bsum:forget", p.id); return false; }   // a run nobody waits for doesn't stay behind
     s.run.n = Object.keys(p.got || {}).length;
     s.gem = { state: p.state, k: p.k, n: p.n, until: p.until || null, note: p.note || "", t: Date.now() };
     if (p.state === "stopped") { Object.assign(s, { status: "failed", failedAt: "hold", note: "انلغى في جيميناي", run: null }); return; }

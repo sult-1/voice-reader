@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.7.11";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
+  const VERSION = "3.7.12";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -1424,6 +1424,11 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     const part = st.parts[st.k - 1];
     await typeText(msgFor(st, part));   // the message first, then the files
     const r = files ? await attachFiles(files) : "none";
+    // 3.7.12: a file of an older run stays in the box and has no remove button here: the page opened again is an empty box
+    if (r === "wrong" && attachSaid[0] === "box not emptied" && !st.started && Date.now() - (+sessionStorage.getItem("bsum_rl") || 0) > 20000) {
+      sessionStorage.setItem("bsum_rl", String(Date.now())); st.attachTries = 0;
+      note("في المربع ملف من قبل، أفتح الصفحة من جديد"); save(st); location.reload(); await sleep(60000); return;
+    }
     if (r === "ok") {
       Object.assign(st, { state: "run", phase: "send", attachedIn: LOAD, boxWith: boxSize(), countWith: attachedCount(st.files) });
       note("أرفقت " + files.length + " ملفات. أبدأ بالجزء " + st.k);
