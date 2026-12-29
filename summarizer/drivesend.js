@@ -1,16 +1,17 @@
 // Hands a finished file to Google Drive through Drive's own web page, in a background tab the
 // installed helper (drive/drive.user.js) opens and closes. This side feeds the file in pieces and
 // says what became of it. One file at a time; nothing is ever deleted or renamed over there.
-import { setTimeout, clearTimeout, sleep } from "./timers.js?v=20261229c";
+import { setTimeout, clearTimeout, sleep } from "./timers.js?v=20261229d";
 
 const PIECE = 3 * 1024 * 1024, SLOTS = 3;
-let helper = null, beat = null, onHello = () => {};
+let helper = null, beat = null, onHello = () => {}, onPeek = () => {};
 const jobs = new Map();
 addEventListener("message", (e) => {
   const d = e.data;
   if (e.origin !== location.origin || !d || typeof d !== "object" || !d.fd) return;
   if (d.fd === "hello") { const was = helper; helper = d.v; if (!was) onHello(d.v); }
   if (d.fd === "beat") beat = { ...d.v, at: Date.now() };
+  if (d.fd === "peeked") onPeek(d.v);
   if (d.fd === "ack") { const [id, i] = String(d.v).split("|"), j = jobs.get(id); if (j) j.ack(+i); }
   if (d.fd === "st" && d.v) { const j = jobs.get(d.v.id); if (j) j.st(d.v); }
 });
@@ -18,6 +19,7 @@ const post = (m, move) => postMessage(m, location.origin, move || []);
 export const linked = () => helper;
 export async function find(fn) { onHello = fn; for (let i = 0; i < 20 && !helper; i++) { post({ fd: "ping" }); await sleep(i < 6 ? 400 : 1500); } return helper; }
 export const openTab = (what) => post({ fd: "tab", what });
+const peek = () => new Promise((r) => { const t = setTimeout(() => r({}), 4000); onPeek = (v) => { clearTimeout(t); r(v || {}); }; post({ fd: "peek" }); });
 let opened = false;
 export function close() { if (opened) { opened = false; beat = null; post({ fd: "close" }); } }
 
@@ -25,7 +27,7 @@ export const WHY = {
   out: "حسابك في الدرايف ما هو مسجل دخول على كروم هنا. افتح الدرايف وسجّل دخولك، والباقي يرتفع لحاله",
   notab: "صفحة الدرايف ما فتحت. تأكد من النت ومن إن حسابك مسجل دخول في الدرايف",
   slow: "صفحة الدرايف طولت وما فتحت المجلد", wait: "صفحة الدرايف طولت وما فتحت المجلد", wrong: "الدرايف ما فتح مجلد الكتب النهائية",
-  refused: "الدرايف ما استقبل الملف", broke: "الرفع انقطع في نصه", lost: "الرفع انقطع في نصه", still: "الرفع وقف وما عاد يتحرك", stuck: "سؤال من الدرايف ما قدرت أسكره", feed: "الملف ما وصل كامل لصفحة الدرايف", size: "الملف ما وصل كامل لصفحة الدرايف",
+  refused: "الدرايف ما استقبل الملف", broke: "الرفع انقطع في نصه", lost: "الرفع انقطع في نصه", closed: "تبويب الدرايف تسكر قبل يكمل الرفع", still: "الرفع وقف وما عاد يتحرك", stuck: "سؤال من الدرايف ما قدرت أسكره", feed: "الملف ما وصل كامل لصفحة الدرايف", size: "الملف ما وصل كامل لصفحة الدرايف",
 };
 const say = (w) => WHY[w] || w || "ما ارتفع";
 
@@ -33,6 +35,11 @@ const say = (w) => WHY[w] || w || "ما ارتفع";
 export async function send(folder, name, file, { replace = false, on = () => {} } = {}) {
   if (!helper) throw new Error("وصلة الدرايف مو مركبة");
   if (!opened || !beat || Date.now() - beat.at > 90000) {
+    // the page may have been reloaded while its Drive tab was still sending: that one finishes, and what it sent isn't sent again
+    let p = await peek(), waited = 0;
+    while (p.beat && p.beat.busy && p.now - p.beat.t < 20000 && waited < 20 * 60) { on(`يكمل رفع بدأ قبل (${p.beat.busy})`); await sleep(3000); waited += 3; p = await peek(); }
+    if (p.last && p.last.name === name && p.last.size === file.size && p.last.s === "done" && p.now - p.last.t < 30 * 60000 && !replace) return "done";
+    if (p.beat && p.now - p.beat.t < 20000) { post({ fd: "close" }); await sleep(4000); }
     beat = null; opened = true; on("أفتح صفحة الدرايف"); post({ fd: "clean" }); post({ fd: "open", folder });
   }
   let first = Date.now(), sure = 0;
@@ -55,6 +62,7 @@ export async function send(folder, name, file, { replace = false, on = () => {} 
     },
   });
   alive(60000, "notab");
+  const watch = async () => { while (!finished) { await sleep(5000); if (!finished && beat && Date.now() - beat.at > 75000) end({ s: "err", why: "closed" }); } }; watch();
   post({ fd: "job", id, name, size: file.size, replace, folder, n });
   const r = await over; finished = true; clearTimeout(timer); jobs.delete(id);
   if (r.s === "done" || r.s === "have") return r.s;

@@ -7,13 +7,17 @@
 // It deletes nothing, reads no other file, and never runs in a Drive tab he opened himself.
 var factoryDriveCore = function (GM) {
   "use strict";
-  const V = "1.1", SLOTS = 3;
+  const V = "1.2", SLOTS = 3;
   const jget = (k) => { try { return JSON.parse(GM.get(k, "null")); } catch (e) { return null; } };
   const jset = (k, v) => GM.set(k, JSON.stringify(v));
   const HOME = location.hostname !== "drive.google.com";
 
   // ===================================================== the factory page ==
+  // 1.2 (Dec 29): the helper can be installed twice, each copy with a store of its own, and then both sent
+  // every file. On the factory page the first copy takes the page and the other stays out; in the Drive
+  // tab only the copy that opened it works.
   if (HOME) {
+    const mark = document.documentElement; if (mark.dataset.fdTaken) return; mark.dataset.fdTaken = V;
     const say = (m) => window.postMessage(m, location.origin);
     const OPEN = { gemini: "https://gemini.google.com/app", finder: "https://sult-1.github.io/voice-reader/finder/" };
     let tab = null;
@@ -22,14 +26,16 @@ var factoryDriveCore = function (GM) {
       const d = e.data;
       if (e.origin !== location.origin || !d || typeof d !== "object" || !d.fd) return;
       if (d.fd === "ping") return say({ fd: "hello", v: V });
+      if (d.fd === "peek") return say({ fd: "peeked", v: { now: Date.now(), beat: jget("beat"), last: jget("last") } });
       if (d.fd === "clean") return wipe();
       if (d.fd === "open" && /^[\w-]{10,80}$/.test(d.folder || "")) {
         GM.del("bye"); GM.del("beat"); GM.del("st"); GM.del("job");
+        GM.set("want", Date.now());
         tab = GM.open("https://drive.google.com/drive/folders/" + d.folder + "?bookfactory=1#bookfactory", { active: false, insert: true, setParent: true });
         return;
       }
       if (d.fd === "tab" && OPEN[d.what]) return void GM.open(OPEN[d.what], { active: false, insert: true });
-      if (d.fd === "job") { GM.del("ack"); GM.del("st"); return jset("job", { id: d.id, name: d.name, size: d.size, replace: !!d.replace, folder: d.folder, n: d.n }); }
+      if (d.fd === "job") { GM.del("ack"); GM.del("st"); GM.set("want", Date.now()); return jset("job", { id: d.id, name: d.name, size: d.size, replace: !!d.replace, folder: d.folder, n: d.n }); }
       if (d.fd === "piece") {
         const r = new FileReader();
         r.onload = () => GM.set("c" + (d.i % SLOTS), d.id + "|" + d.i + "|" + String(r.result).slice(String(r.result).indexOf(",") + 1));
@@ -48,6 +54,7 @@ var factoryDriveCore = function (GM) {
   }
 
   // ======================================================= our Drive tab ==
+  if (Date.now() - (+GM.get("want", 0) || 0) > 180000) return;   // another copy's tab
   const W = GM.W || window;
   const due = new Map(); let seq = 0, worker = null;
   // The tab sits in the background, where Chrome slows a page's timers and gives it no animation
@@ -74,9 +81,9 @@ var factoryDriveCore = function (GM) {
   const here = (id) => location.pathname.includes("/folders/" + id);
   const folder0 = (location.pathname.match(/\/folders\/([\w-]+)/) || [])[1] || "";
   const born = Date.now();
-  let busy = false;
+  let busy = false, cur = null;
   const state = () => (!here(folder0) ? "wrong" : table() ? (signedIn() ? "ready" : "out") : Date.now() - born > 30000 && document.readyState === "complete" ? (signedIn() ? "slow" : "out") : "wait");
-  const beat = () => jset("beat", { t: Date.now(), s: state() });
+  const beat = () => jset("beat", { t: Date.now(), s: state(), busy: busy && cur ? cur.name : "" });
   (async () => { for (;;) { beat(); await sleep(busy ? 5000 : 2000); if (!busy && +GM.get("bye", 0) > born) return GM.close(); if (!busy && Date.now() - lastJob > 10 * 60000) return GM.close(); } })();
   let lastJob = Date.now();
 
@@ -119,7 +126,6 @@ var factoryDriveCore = function (GM) {
     }
   }
 
-  let cur = null;
   const st = (m) => jset("st", Object.assign({ id: cur && cur.id, t: Date.now() }, m));
   async function take() {
     const j = jget("job"); if (!j || !j.id || (cur && cur.id === j.id) || busy) return;
@@ -141,8 +147,9 @@ var factoryDriveCore = function (GM) {
         st({ s: "go" });
       });
       const r = await upload(j, file, (p) => st({ s: "up", p }));
+      jset("last", { name: j.name, size: j.size, s: r.s, t: Date.now() });   // a factory page that was reloaded meanwhile asks for this
       st(r);
-    } catch (e) { st({ s: "err", why: String((e && e.message) || e).slice(0, 100) }); } finally { busy = false; lastJob = Date.now(); }
+    } catch (e) { st({ s: "err", why: String((e && e.message) || e).slice(0, 100) }); } finally { busy = false; lastJob = Date.now(); beat(); }
   }
   GM.on("job", (n, o, v) => { if (v) take(); });
   if (W.__fdTest) W.__fdTest.state = state;
