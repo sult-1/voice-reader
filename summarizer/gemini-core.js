@@ -300,6 +300,9 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       const menu = $$("button").find((x) => shown(x) && outsideChat(x) && (/main menu|expand menu|القائمة الرئيسية|توسيع القائمة/i.test(label(x)) || iconOf(x) === "menu"));
       if (menu) { menu.click(); await sleep(1200); b = newChatButton(); }
     }
+    // 3.7.6: nothing was sent here yet and there is no button (a narrow window): Gemini's own page opened again is a new
+    // chat. Before, a message left in the box after a failed upload kept the tab waiting for him.
+    if (!b && freshChat() && st && !st.started && Date.now() - (+sessionStorage.getItem("bsum_rl") || 0) > 90000) { sessionStorage.setItem("bsum_rl", String(Date.now())); save(st); location.reload(); await sleep(60000); }
     if (!b) return false;
     b.click();
     for (const w = waiter(15000); !w.over;) {
