@@ -7,14 +7,14 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const F = await import("./shelf.js" + Q);
-export const VERSION = "5.0", NEED_CORE = "1.1";
+export const VERSION = "5.1", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
-const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", src: {}, lib: {}, mark: {}, sought: {}, auto: false, tab: "new", books: [], run: null, alt: { books: [], run: null } }, JSON.parse(localStorage.getItem(KEY) || "{}"));
+const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", src: {}, lib: {}, mark: {}, sought: {}, fields: {}, auto: false, tab: "new", books: [], run: null, alt: { books: [], run: null } }, JSON.parse(localStorage.getItem(KEY) || "{}"));
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* full */ } };
 const vnum = (v) => String(v || 0).split(".").reduce((a, x, i) => a + +x * [1e6, 1e3, 1][i], 0);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const MIN_PAGES = 150, GOOD_YEAR = 2018, ROUNDS = 3, NEAR = 2, LIMIT = 3;   // NEAR: more rounds one step aside from the subject; LIMIT: numbers that may stay without a book before new books wait
+const MIN_PAGES = 150, GOOD_YEAR = 2018, ROUNDS = 3, NEAR = 2, SHARE = 0.3;   // NEAR: more rounds one step aside from the subject; SHARE: his limit (Dec 29), 3 open numbers of every 10 are fine, more than that and new books wait
 // two result sets: new books (S.books, S.run) and free replacements (S.alt); R is the one on screen
 let runMode = null;   // a search keeps its own results whichever tab he looks at meanwhile
 const R = () => ((runMode || S.tab) === "alt" ? S.alt : S);
@@ -93,11 +93,6 @@ async function shelfFor(title) {
 }
 
 // -------------------------------------------------------------- gemini --
-const titlesOf = (list) => {   // his list as short lines: only the lines that name a book in Latin letters
-  const out = [];
-  for (const l of String(list).split("\n")) { if (/^\s*(?:\*\*)?(?:الرابط|التوفر|الشرح|السنة|السعر|https?:)/.test(l)) continue; const m = l.match(/[A-Za-z][A-Za-z0-9'’:,.&+\- ]{5,}/g); if (m && (/\d/.test(l) || /\(/.test(l))) out.push(m.join(" | ").replace(/\s+/g, " ").slice(0, 110)); }
-  return [...new Set(out)].slice(0, 220);
-};
 const known = () => S.list;
 // Numbers matter to him: a replacement takes the number of the book it replaces, a joined book its own
 // number, and only a book without one takes the next number after the last in his list.
@@ -106,41 +101,51 @@ function numberOf(title) { const a = C.norm(C.mainTitle(title)).replace(/^(?:the
 /** Every line gets its number at once: its own, the one its book has in the list, or the next free one. */
 const numbered = (l) => { let n = Math.max(C.lastNumber(S.list), ...l.map((o) => o.n || 0)); return l.map((o) => ({ ...o, n: o.n || numberOf(o.x.split(/\s+[—–]\s+/)[0]) || ++n })); };
 const splitNum = (l) => { const m = /^\s*(\d{1,4})(?:\s*[.\-):]\s*|\s+)(?=\S)(.+)$/.exec(l); return m ? { n: +m[1], x: m[2].trim() } : { n: null, x: l.trim() }; };
-function prompt(group, cands, round) {
-  const L = [], swap = group.some((g) => g.swap), near = group.some((g) => g.near);
-  if (near && swap) L.push("You are helping one reader fill places in a personal list of deep science books. For each book below no free book of the same depth was found on exactly its subject, so take ONE step aside: a neighbouring subject that shares its objects, methods or mathematics (for a chemistry book about one class of molecules: another class, or the theory and spectroscopy behind them), where a COMPLETE free textbook or monograph exists with the SAME depth or deeper. Never go lighter to stay closer. The author, a university or the publisher must offer the whole book online. Work in two steps. Step 1: from your own knowledge name the strongest free textbooks on the two or three nearest subjects: open access books of Springer, Cambridge, MIT Press, Princeton and university presses, books professors put on their own pages, long complete lecture-note books. Step 2: search the web, many searches, to confirm each one, its newest edition and its address. List real books only: never a web module, a course page, a chapter, slides or a list of links, and never invent a title or an address.");
-  else if (swap) L.push("You are helping one reader replace paid science books with FREE and LEGAL ones: the author, a university or the publisher offers the COMPLETE book online. For each paid book below, think like a professor of that subject who tells a student without money what to read instead. Step 1: from your own knowledge, name the serious free textbooks on that subject: the ones professors put on their own pages, open access books of Springer, Cambridge, MIT Press, Princeton, university presses, long complete lecture-note books, open textbooks. Step 2: search the web to confirm each one, its newest edition and its address, and to find others you did not know (\"<subject> textbook open access pdf\", \"<subject> free book author website\", \"<subject> lecture notes book pdf\"). List real books only: never a web module, a course page, a chapter, a repository, a list of links, slides or a test bank, and never invent a title or an address.");
-  else L.push("You are helping one reader extend a personal list of deep science books. Every book must be FREE and LEGAL: the author, a university or the publisher offers the COMPLETE book as one PDF file. Work in two steps. Step 1: search the web, several searches for each field, such as \"<topic> graduate textbook free pdf\", \"<topic> open access textbook 2022\", \"<topic> lecture notes book pdf professor site\", and open the results. Step 2: list only books whose own page you found in those searches. Never invent a title or an address.");
-  L.push("", "Rules:");
-  L.push(`- Edition or last update in ${S.minYear} or later, ${GOOD_YEAR} or later preferred. Give the newest free edition and its true year.`);
-  L.push("- University level or above; prefer advanced undergraduate and graduate textbooks or monographs with real mathematics, methods or evidence. No popular science, no school level, no thin introductions.");
-  L.push("- Choose the core of the field first: a full course textbook a professor would assign, or a broad reference. Start from the well-known free textbooks that authors and universities put online themselves. Avoid narrow topics (one species, one drug, one instrument, one country) and edited collections of chapters.");
-  L.push("- Never IntechOpen, MDPI or other collections of separate papers.");
-  L.push("- The complete book, at least 200 pages, in one PDF. Not a sample, a single chapter, slides, a journal issue, conference proceedings or an edited pile of unrelated papers.");
-  L.push("- No psychology, self-help, philosophy or anything speculative or unproven.");
-  L.push("- Never a pirated copy or a shop page. Good places: authors' own pages, university sites, Springer Open, Cambridge/MIT/Princeton open access, OAPEN/DOAB, LibreTexts, Open Book Publishers, arXiv books.");
-  L.push(swap ? "- Never the paid book itself, in any edition." : "- Never a book on the reader's list below, in any edition.");
-  L.push(`- ${swap ? "" : "Fill every field with the full number of books asked. "}If you know the book is free but not the PDF's address, give its page in \"u\" and leave "d" empty; every book is checked afterwards.`);
-  L.push("", "Fields to fill:");
-  if (near && !swap) L.push("(The core subjects of these fields gave no more books that pass. Widen now: less obvious branches of each field and its borders with other sciences, at the same depth.)");
-  for (const g of group) {
-    L.push(`[${g.id}] ${g.near && g.swap ? `a stand-in from a neighbouring subject for "${g.swap}"` : g.en}. Give exactly ${g.swap ? 4 : Math.min(8, g.need * 2 + 2)} different books, the best and deepest first, on different topics${g.swap ? " if possible" : " within the field"}.`);
-    const c = cands[g.id] || [];
-    if (c.length) L.push("  Hints only, free books seen in open catalogues (most are too narrow; take one only if it meets every rule): " + c.map((x) => `"${x.t}" (${x.a.join(", ")}, ${x.y || "?"}${x.p ? ", " + x.p : ""})`).join("; "));
-    if (g.swap && round > 1 && c.shelf && c.shelf.length) L.push("  Search the open web first. At most ONE of your books for this field may come from this LibreTexts shelf (publisher \"LibreTexts\", its libretexts.org page in \"u\"), and only if it is as deep as the paid book: " + c.shelf.join("; "));
-    if (!g.swap && c.shelf && c.shelf.length) L.push("  Books that LibreTexts holds whole as one free PDF (publisher \"LibreTexts\", give its libretexts.org page in \"u\"); take the deepest that fit, if any: " + c.shelf.join("; "));
-    if (g.fails && g.fails.length) L.push("  Already checked and rejected, do not repeat: " + g.fails.slice(-14).map((x) => `"${x.t}" (${x.why})`).join("; "));
-    const have = R().books.filter((b) => b.s === g.id && b.state === "ok").map((b) => b.t); if (have.length) L.push("  Already accepted, do not repeat: " + have.join("; "));
+// Each book on his list has a field (S.fields: number -> science), so Gemini reads only his books of the field it is
+// asked about; the check against the whole list is done here. The first time, Gemini sorts them by itself.
+const fieldOf = (n) => S.fields[n] || "";
+const mineIn = (id) => entries().filter((e) => fieldOf(e.n) === id).map((e) => e.t.slice(0, 80));
+async function classify() {
+  const left = [...new Map(entries().map((e) => [e.n, e])).values()].filter((e) => !S.fields[e.n]); if (!left.length) return;
+  for (let i = 0; i < left.length && !stopped; i += 100) {
+    say(`أصنّف كتب لستتك حسب المجال (${left.length})`);
+    const text = await askGemini(["Give each book the one field it belongs to.", "Fields: " + SCIENCES.map((x) => `${x.id} = ${x.en.split(":")[0]}`).join("; ") + "; other = none of these.", "", ...left.slice(i, i + 100).map((e) => `${e.n}. ${e.t}`), "", "Reply with ONE code block and nothing else, a line for each book: its number, a space, the field id."].join("\n")); if (!text) return;
+    for (const m of text.matchAll(/^\s*(\d{1,4})[.:)]?\s+([a-z]+)\s*$/gm)) if (m[2] === "other" || SCIENCES.some((x) => x.id === m[2])) S.fields[m[1]] = m[2];
+    save(); paintList();
   }
-  if (!swap) L.push("", "Reader's list (do not repeat):", titlesOf(known()).map((t) => t.slice(0, 80)).join("\n"));   // replacements are compared with his list afterwards, so the question stays short
-  L.push("", 'End your reply with ONE code block: one JSON object per line, no array, no comments. A few short lines about your searches may come before it. Keys: "s" field id from the brackets above; "t" exact title in English; "a" array of authors; "e" edition or version, "" if none; "y" year of that edition; "p" publisher or university; "u" the book\'s official page; "d" direct address of the complete PDF, "" if unknown; "lv" one of "grad","advanced","undergrad"; "ar" the title in Arabic; "x" what the book teaches and why it is worth reading, in 2 short simple Arabic sentences' + (swap ? ": the first says what it teaches, the second how it compares with the book it replaces" + (near ? " and what joins the two subjects" : "") : "") + ".");
-  L.push("Do not write anything about copyright, licences, permissions or terms of use, not in the fields and not around the code block. The list is for one person's private study.");
-  if (round > 1) L.push("The earlier proposals failed the check, so verify each address with a search this time.");
+}
+function prompt(group, cands, round) {
+  const g0 = group[0], swap = !!g0.swap, near = !!g0.near, L = [];
+  if (swap) {
+    L.push(`Find complete free books that can take the place of this one, which the reader cannot get as a file: "${g0.swap}".`);
+    L.push(near ? "On exactly its subject no free book of that depth was found, so take one step aside: the neighbouring subjects that share its objects, methods or mathematics. Same depth or deeper, never lighter." : "Same subject and scope, same depth or deeper.");
+    L.push("First name from your own knowledge what a professor of the subject would give a student instead: books that authors and universities put online themselves, open access books of Springer, Cambridge, MIT Press, Princeton, OAPEN and university presses, book-length lecture notes. Then search the web, many searches, to confirm each one, its newest edition and its address, and to find others.");
+  } else {
+    L.push("Find free books for a personal list of deep science books. Search the web, several searches for each field, open the results, and list only books whose own page you found.");
+    if (near) L.push("The core subjects gave no more books that pass: take less obvious branches of the field and its borders with other sciences, at the same depth.");
+  }
+  L.push("", "Every book must be:");
+  L.push("- offered whole by its author, a university or its publisher, as one PDF or one PDF for each chapter, 200 pages or more; no shop page, no pirated copy");
+  L.push(`- last edition ${S.minYear} or later, ${GOOD_YEAR} or later preferred`);
+  L.push("- a textbook or monograph at advanced undergraduate or graduate level, with real mathematics, methods or evidence" + (swap ? "" : "; the core of its field first, not one species, drug, device or country"));
+  L.push("- one work by its authors: no IntechOpen or MDPI, no proceedings or collected papers, no slides, web modules or single chapters");
+  L.push("- established science: no psychology, self-help, philosophy or speculation");
+  L.push("- real: never invent a title or an address" + (swap ? "; not the book above itself, in any edition" : ""));
+  L.push("");
+  for (const g of group) {
+    L.push(`[${g.id}] ${swap ? "" : g.en + ". "}Give ${swap ? 6 : Math.min(8, g.need * 2 + 2)} different books, the deepest first.`);
+    const c = cands[g.id] || [], have = [...mineIn(g.sci || g.id), ...R().books.filter((b) => b.s === g.id && b.state === "ok").map((b) => b.t)];
+    if (have.length) L.push("  The reader has these, do not repeat: " + [...new Set(have)].join("; "));
+    if (c.length) L.push("  Seen in open catalogues, take one only if it fits: " + c.map((x) => `"${x.t}" (${x.a.join(", ")}, ${x.y || "?"})`).join("; "));
+    if (c.shelf && c.shelf.length && (!swap || round > 1)) L.push(`  Whole on LibreTexts (publisher "LibreTexts", its page in "u"), at most ${swap ? "one" : "two"}, only if as deep: ` + c.shelf.slice(0, 30).join("; "));
+    if (g.fails && g.fails.length) L.push("  Checked and rejected already: " + g.fails.slice(-14).map((x) => `"${x.t}" (${x.why})`).join("; "));
+  }
+  L.push("", 'End with ONE code block, one JSON object per line: "s" the id in brackets; "t" title; "a" array of authors; "e" edition; "y" its year; "p" publisher or university; "u" the book\'s own page; "d" address of the whole PDF, "" if unknown; "lv" "grad", "advanced" or "undergrad"; "ar" title in Arabic; "x" two short simple Arabic sentences: what it teaches, and ' + (swap ? "how it compares with the book it replaces" + (near ? " and what joins the two subjects" : "") : "why it is worth reading") + ". Nothing about copyright or licences.");
   return L.join("\n");
 }
 /** The last question before a book enters the list: is it deep enough? Gemini judges from the contents the tool read inside the file, not from the title. */
 function judgePrompt(list, groups) {
-  const L = ["You judge whether free books are deep enough for a reader who studies at advanced undergraduate and graduate level. Judge from the contents given, which were read from the files themselves, and from what you know of the book."];
+  const L = ["Judge whether these books are deep enough for a reader at advanced undergraduate and graduate level, from the contents given (read from the files) and what you know of them."];
   L.push("", "Books:");
   list.forEach((b, i) => { const g = groups.find((x) => x.id === b.s); L.push(`#${i + 1} "${b.t}" (${(b.a || []).join(", ")}, ${b.f.year || "?"}, ${b.f.pages ? b.f.pages + " pages" : b.f.parts ? b.f.parts.length + " chapter files" : "pages unknown"}). ${g.near && g.swap ? `Meant to stand in, from a neighbouring subject, for "${g.swap}"` : g.swap ? `Meant to replace the book "${g.swap}"` : `Meant as a core book for: ${g.en}`}. Contents: ${b.f.heads || "not read"}`); });
   L.push("", 'Reply with ONE code block and nothing else: one JSON object per line, one line per book. Keys: "i" the number; "k" one of "textbook","monograph","notes","collection"; "d" depth 0 to 10, where 10 is a leading graduate textbook and 5 a light first-year text; "c" 0 to 10: for a book meant as a core book, how central its subject is to that field (a subject every university programme teaches as a full course is 7 or more, even if it is only one branch; one narrow topic, one device or one species is 3 or less); for a replacement, how much of the replaced book\'s subject it covers; for a stand-in from a neighbouring subject, how near and how useful that subject is to a reader of the replaced book; "o" for a replacement or a stand-in only: the depth 0 to 10 of the book it replaces, on the same scale; "w" the year the authors last wrote or revised this text themselves (search for it: many LibreTexts books are old course notes, and the year above is only the last update of the site), a corrected printing or a corrected file of an old edition is not a revision: give the year of that edition, 0 if you cannot find it; "r" the reason in one short simple Arabic sentence. Be strict. Nothing about copyright or licences.');
@@ -205,10 +210,10 @@ function carry(store, groups, mode) {
   }
   return out;
 }
-async function go(mode, lines) {
+async function go(mode, lines, other) {
   if (running) return;
-  const groups = mode === "alt"
-    ? numbered((lines || S.swaps).split("\n").map(splitNum).filter((o) => o.x)).map(({ n, x }) => ({ n, id: "swap" + C.norm(x).replace(/ /g, "").slice(0, 30), ar: x, en: `a free replacement for the book "${x}": same subject, same scope, same depth or deeper`, need: 1, swap: x, fails: [], from: n && entries().some((e) => e.n === n) ? "list" : "" }))
+  const groups = other ? [other] : mode === "alt"
+    ? numbered((lines || S.swaps).split("\n").map(splitNum).filter((o) => o.x)).map(({ n, x }) => ({ n, id: "swap" + C.norm(x).replace(/ /g, "").slice(0, 30), ar: x, en: "", need: 1, swap: x, fails: [], from: n && entries().some((e) => e.n === n) ? "list" : "" }))
     : SCIENCES.filter((s) => S.sci.includes(s.id)).map((s) => ({ ...s, need: S.per, fails: [] }));
   showWork(true);
   if (!groups.length) return say(mode === "alt" ? "اكتب كتاب واحد على الأقل." : "اختر علم واحد على الأقل.");
@@ -217,20 +222,22 @@ async function go(mode, lines) {
   runMode = mode;
   S.next = C.lastNumber(S.list) + 1; $("next").value = S.next;
   const store = R(), kept = carry(store, groups, mode); store.copied = false; // a new run starts clean; what he copied is in his list text already
-  store.run = { t: Date.now(), groups: groups.map((g) => ({ id: g.id, ar: g.ar, need: g.need, n: g.n || null, swap: g.swap || null, from: g.from || "" })).concat(kept), asked: 0, proposed: 0 };
+  store.run = { t: Date.now(), groups: groups.map((g) => ({ id: g.id, ar: g.ar, need: g.need, n: g.n || null, swap: g.swap || null, from: g.from || "", was: g.was || "" })).concat(kept), asked: 0, proposed: 0 };
   save(); paint(); lock(); setBar(0.02);
   try {
+    await classify(); if (stopped) throw new Error("stop");
+    for (const g of groups) if (g.swap) g.sci = fieldOf(g.n);
     say("أجمع الكتب المفتوحة من الفهارس العلمية");
     if (mode === "alt") {   // first the book itself: it may be free as it is
       for (const g of groups) {
-        if (stopped) break; const [t, by] = g.swap.split(/\s+[—–]\s+/), a = (by || "").split(/\s*[,،]\s*/).filter(Boolean); if (S.sought[g.n] || !a.length || (S.src[g.n] || {}).files || (S.src[g.n] || {}).web) continue;
+        if (stopped) break; if (!g.swap) continue; const [t, by] = g.swap.split(/\s+[—–]\s+/), a = (by || "").split(/\s*[,،]\s*/).filter(Boolean); if (S.sought[g.n] || !a.length || (S.src[g.n] || {}).files || (S.src[g.n] || {}).web) continue;
         say(`أدوّر ملف الكتاب نفسه: ${g.ar}`); const b = { s: g.id, t, a, e: "", gy: null, p: "", u: (S.src[g.n] || {}).page || "", d: "", lv: "", ar: "", x: "", own: true };
         let r; try { r = await Promise.race([halted.then(() => null), C.checkBook(b, { get, json, openPdf }, { minYear: 1900, minPages: 100, list: "" })]); } catch (e) { r = null; } if (!r) continue;
         if (r.state === "ok" && !r.f.unread) { Object.assign(b, r); store.books.push(b); save(); paint(); }
       }
     }
     const cands = {}; await Promise.all(groups.map(async (g) => { cands[g.id] = g.swap ? await shelfFor(g.swap) : await candidates(g); }));
-    const size = Math.max(1, S.batch || 3), batches = []; for (let i = 0; i < groups.length; i += size) batches.push(groups.slice(i, i + size));
+    const size = mode === "alt" ? 1 : 3, batches = []; for (let i = 0; i < groups.length; i += size) batches.push(groups.slice(i, i + size));
     let step = 0; const extra = mode === "alt" ? NEAR : 1, all = ROUNDS + extra, steps = batches.length * all;
     for (const batch of batches) {
       for (let round = 1; round <= all && !stopped; round++, step++) {
@@ -250,10 +257,11 @@ async function go(mode, lines) {
         const q = [...list];
         await Promise.race([halted, Promise.all([0, 1, 2, 3, 4].map(async () => { while (q.length && !stopped) {
           const b = q.shift(); let r;
-          try { r = await C.checkBook(b, { get, json, openPdf }, { minYear: S.minYear, minPages: MIN_PAGES, list: known(), paid: (x) => { const g = short.find((y) => y.id === x.s); if (!g || !g.swap) return false; const [t, by] = g.swap.split(/\s+[—–]\s+/); return C.norm(C.mainTitle(x.t)) === C.norm(C.mainTitle(t)) && (!by || C.authorIn(x.a, by)); } }); } catch (e) { r = { state: "maybe", why: "التأكد وقف: " + e.message, f: {} }; }
+          try { r = await Promise.race([sleep(240000).then(() => ({ state: "maybe", why: "موقعه طوّل وما رد", f: {} })), (async () => store.books.some((x) => x.state === "ok" && !x.off && C.norm(C.mainTitle(x.t)) === C.norm(C.mainTitle(b.t))) ? { state: "no", why: "مقترح لرقم ثاني", f: {} } : await C.checkBook(b, { get, json, openPdf }, { minYear: S.minYear, minPages: MIN_PAGES, list: known(), paid: (x) => { const g = short.find((y) => y.id === x.s); if (!g || !g.swap) return false; const [t, by] = g.swap.split(/\s+[—–]\s+/); return C.norm(C.mainTitle(x.t)) === C.norm(C.mainTitle(t)) && (!by || C.authorIn(x.a, by)); } }))()]); } catch (e) { r = { state: "maybe", why: "التأكد وقف: " + e.message, f: {} }; }
           if (stopped) return; Object.assign(b, r); if (near) b.near = true;
           if (r.state === "ok" && r.f.unread) { b.state = "hand"; b.why = "مجاني، بس موقعه ما يعطي الملف للأداة"; r = b; }   // a file the tool can't fetch would leave its number empty
           store.books.push(b); const g = short.find((x) => x.id === b.s);
+          if (g.other) b.sci = g.sci;
           if (r.state !== "ok") g.fails.push({ t: b.t, why: WHY(r) });
           if (stopped) return; left--; doing(); save(); paint();
         } }))]);
@@ -262,10 +270,10 @@ async function go(mode, lines) {
       }
       if (stopped) break;
     }
-    if (mode === "alt" && !stopped) for (const g of groups) S.sought[g.n] = { t: Date.now(), ok: pool(g.id).length > 0 };
+    if (mode === "alt" && !stopped) for (const g of groups) if (g.swap) S.sought[g.n] = { t: Date.now(), ok: pool(g.id).length > 0 };
     const n = groups.reduce((a, g) => a + Math.min(g.need, pool(g.id).length), 0), want = groups.reduce((a, g) => a + g.need, 0);
     say(stopped ? "وقفت. اللي تأكدت منه تحت." : n >= want ? `خلصت: ${n} كتاب مجاني متأكد منها.` : mode === "alt" ? `خلصت: ${n} من ${want} لها كتاب. الباقي ما لقيت له بديل بعمقه، ورقمه ياخذه أول كتاب جديد تعتمده.` : `خلصت: لقيت ${n} من ${want}. الباقي ما لقيت له كتاب مجاني يجتاز التأكد.`);
-  } catch (e) { say("وقف الشغل: " + e.message + ". ابدأ البحث مرة ثانية."); }
+  } catch (e) { if (!stopped) say("وقف الشغل: " + e.message + ". ابدأ البحث مرة ثانية."); }
   running = false; postMessage({ bf: "stop" }, location.origin); setBar(null);
   store.run.end = Date.now(); runMode = null; save(); paint(); lock(); if (S.tab !== "new" && S.tab !== "alt") paintFiles(); share().catch(() => {});
 }
@@ -292,7 +300,7 @@ function card(b, n) {
   else d.append(el("div", "facts " + (b.state === "no" ? "bad" : "warn"), b.why));
   if (b.state === "ok" && (b.own || b.near || (b.j && b.j.o))) d.append(el("div", "facts ok", b.own ? "هذا الكتاب نفسه، وله ملف مجاني كامل." : b.near ? "موضوع قريب، لأن نفس الموضوع ما له كتاب مجاني بعمقه." : "نفس الموضوع."));
   if (b.state === "ok" && b.j) d.append(el("div", "facts", `العمق ${b.j.d} من 10${b.j.o ? `، والأصلي ${b.j.o}` : ""}. ${b.j.r}`));
-  if (n && !b.no && b.state === "ok" && !String(b.s).startsWith("swap") && oldName(n)) d.append(el("div", "facts warn", `ياخذ رقم ${n} بدل «${oldName(n)}» اللي ما انلقى له ملف ولا بديل.`));
+  if (n && !b.no && b.state === "ok" && !String(b.s).startsWith("swap") && oldName(n)) d.append(el("div", "facts warn", `ياخذ رقم ${n} بدل «${oldName(n)}».`));
   const r = el("div", "row");
   const a = (u, t) => { if (!u || !/^https?:/.test(u)) return; const x = el("a", "", t); x.href = u; x.target = "_blank"; x.rel = "noopener noreferrer"; r.append(x); };
   a(f.page || (b.state !== "ok" ? b.u : ""), "صفحة الكتاب"); if (b.state !== "maybe") a(f.pdf, "ملف PDF");   // an unconfirmed copy is not linked
@@ -322,7 +330,9 @@ function paint() {
   $("copy").disabled = searching() || (!fresh1 && !(S.aside || []).length);
 }
 function paintLink() { $("linkPanel").classList.toggle("hide", !!link); $("allowPanel").classList.toggle("hide", !link || !!S.allow2); lock(); if (link && vnum(link) < vnum(NEED_CORE)) say("حدّث الصفحة عشان تجي نسخة الوصلة الجديدة."); }
-function paintList() { const n = C.lastNumber(S.list); $("listInfo").textContent = S.list ? `(آخر رقم ${n})` : "(فاضية)"; }
+function paintList() { const by = new Map(); for (const e of new Map(entries().map((x) => [x.n, x])).values()) { const k = fieldOf(e.n) || "?"; by.set(k, [...(by.get(k) || []), e]); }
+  $("fields").replaceChildren(...[...SCIENCES.map((x) => [x.id, x.ar]), ["other", "علوم ثانية"], ["?", "تتصنف مع أول بحث"]].filter(([k]) => by.has(k)).map(([k, ar]) => { const d = el("div", "book"); d.append(el("b", "", `${ar} (${by.get(k).length}): `), el("span", "en", by.get(k).map((e) => `${e.n}. ${e.t}`).join("; "))); return d; }));
+  const n = C.lastNumber(S.list); $("listInfo").textContent = S.list ? `(آخر رقم ${n})` : "(فاضية)"; }
 
 // ---------------------------------------------------------------- copy --
 const esc = (t) => String(t || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -366,7 +376,7 @@ function paintAside() {
 /** His one press: the books on the screen take their numbers for good and join the line, and their files start coming. */
 async function take(only) {
   if (searching()) return; const w = build((b) => !b.no && (!only || only(b))), o = w.used; if (!o.length) return;
-  for (const { n } of o) { delete S.sought[n]; delete S.mark[n]; }
+  for (const { b, n } of o) { delete S.sought[n]; delete S.mark[n]; if (SCIENCES.some((x) => x.id === b.s)) S.fields[n] = b.s; else if (b.sci) S.fields[n] = b.sci; }
   intoList(o); S.aside = [...(S.aside || []), { html: w.html, text: w.text, n: o.map((x) => x.n) }]; S.auto = true; save(); paint(); paintAside();
   $("copied").textContent = `اعتمدت ${o.length}: ${o.map((x) => x.n).join("، ")}. ملفاتها تنزل لحالها بالدور، وتشوفها في «الملفات».`;
   await share(); await refill();
@@ -388,7 +398,6 @@ chips();
 $("all").onclick = () => { S.sci = SCIENCES.map((s) => s.id); save(); chips(); };
 $("none").onclick = () => { S.sci = []; save(); chips(); };
 for (const [id, k] of [["per", "per"], ["minYear", "minYear"], ["next", "next"]]) { $(id).value = S[k] || ""; $(id).oninput = () => { S[k] = +$(id).value || S[k]; save(); if (k === "next") paint(); }; }
-$("batch").value = String(S.batch); $("batch").onchange = () => { S.batch = +$("batch").value; save(); };
 $("swaps").value = S.swaps; $("swaps").oninput = () => { S.swaps = $("swaps").value; save(); };
 $("joins").value = S.joins; $("joins").oninput = () => { S.joins = $("joins").value; save(); };
 $("list").value = S.list; $("list").oninput = () => { S.list = $("list").value; S.next = C.lastNumber(S.list) + 1; $("next").value = S.next; save(); paintList(); paint(); };
@@ -404,7 +413,7 @@ if (S.doc) { $("doc").href = S.doc; $("doc").classList.remove("hide"); }
 const tab = (t) => { S.tab = t; save(); for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-selected", String(b.dataset.tab === t)); for (const p of document.querySelectorAll("[data-pane]")) p.classList.toggle("hide", p.dataset.pane !== t); if (t === "files") paintFiles(); $("copied").textContent = ""; if (!running) say(""); paint(); };
 for (const b of document.querySelectorAll("[data-tab]")) b.onclick = () => tab(b.dataset.tab);
 const start = async (m) => {
-  if (m === "new") { const a = await account(), l = a.st === "ok" ? lack(a).filter((r) => !S.sought[r.n]) : []; if (l.length > LIMIT) { await go("alt", linesOf(l)); if (stopped) return; tab("new"); } }
+  if (m === "new") { const a = await account(), l = a.st === "ok" ? lack(a).filter((r) => !S.sought[r.n]) : []; if (l.length > limitOf(a)) { await go("alt", linesOf(l)); if (stopped) return; tab("new"); } }
   return go(m);
 };
 $("goNew").onclick = () => start("new"); $("goAlt").onclick = () => start("alt");
@@ -431,7 +440,7 @@ async function account() {
 let shared = "";
 async function share(a) {
   a = a || await account(); if (a.st !== "ok" || !holder) return;
-  const o = { auto: S.auto, limit: LIMIT, rows: a.rows.map((r) => ({ n: r.n, t: r.t, st: r.st, why: r.prop ? "له بديل ينتظر موافقتك في باحث الكتب" : r.why, next: r.next, mine: r.mine, page: r.page })) }, t = JSON.stringify(o); if (t === shared) return;
+  const o = { auto: S.auto, limit: limitOf(a), rows: a.rows.map((r) => ({ n: r.n, t: r.t, st: r.st, why: r.prop ? "له بديل ينتظر موافقتك في باحث الكتب" : r.why, next: r.next, mine: r.mine, page: r.page })) }, t = JSON.stringify(o); if (t === shared) return;
   await F.hand({ v: 2, at: Date.now(), ...o }); shared = t;
 }
 // one finder page does the work by itself; a second one open leaves it alone. The factory's page sees this lock and knows the finder is open.
@@ -459,8 +468,8 @@ async function paintFiles() {
   $("dir").classList.toggle("hide", st !== "ask");
   const L = (k) => a.rows.filter((r) => r.st === k), ready = L("ready"), fin = L("done"), work = L("work"), miss = L("miss"), next = miss.filter((r) => r.next), need = miss.filter((r) => !r.next);
   $("count").textContent = st !== "ok" ? "" : `${fin.length} من ${a.rows.length} تلخصت، و${ready.length} جاهزة تنتظر المصنع، و${next.length} تنزل لحالها بالدور، و${need.length + work.length} تحتاج منك شي.`;
-  $("gapSaid").textContent = st !== "ok" ? "" : !gaps.length ? `ما فيه أرقام معلقة. الحد ${LIMIT}.` : `أرقام بدون كتاب: ${gaps.length}، والحد ${LIMIT}. ${gaps.filter((r) => r.prop).length} منها لها بديل ينتظر موافقتك.` + (gaps.length > LIMIT ? " الكتب الجديدة تنتظر لين تنزل تحت الحد." : "");
-  $("gapSaid").className = gaps.length > LIMIT ? "warn" : "muted"; $("goGaps").classList.toggle("hide", !gaps.some((r) => !r.prop)); $("goGaps").disabled = running || !link || !S.allow2; $("seeGaps").classList.toggle("hide", !gaps.some((r) => r.prop));
+  $("gapSaid").textContent = st !== "ok" ? "" : !gaps.length ? `ما فيه أرقام معلقة. الحد 3 من كل 10.` : `أرقام بدون كتاب: ${gaps.length}. الحد 3 من كل 10، يعني ${limitOf(a)} الحين. ${gaps.filter((r) => r.prop).length} منها لها بديل ينتظر موافقتك.` + (gaps.length > limitOf(a) ? " الكتب الجديدة تنتظر لين تنزل تحت الحد." : "");
+  $("gapSaid").className = gaps.length > limitOf(a) ? "warn" : "muted"; $("goGaps").classList.toggle("hide", !gaps.some((r) => !r.prop)); $("goGaps").disabled = running || !link || !S.allow2; $("seeGaps").classList.toggle("hide", !gaps.some((r) => r.prop));
   $("laterN").textContent = `(${later.length})`; box("laterBox", later.length);
   $("goFiles").textContent = S.auto && !running ? "وقّف الجمع" : "اجمع الكتب"; $("autoSaid").textContent = S.auto && !running ? `الجمع شغال: كل ما بقى ${LOW} ينتظرون المصنع أنزّل غيرهم، لين ${AHEAD}. خل هالصفحة مفتوحة.` : "";
   const row = (r) => { const d = el("div", "book"), w = el("div", "row"); d.append(el("b", "", r.n + ". "), el("b", "en", r.t)); if (r.why) d.append(el("div", "facts " + (r.next ? "" : r.tried ? "bad" : "warn"), r.why)); else if (r.file) d.append(el("div", "facts", [r.pages && r.pages + " صفحة", mb(r.file.size)].filter(Boolean).join("، ")));
@@ -468,7 +477,7 @@ async function paintFiles() {
     if (r.hold) { const x = el("button", "", "أبيه كذا، نزّله"); x.disabled = running || !link || !S.allow2; x.onclick = () => collect({ only: [r.n], force: true }); w.append(x); }
     if (r.st === "work") { const x = el("button", "", "تمام كذا، انقله للكتب"); x.disabled = running; x.onclick = async () => { x.disabled = true; try { await F.accept(await F.where(true, true), r.file); S.lib[r.n] = { ...(S.lib[r.n] || {}), st: "ready", why: "" }; save(); } catch (e) { say("ما انتقل: " + e.message); } paintFiles(); }; w.append(x); }
     if (r.prop) d.append(el("div", "facts ok", "له بديل ينتظر موافقتك في «لستة كتب»."));
-    if ((r.st === "miss" && !r.next) || r.st === "later") { const y = el("button", "", "خلصته"), z = el("button", "", r.st === "later" ? "رجّعه" : "أجّله"); y.onclick = () => { S.mark[r.n] = "done"; save(); paintFiles().then(share); }; z.onclick = () => { if (r.st === "later") delete S.mark[r.n]; else S.mark[r.n] = "later"; save(); paintFiles().then(share); }; w.append(y, z); }
+    if ((r.st === "miss" && !r.next) || r.st === "later") { const y = el("button", "", "خلصته"), z = el("button", "", r.st === "later" ? "رجّعه" : "أجّله"); y.onclick = () => { S.mark[r.n] = "done"; save(); paintFiles().then(share); }; z.onclick = () => { if (r.st === "later") delete S.mark[r.n]; else S.mark[r.n] = "later"; save(); paintFiles().then(share); }; w.append(y, z); if (!r.prop) { const o = el("button", "", "هات بداله كتاب بموضوع ثاني"); o.disabled = running || !link || !S.allow2; o.onclick = () => another(r); w.append(o); } }
     if (w.childNodes.length) d.append(w); return d; };
   $("laterL").replaceChildren(...later.map(row));
   $("missN").textContent = `(${need.length})`; $("missL").replaceChildren(...need.map(row)); box("missBox", need.length);
@@ -523,9 +532,16 @@ async function collect({ only, force, retry, quiet } = {}) {
 }
 $("goFiles").onclick = () => { if (S.auto && !running) { S.auto = false; save(); say(""); share().catch(() => {}); return paintFiles(); } S.auto = true; save(); collect({ retry: true }); };
 let autoAt = 0;   // when the page may look for missing replacements by itself again; «وقّف» holds it until he asks
+/** His limit: of the numbers still to be done, 3 of every 10 may be without a book. */
+const limitOf = (a) => Math.max(3, Math.floor(SHARE * a.rows.filter((r) => r.st !== "done" && r.st !== "later").length));
 const lack = (a) => a.rows.filter((r) => r.gap && !r.prop);
 const linesOf = (l) => l.map((r) => `${r.n}. ${r.t}${r.a.length ? " — " + r.a.join(", ") : ""}`).join("\n");
 $("goGaps").onclick = async () => { const l = lack(await account()); for (const r of l) delete S.sought[r.n]; if (!l.length) return; tab("alt"); go("alt", linesOf(l)); };
+/** A number whose book he dropped: one new book from the field he has the least of, under the same number. */
+async function another(r) {
+  const count = (id) => mineIn(id).length, l = SCIENCES.filter((x) => S.sci.includes(x.id) && !START_OFF.includes(x.id)).sort((x, y) => count(x.id) - count(y.id) || Math.random() - 0.5), x = l[0]; if (!x) return;
+  tab("alt"); await go("alt", null, { ...x, id: "other" + r.n, sci: x.id, other: true, ar: `${x.ar}، بدل «${r.t}»`, n: r.n, need: 1, fails: [], was: r.t });
+}
 $("seeGaps").onclick = () => tab("alt");
 /** While the page is open it looks every few minutes whether the factory has worked through what it had. */
 async function refill() {

@@ -7,7 +7,7 @@
 // It never runs in the factory's Gemini tabs or his own, and shares no storage with the factory.
 var bookFinderCore = function (GM) {
   "use strict";
-  const V = "1.6";
+  const V = "1.7";
   const GEMINI = "https://gemini.google.com/app#bsum-check-bookfinder";   // "bsum-check" keeps the factory's tool from taking this tab for its books
   const jget = (k) => { try { return JSON.parse(GM.get(k, "null")); } catch (e) { return null; } };
   const jset = (k, v) => GM.set(k, JSON.stringify(v));
@@ -17,6 +17,7 @@ var bookFinderCore = function (GM) {
     const say = (m, move) => window.postMessage(Object.assign({ bf: "x" }, m), location.origin, move || []);
     const hello = () => say({ bf: "hello", v: V, loader: GM.LOADER });
     let tab = null;
+    const shut = () => { try { if (tab && !tab.closed) tab.close(); } catch (x) { /* it closes itself */ } tab = null; };
     const alive = () => Date.now() - (+GM.get("beat", 0) || 0) < 15000;
     window.addEventListener("message", (e) => {
       const d = e.data;
@@ -43,10 +44,10 @@ var bookFinderCore = function (GM) {
       if (d.bf === "ask") {
         GM.del("reply"); GM.del("note"); GM.del("bye");
         jset("job", { id: d.id, text: d.text, t: Date.now() });
-        if (!alive()) tab = GM.open(GEMINI, { active: false, insert: true, setParent: true });
+        if (!alive()) { shut(); tab = GM.open(GEMINI, { active: false, insert: true, setParent: true }); }   // the last one went to sleep: it doesn't stay beside the new one
         return;
       }
-      if (d.bf === "stop") { GM.del("job"); GM.set("bye", Date.now()); setTimeout(() => { try { if (tab && !tab.closed) tab.close(); } catch (x) { /* it closes itself */ } tab = null; }, 1500); }
+      if (d.bf === "stop") { GM.del("job"); GM.set("bye", Date.now()); setTimeout(shut, 1500); }
     });
     GM.on("reply", (k, o, v) => { if (v) { const r = jget("reply"); if (r) say({ bf: "reply", id: r.id, text: r.text, err: r.err, until: r.until, model: r.model }); } });
     GM.on("dbg", (k, o, v) => { if (v) say({ bf: "dbg", text: String(v) }); });

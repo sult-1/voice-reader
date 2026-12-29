@@ -43,7 +43,7 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
 <body>
 <div id="fail" class="panel bad hide" style="margin:12px"></div>
 <div class="top">
-  <h1>باحث الكتب <small id="ver">نسخة 5.0</small></h1>
+  <h1>باحث الكتب <small id="ver">نسخة 5.1</small></h1>
   <a href="../summarizer/">← مصنع الكتب</a>
 </div>
 <div class="wrap">
@@ -85,7 +85,7 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
     <h2>لستة كتب، والأداة تجيب كل واحد أو بديله</h2>
     <div class="muted">كل كتاب في سطر مع مؤلفه، مجاني أو بفلوس. اللي بدون رقم ياخذ الرقم الجاي. لكل كتاب: أدوّر ملفه، وإذا ما انلقى أدوّر بديل مجاني بنفس العمق أو أعلى، وإذا ما فيه آخذ موضوع قريب منه، وبعدها أروح للي بعده. ما يتبدل شي إلا لما تعتمده.</div>
     <textarea dir="ltr" id="swaps" placeholder="50 Janeway's Immunobiology — Kenneth Murphy"></textarea>
-    <div class="row"><label>كم كتاب في كل محادثة <select id="batch"><option>2</option><option>3</option><option>5</option><option>10</option></select></label><button class="primary" id="goAlt">دوّرها</button></div>
+    <div class="row"><button class="primary" id="goAlt">دوّرها</button></div>
   </section>
 
   <section class="panel hide" data-pane="files">
@@ -112,6 +112,7 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
     <h2>لستتك <span class="muted" id="listInfo"></span></h2>
     <div class="muted">عشان ما أقترح كتاب عندك. إذا غيّرت المستند، انسخه كله والصقه هنا.</div>
     <textarea dir="ltr" id="list" style="min-height:300px"></textarea>
+    <details><summary>كتبك حسب المجال</summary><div class="muted">جيميناي ما يستلم إلا كتبك اللي في المجال اللي ندوّر فيه.</div><div id="fields"></div></details>
     <h2 style="margin-top:14px">أضف كتب بدون رقم</h2>
     <div class="muted">كل كتاب في سطر، وياخذ الرقم اللي بعد آخر رقم في لستتك.</div>
     <textarea dir="ltr" id="adds"></textarea>
@@ -138,6 +139,6 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
 window.bfFail=function(e){if(window.bfOK)return;var b=document.getElementById('fail');b.classList.remove('hide');b.textContent='الصفحة ما اشتغلت: '+(e&&e.message||e)+'. حدّث الصفحة، وإذا تكرر صوّر هالسطر.'};
 addEventListener('error',function(e){bfFail(e.error||e.message)});addEventListener('unhandledrejection',function(e){bfFail(e.reason)});
 </script>
-<script type="module">import("./app.js?v=56").catch(bfFail)</script>
+<script type="module">import("./app.js?v=57").catch(bfFail)</script>
 </body>
 </html>
