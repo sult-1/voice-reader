@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=6.1";
-import * as S from "./sources.js?v=6.1";
+import * as C from "./calc.js?v=6.2";
+import * as S from "./sources.js?v=6.2";
 
-const VERSION = "6.1", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "6.2", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -111,7 +111,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=6.1")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=6.2")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -468,7 +468,7 @@ function paintMarket() {
     m.append(el("div", { className: "mk" + (r && !snapNow() && isStale("market", r.t) ? " stale" : "") }, el("div", { className: "lab", textContent: name }),
       el("b", { textContent: r ? n2(r.p) + (s === "^TNX" ? "%" : "") : "—" }), " ", el("span", { className: tone(s === "^VIX" || s === "^TNX" || s === "DX-Y.NYB" ? -ch : ch), textContent: pct(ch) })));
   }
-  $("marketAt").textContent = snapNow() ? `آخر أسعار محفوظة (${nyDay(Math.max(...Object.values(mkt.rows).map((r) => r.t || 0)))})` : mkt.at ? "جبتها " + ago(mkt.at) : "";
+  $("marketAt").textContent = snapNow() ? (() => { const ts = Object.values(mkt.rows).map((r) => r.t || 0).filter(Boolean), d1 = nyDay(Math.min(...ts)), d2 = nyDay(Math.max(...ts)); return `آخر أسعار محفوظة (${d1 === d2 ? d1 : d1 + " إلى " + d2}، كل رقم بوقته)`; })() : mkt.at ? "جبتها " + ago(mkt.at) : "";
 }
 function paintFails() {
   const f = $("fails"); f.replaceChildren();
