@@ -11,20 +11,20 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229a";
-import { marked } from "./vendor/marked.esm.js?v=20261229a";
-import * as core from "./core.js?v=20261229a";
-import { readBook } from "./pdftext.js?v=20261229a";
-import { findFigures } from "./figures.js?v=20261229a";
-import { buildPdf } from "./pdfbuild.js?v=20261229a";
-import { svgToPng } from "./mathsvg.js?v=20261229a";
-import * as tts from "./tts.js?v=20261229a";
-import * as web from "./drivesend.js?v=20261229a";
-import { paintChain } from "./chain.js?v=20261229a";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229a";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229b";
+import { marked } from "./vendor/marked.esm.js?v=20261229b";
+import * as core from "./core.js?v=20261229b";
+import { readBook } from "./pdftext.js?v=20261229b";
+import { findFigures } from "./figures.js?v=20261229b";
+import { buildPdf } from "./pdfbuild.js?v=20261229b";
+import { svgToPng } from "./mathsvg.js?v=20261229b";
+import * as tts from "./tts.js?v=20261229b";
+import * as web from "./drivesend.js?v=20261229b";
+import { paintChain } from "./chain.js?v=20261229b";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229b";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229a";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229b";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -863,7 +863,8 @@ $("driveLink").onclick = () => { linkAsked = true; window.open("../drive/drive.u
 let linkAsked = false;
 document.addEventListener("visibilitychange", () => {   // back from installing: the page has to load again to meet the helper
   if (document.hidden || !linkAsked || web.linked()) return;
-  linkAsked = false; if (!audioBusy && !tts.stats.doing.size && !pendingUpd) location.reload(); else driveNote("ركبتها؟ حدّث هالصفحة لما يخلص اللي شغال عليه الحين.");
+  linkAsked = false; if (selfUpd) return; selfUpd = "link"; poke();
+  driveNote("أحدّث الصفحة عشان أشوف الوصلة، والصوت يكمل من نفس الجملة."); calm(3000).then(() => location.reload());
 });
 $("driveIdSave").onclick = async () => { const id = folderId($("driveId").value); if (!id) return driveNote("هذا مو رابط مجلد في الدرايف.", true); await kv("driveFolder", id); driveNote(""); await paintDrive(); syncDrive(); };
 $("driveTry").onclick = () => { driveErr = null; paintDrive(); syncDrive(); };
@@ -1223,6 +1224,8 @@ let lastInput = 0;
 for (const ev of ["pointerdown", "keydown", "wheel"]) addEventListener(ev, () => { lastInput = Date.now(); }, true);
 const updRec = () => { try { return JSON.parse(localStorage.getItem(UPD_KEY) || "null"); } catch (e) { return null; } };
 function updNote(t) { const n = $("updNote"); if (!n) return; n.textContent = t || ""; n.classList.toggle("hide", !t); }
+/** Until nothing is half done (the audio has stopped at a sentence, no file is being written) and he hasn't touched the page for a while. */
+async function calm(quiet) { for (;;) { await sleep(2000); if (!(audioBusy || tts.stats.doing.size || pendingUpd || Date.now() - lastInput < quiet)) return; } }
 async function lookMyVersion() {
   if (selfUpd) return;
   let v = UPD_TEST;
@@ -1236,10 +1239,7 @@ async function lookMyVersion() {
   }
   selfUpd = v; poke();
   updNote(`فيه نسخة جديدة للمصنع (${v}): أحدّث الصفحة أول ما يخلص اللي شغال عليه الحين، والصوت يكمل من نفس الجملة.`);
-  for (;;) {
-    await sleep(2000);
-    if (!(audioBusy || tts.stats.doing.size || pendingUpd || Date.now() - lastInput < 60000)) break;
-  }
+  await calm(60000);
   if (root && !TEST) {
     try { if ((await root.queryPermission({ mode: "readwrite" })) !== "granted") { localStorage.setItem(NOAUTO_KEY, "1"); selfUpd = null; poke(); return updNote(`فيه نسخة جديدة للمصنع (${v}): حدّث هالصفحة بنفسك لما يناسبك.`); } } catch (e) { /* ask nothing now */ }
   }
