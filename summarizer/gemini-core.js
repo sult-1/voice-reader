@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.7.7";   // 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
+  const VERSION = "3.7.8";   // 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -56,6 +56,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (worker) worker.postMessage([id, ms || 0]);
     return id;
   }
+  const seenFrames = { own: 0, late: 0 };
   // 3.7.6 (Dec 29): Gemini opens a chat and its menus on animation frames, and Chrome gives none to a tab nobody
   // looks at: a new chat hung («اضغط محادثة جديدة») till the tab was shown. Here frames come from the timers above too.
   if (location.hostname === "gemini.google.com") try {
@@ -63,11 +64,11 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     const raf = W.requestAnimationFrame.bind(W), caf = W.cancelAnimationFrame.bind(W), open = new Map(); let fid = 1e9;
     W.requestAnimationFrame = (cb) => {
       const id = ++fid, run = W.Zone && W.Zone.current && W.Zone.current.wrap ? W.Zone.current.wrap(cb, "bsum") : cb;
-      const go = (t) => { const o = open.get(id); if (!o) return; open.delete(id); caf(o.n); run(t); };
+      const go = (t) => { const o = open.get(id); if (!o) return; o.slow ? seenFrames.late++ : seenFrames.own++; open.delete(id); caf(o.n); run(t); };
       open.set(id, { n: raf(go), at: Date.now(), go }); return id;
     };
     W.cancelAnimationFrame = (id) => { const o = open.get(id); if (o) { caf(o.n); open.delete(id); } else caf(id); };
-    const late = () => { const now = Date.now(); for (const o of [...open.values()]) if (now - o.at > 120) try { o.go(W.performance.now()); } catch (e) { console.error(e); } setTimeout(late, 60); };
+    const late = () => { const now = Date.now(); for (const o of [...open.values()]) if (now - o.at > 120) try { o.slow = true; o.go(W.performance.now()); } catch (e) { console.error(e); } setTimeout(late, 60); };
     NATIVE_T(late, 0);
   } catch (e) { /* the tab works when it is shown */ }
   /** Run every wait whose time has come (a pulse from the factory page calls this). */
@@ -897,6 +898,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     return attachedCount(names);
   }
   /** "ok", "none" (no way worked) or "wrong" (the box holds the wrong number of files). */
+  let attachSaid = [];
   async function attachFiles(files) {
     const names = files.map((f) => f.name), n = files.length;
     const dt = () => { const d = new DataTransfer(); for (const f of files) d.items.add(new File([f.text], f.name, { type: "text/plain" })); return d; };
@@ -926,14 +928,17 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       },
       () => { ed.focus(); ed.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt() })); return true; },
     ];
+    seenFrames.own = seenFrames.late = 0; attachSaid = [];
     for (const way of ways) {
       const size = boxSize();
       try { if (!(await way())) continue; } catch (e) { continue; }
       let moved = false;
       for (const w = waiter(10000, 3); !w.over && !moved;) { await w.nap(1000); moved = attachedCount(names) > 0 || boxSize() > size + 2 || uploading(); }
+      attachSaid.push(`${ways.indexOf(way) + 1}${moved ? "+" : "-"} ${size}>${boxSize()}`);
       if (!moved) continue;   // this way did nothing: try the next one
       // this way worked: never add files on top of it
       const c = await settle(names, n, 180000);
+      attachSaid.push(`c${c} up${uploading() ? 1 : 0} box${boxSize()} ${document.visibilityState[0]}${document.hasFocus() ? "f" : ""} fr${seenFrames.own}/${seenFrames.late} «${((composer() || {}).innerText || "").replace(/\s+/g, " ").slice(-60)}»`);
       return c === n || (c === 0 && boxSize() > size + 2) ? "ok" : "wrong";   // 0: the files are there but we can't count them
     }
     return "none";
@@ -1413,7 +1418,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       note("أرفقت " + files.length + " ملفات. أبدأ بالجزء " + st.k);
     }
     else if (st.attachTries < 4) {
-      note("الملف ما انرفع صح، أرفعه من جديد بنفسي");
+      note("الملف ما انرفع صح، أرفعه من جديد بنفسي [" + attachSaid.join("; ") + "]");
       save(st); return attachOnce(true);
     } else return attachLater(st);
     save(st);
@@ -1422,7 +1427,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   function attachLater(s) {
     s.attachTries = 0;
     Object.assign(s, { state: "retry", until: Date.now() + 2 * 60000, phase: "send", started: false });
-    note("ما انرفع الملف هالمرة. أعيد أرفعه بنفسي بعد دقيقتين.");
+    note("ما انرفع الملف هالمرة. أعيد أرفعه بنفسي بعد دقيقتين. [" + attachSaid.join("; ") + "]");
     return save(s);
   }
 
