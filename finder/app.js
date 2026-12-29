@@ -622,4 +622,4 @@ for (const d of document.querySelectorAll("details[id]")) fold(d, d.id, d.id ===
 window.bfOK = true;
 for (let i = 0; i < 12 && !link; i++) { postMessage({ bf: "ping" }, location.origin); await sleep(i < 4 ? 250 : 700); }
 paintLink(); refill().catch(() => {});
-if (/[?&]test\b/.test(location.search)) window.__bf = { refill, sweep, share, take, chosen, paint, S, C, J, F, account, collect, findSource, books, reader, get, json, openPdf, candidates, prompt, parse, judge, go, build, putAside, intoList, SCIENCES };
+if (/[?&]test\b/.test(location.search)) window.__bf = { refill, sweep, share, take, chosen, paint, S, C, J, F, account, collect, findSource, books, reader, get, json, openPdf, candidates, prompt, parse, judge, go, build, recheck, intoList, SCIENCES };
