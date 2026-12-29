@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.7.2";   // 3.7.2: finds the new-chat button in a narrow window
+  const VERSION = "3.7.3";   // 3.7.3: an empty chat with no «New chat» button is used as it is
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -275,7 +275,16 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   /** Open a new, empty chat with Gemini's button. `force` clicks even on an empty chat (to clear the input box). */
   async function newChat(force) {
     if (!force && freshChat() && editor() && (!wantTemp() || tempState())) return true;
-    const b = newChatButton();
+    // 3.7.3 (Dec 29): in a narrow window an empty chat has no «New chat» button at all. An empty chat is
+    // already new: it only needs temporary mode on. With no button in a used chat, the side menu holds one.
+    const empty = () => freshChat() && editor() && !(editor().innerText || "").trim();
+    if (!force && empty() && (!wantTemp() || await tempOn())) return true;
+    let b = newChatButton();
+    if (!b && empty()) return !wantTemp() || await tempOn();
+    if (!b) {
+      const menu = $$("button").find((x) => shown(x) && outsideChat(x) && (/main menu|expand menu|القائمة الرئيسية|توسيع القائمة/i.test(label(x)) || iconOf(x) === "menu"));
+      if (menu) { menu.click(); await sleep(1200); b = newChatButton(); }
+    }
     if (!b) return false;
     b.click();
     for (const w = waiter(15000); !w.over;) {
