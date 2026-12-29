@@ -7,7 +7,7 @@
 // It deletes nothing, reads no other file, and never runs in a Drive tab he opened himself.
 var factoryDriveCore = function (GM) {
   "use strict";
-  const V = "1.0", SLOTS = 3;
+  const V = "1.1", SLOTS = 3;
   const jget = (k) => { try { return JSON.parse(GM.get(k, "null")); } catch (e) { return null; } };
   const jset = (k, v) => GM.set(k, JSON.stringify(v));
   const HOME = location.hostname !== "drive.google.com";
@@ -81,7 +81,7 @@ var factoryDriveCore = function (GM) {
   let lastJob = Date.now();
 
   /** The upload line Drive shows for a file, and what it says. */
-  const lineOf = (name, old) => $$("[role=group][aria-label]").filter((g) => !old.has(g) && (g.getAttribute("aria-label") || "").endsWith(name)).pop();
+  const lineOf = (name, old) => $$("[role=group][aria-label]").find((g) => { const t = g.getAttribute("aria-label") || "", i = t.indexOf(name), after = t.slice(i + name.length).trim(); return !old.has(g) && i >= 0 && (!after || after[0] === "," || after[0] === "،"); });   // "File upload: X", or with ", Version 2" after it
   /** Drive's question when the folder already has a file of that name: two round choices, then Cancel and Upload. */
   const question = () => $$("[role=dialog],[role=alertdialog]").find((d) => shown(d) && $$('input[type=radio],[role=radio]', d).length === 2);
   async function answer(q, replace) {
