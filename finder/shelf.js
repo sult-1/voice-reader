@@ -64,8 +64,12 @@ async function put(dir, name, data) {
   try { if (data.stream) await data.stream().pipeTo(w); else { await w.write(data); await w.close(); } } catch (e) { try { await w.abort(); } catch (x) { /* closed */ } throw new Error(/quota|space/i.test(e.name + e.message) ? "ما فيه مساحة كافية" : "ما قدرت أكتب في المجلد (" + e.message + ")"); }
   const size = data.size != null ? data.size : data.byteLength, now = (await h.getFile()).size; if (now !== size) throw new Error("الملف انكتب ناقص"); return size;
 }
-/** A small text file beside the waiting books, for the factory's page. */
-export async function note(dirs, name, text) { return put(dirs.work, name, new Blob([text])); }
+/** The list for the factory's page goes into the browser's own store that both pages share, not into his folders. */
+export async function hand(o) {
+  if (TEST) return; const db = await new Promise((ok, no) => { const r = indexedDB.open("bsum"); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+  try { await new Promise((ok, no) => { const t = db.transaction("kv", "readwrite"); t.objectStore("kv").put(o, "chainList"); t.oncomplete = ok; t.onerror = () => no(t.error); }); } finally { db.close(); }
+  const w = await where(false); if (w.work) try { await w.work.removeEntry("القائمة.json"); } catch (e) { /* the old small file is gone already */ }
+}
 /** Into «الكتب», only when its number has no file there yet. */
 async function shelve(dirs, name, file) { const n = numOf(name), old = (await files(dirs.ready)).find((f) => f.n === n); if (old) throw new Error(`رقم ${n} له ملف في «${READY}» من قبل («${old.name}»)، فما لمسته`); return put(dirs.ready, name, file); }
 const gone = async (dir, name) => { try { await dir.removeEntry(name); } catch (e) { /* not there */ } };

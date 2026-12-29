@@ -11,25 +11,24 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229d";
-import { marked } from "./vendor/marked.esm.js?v=20261229d";
-import * as core from "./core.js?v=20261229d";
-import { readBook } from "./pdftext.js?v=20261229d";
-import { findFigures } from "./figures.js?v=20261229d";
-import { buildPdf } from "./pdfbuild.js?v=20261229d";
-import { svgToPng } from "./mathsvg.js?v=20261229d";
-import * as tts from "./tts.js?v=20261229d";
-import * as web from "./drivesend.js?v=20261229d";
-import { paintChain } from "./chain.js?v=20261229d";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229d";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229e";
+import { marked } from "./vendor/marked.esm.js?v=20261229e";
+import * as core from "./core.js?v=20261229e";
+import { readBook } from "./pdftext.js?v=20261229e";
+import { findFigures } from "./figures.js?v=20261229e";
+import { buildPdf } from "./pdfbuild.js?v=20261229e";
+import { svgToPng } from "./mathsvg.js?v=20261229e";
+import * as tts from "./tts.js?v=20261229e";
+import * as web from "./drivesend.js?v=20261229e";
+import { paintChain } from "./chain.js?v=20261229e";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229e";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229d";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229e";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
 let selfUpd = null;   // 3.9: the newer version the page waits to update itself to (see self-update)
-const SIDE = "تحت الشغل", LIST = "القائمة.json";   // the finder's side: books that wait, and its list of all numbers
 const IN = "الكتب", FINAL = "الكتب النهائية", WORK = "الأجزاء";
 const STATE = "الحالة.json", REPLIES = "ردود جيميناي.txt", REPORT = "تقرير.txt";
 const GEMINI = "https://gemini.google.com/app";
@@ -319,7 +318,7 @@ function chainSoon(ms) { if (!chainLate) chainLate = setTimeout(() => { chainLat
 async function chainNow() {
   if (!root || TEST && !Q.get("chain")) return;
   const fin = {}; for await (const [name, h] of (await sub(root, FINAL)).entries()) if (h.kind === "file" && finished(name)) fin[name] = 1;
-  let list = null; try { list = JSON.parse(await readText(await sub(root, SIDE, false), LIST)); } catch (e) { /* the finder has not written it yet */ }
+  const list = (await kv("chainList").catch(() => null)) || null;   // 3.22: the finder leaves its list of all numbers in the browser, not in his folders
   const books = await queue(), left = await driveLeft();
   const open = !!(await navigator.locks.query()).held.find((l) => l.name === "bf-page");
   paintChain($("chain"), { books: books.map((b) => ({ ...b, st: statusOf(b) })), list, fin, left: new Set(left.map((x) => x.name)), now: driveNow, err: driveErr, linked: !!web.linked(), finder: open, on: factoryOn, numOf, titleOf, suffix: core.SHORT_SUFFIX });
