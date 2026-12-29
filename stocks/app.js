@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=6.0";
-import * as S from "./sources.js?v=6.0";
+import * as C from "./calc.js?v=6.1";
+import * as S from "./sources.js?v=6.1";
 
-const VERSION = "6.0", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "6.1", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -111,7 +111,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=6.0")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=6.1")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -468,7 +468,7 @@ function paintMarket() {
     m.append(el("div", { className: "mk" + (r && !snapNow() && isStale("market", r.t) ? " stale" : "") }, el("div", { className: "lab", textContent: name }),
       el("b", { textContent: r ? n2(r.p) + (s === "^TNX" ? "%" : "") : "—" }), " ", el("span", { className: tone(s === "^VIX" || s === "^TNX" || s === "DX-Y.NYB" ? -ch : ch), textContent: pct(ch) })));
   }
-  $("marketAt").textContent = snapNow() ? `آخر أسعار محفوظة (${snapDay()})` : mkt.at ? "جبتها " + ago(mkt.at) : "";
+  $("marketAt").textContent = snapNow() ? `آخر أسعار محفوظة (${nyDay(Math.max(...Object.values(mkt.rows).map((r) => r.t || 0)))})` : mkt.at ? "جبتها " + ago(mkt.at) : "";
 }
 function paintFails() {
   const f = $("fails"); f.replaceChildren();
@@ -1279,7 +1279,7 @@ function splitPanel() {
         el("td", { textContent: sg(r.own), className: tone(r.own), style: b ? "font-weight:700" : "" }), causeCell(r.date, b)));
     }
     kids.push(el("div", { className: "scroll", style: "margin-top:6px" }, t),
-      S_.saved ? el("div", { className: "muted bad", textContent: `آخر أرقام محفوظة (${snapDay()})، مو حية.` }) : "",
+      S_.saved ? el("div", { className: "muted bad", textContent: `آخر أرقام محفوظة لين ${S_.rows[S_.rows.length - 1].date}، مو حية.` }) : "",
       el("div", { className: "muted", textContent: `● يوم كبير: حركة تسلا نفسها فوق ضعف تذبذبها في آخر 63 جلسة. السبب ينكتب بعد الحركة من قراءة الأخبار، فهو وصف ومو إثبات إن الخبر هو السبب. ${S_.saved ? "محسوب" : "محسوب حي"} من أسعار ياهو بمعاملات آخر 252 جلسة، وأرقامه لوغاريتمية فتنجمع.` }));
   } else if (O && O.days && O.days.length) {
     kids.push(el("div", { className: "muted", textContent: `${bridgeOk() ? "أجيب أسعار السوق من ياهو للحساب الحي…" : "التقسيم الحي ينحسب على الكمبيوتر مع الجسر."} آخر يوم كبير عند المختبر ${O.now.last_big}، وخط اليوم الكبير ±${O.now.big_day_line}% (${O.asof}).` }));
