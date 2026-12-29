@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.7.10";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
+  const VERSION = "3.7.11";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -777,7 +777,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     else if (has("limit", "retry").length) { const w = has("limit", "retry").sort((a, b) => (a.until || 0) - (b.until || 0))[0]; state = w.state; until = w.until || null; }
     const said = (state === "failed" ? has("failed") : ls).filter((l) => l.note);
     const note = said.map((l) => (ls.length > 1 ? "تبويب " + laneNo(l.lane) + ": " : "") + l.note).join(" | ");
-    GM_setValue("prog_" + s.id, JSON.stringify({ id: s.id, stem: s.stem, state, note, k: missing[0] || n, n, until, got, t: Date.now() }));
+    GM_setValue("prog_" + s.id, JSON.stringify({ id: s.id, stem: s.stem, state, note, k: missing[0] || n, n, until, got, trail: jget("trail", []), t: Date.now() }));
     GM_setValue("last", s.id + "|" + Date.now());
   }
   const allText = (s) => { const g = allGot(s.id); return Object.keys(g).map(Number).sort((a, b) => a - b).map((i) => g[i].text.trim()).join("\n\n") + "\n"; };
