@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.7.4";   // 3.7.4: the factory can put a book's own check before other work ("front")
+  const VERSION = "3.7.5";   // 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -201,7 +201,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   const isOwner = () => !!SLOT && (ownerOf(SLOT) || {}).tab === TAB;
   function claim() { if (!SLOT) return; GM_setValue("owner_" + SLOT, JSON.stringify({ tab: TAB, t: Date.now(), lk: lockSince ? 1 : 0, since: lockSince, v: VERSION })); GM_setValue("gem_beat", Date.now()); }
   // A check tab (sessionStorage bsum_debug=1) never takes a lane: it only lets the steps be tried by hand.
-  const DEBUG = (() => { try { if (/bsum[-_]check/.test(location.href)) sessionStorage.setItem("bsum_debug", "1"); return sessionStorage.getItem("bsum_debug") === "1"; } catch (e) { return false; } })();
+  const DEBUG = (() => { try { if (/bsum[-_]check/.test(location.href)) sessionStorage.setItem("bsum_debug", "1"); return sessionStorage.getItem("bsum_debug") === "1" || sessionStorage.getItem("bf_tab") === "1"; } catch (e) { return false; } })();
   function heartbeat() {
     if (DEBUG) return;
     if (SLOT) {
