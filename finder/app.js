@@ -3,11 +3,12 @@
 // a science that is still short goes back to Gemini with the reasons. Nothing is shown as sure
 // unless the check passed.
 const Q = new URL(import.meta.url).search;
+await import("./steady.js" + Q);   // 5.3: keeps time in a minimized window
 const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const F = await import("./shelf.js" + Q);
-export const VERSION = "5.2", NEED_CORE = "1.1";
+export const VERSION = "5.3", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", src: {}, lib: {}, mark: {}, sought: {}, fields: {}, auto: false, tab: "new", books: [], run: null, alt: { books: [], run: null } }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -276,7 +277,7 @@ async function go(mode, lines, other) {
     if (mode === "alt" && !stopped) for (const g of groups) if (g.swap) S.sought[g.n] = { t: Date.now(), ok: pool(g.id).length > 0 };
     const n = groups.reduce((a, g) => a + Math.min(g.need, pool(g.id).length), 0), want = groups.reduce((a, g) => a + g.need, 0);
     say(stopped ? "وقفت. اللي تأكدت منه تحت." : n >= want ? `خلصت: ${n} كتاب مجاني متأكد منها.` : mode === "alt" ? `خلصت: ${n} من ${want} لها كتاب. الباقي ما لقيت له بديل بعمقه، ورقمه ياخذه أول كتاب جديد تعتمده.` : `خلصت: لقيت ${n} من ${want}. الباقي ما لقيت له كتاب مجاني يجتاز التأكد.`);
-  } catch (e) { if (!stopped) say("وقف الشغل: " + e.message + ". ابدأ البحث مرة ثانية."); }
+  } catch (e) { if (!stopped) say("وقف الشغل: " + e.message + (S.auto && Number.isFinite(autoAt) ? ". أعيد المحاولة لحالي بعد نص ساعة." : ". ابدأ البحث مرة ثانية.")); }
   running = false; postMessage({ bf: "stop" }, location.origin); setBar(null);
   store.run.end = Date.now(); runMode = null; save(); paint(); lock(); if (S.tab !== "new" && S.tab !== "alt") paintFiles(); share().catch(() => {});
 }
