@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const F = await import("./shelf.js" + Q);
-export const VERSION = "5.1", NEED_CORE = "1.1";
+export const VERSION = "5.2", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", src: {}, lib: {}, mark: {}, sought: {}, fields: {}, auto: false, tab: "new", books: [], run: null, alt: { books: [], run: null } }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -162,6 +162,8 @@ async function judge(list, groups) {
     b.j = { o: g.swap ? +o.o || 0 : 0, d: +o.d || 0, c: +o.c || 0, k: String(o.k || ""), r: String(o.r || "").slice(0, 200) };
     if (g.swap && b.j.o && b.j.d < b.j.o) { b.state = "no"; b.why = `أخف من الأصلي: عمقه ${b.j.d} والأصلي ${b.j.o}. ` + b.j.r; g.fails.push({ t: b.t, why: "lighter than the book it replaces" }); continue; }
     if (b.near && b.j.k !== "collection" && b.j.d >= 7 && b.j.c >= 4) continue;
+    // deep, whole and free, only not on exactly the subject: kept for the step to a neighbouring subject, and it wins there if nothing better comes
+    if (g.swap && !b.near && b.j.k !== "collection" && b.j.d >= 7 && b.j.c >= 4 && b.j.c < 5) { b.state = "no"; b.side = true; b.why = "موضوعه جنب موضوع الأصلي. " + b.j.r; g.fails.push({ t: b.t, why: "kept for a neighbouring subject" }); continue; }
     if (b.j.k === "collection" || b.j.d < 6 || b.j.c < (g.swap && b.j.d < 7 ? 6 : 5)) { b.state = "no"; b.why = (b.j.k === "collection" ? "مجموعة مقالات، مو كتاب واحد. " : b.j.d < 6 ? "أخف من اللي تبيه. " : "موضوعه ضيق. ") + b.j.r; g.fails.push({ t: b.t, why: b.j.k === "collection" ? "a collection of papers" : b.j.d < 6 ? "not deep enough" : "too narrow" }); }
   }
 }
@@ -242,6 +244,7 @@ async function go(mode, lines, other) {
     for (const batch of batches) {
       for (let round = 1; round <= all && !stopped; round++, step++) {
         const short = batch.filter((g) => enough(g) > 0); if (!short.length) { step += all - round; break; } const near = round > ROUNDS; short.forEach((g) => { g.near = near; });
+        if (near && round === ROUNDS + 1) for (const b of store.books) if (b.side && short.some((g) => g.id === b.s)) Object.assign(b, { state: "ok", why: "", near: true });
         const names = short.map((g) => g.ar).join("، "), tag = `المجموعة ${batches.indexOf(batch) + 1} من ${batches.length}`;
         onNote = (t) => { if (running) say(`${tag}: ${t} (${names})`); };
         say(`${tag}: ${near ? "أدوّر موضوع قريب بنفس العمق أو أعلى" : mode === "alt" ? "أدوّر بديل مجاني" : "أسأل جيميناي"} (${names})`);
