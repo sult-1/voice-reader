@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.7.12";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
+  const VERSION = "3.7.13";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -813,8 +813,23 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
     }
     for (const w = waiter(4000); !w.over;) { await w.nap(500); if (went()) return true; }
+    // 3.7.13: in a tab nobody looks at the press can do nothing: Enter in the box is the other way, with a longer wait
+    if (b && editor()) {
+      const e = editor(), k = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
+      e.focus(); e.dispatchEvent(new KeyboardEvent("keydown", k)); e.dispatchEvent(new KeyboardEvent("keyup", k));
+      for (const w = waiter(8000); !w.over;) { await w.nap(500); if (went()) return true; }
+      trail("send: " + sendLook(b));
+    }
     return false;
   }
+  /** What the page did about a message that would not go (for the last steps). */
+  const sendLook = (b) => {
+    try {
+      const net = performance.getEntriesByType("resource").slice(-12).map((r) => r.name.replace(/^https?:\/\//, "").replace(/\?.*$/, "").slice(-34) + ":" + Math.round((performance.now() - r.startTime) / 1000) + "s" + (r.responseEnd ? "" : "!"));
+      const box = composer(), bar = $$("mat-snack-bar-container, [role=alert], [role=status], .cdk-overlay-container").map((x) => (x.innerText || "").trim()).filter(Boolean).join("/").slice(0, 100);
+      return (label(b) + "," + (b.className || "")).slice(0, 80) + " · box " + $$("*", box).filter((x) => /upload|progress|load|spin/i.test(String(x.className || "") + x.tagName)).slice(0, 6).map((x) => x.tagName.toLowerCase() + "." + String(x.className.baseVal || x.className).slice(0, 40)).join(",") + " · " + bar + " · " + net.join(" ");
+    } catch (e) { return "?" + e.message; }
+  };
 
   // --------------------------------------------------------- attaching --
   // Gemini takes files from its own upload input, a drop, or a paste. Each
@@ -1742,7 +1757,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     try {
       const l = jget("trail", []) || [], b = sendButton(), f = (st && st.files) || [];
       const send = b ? (b.disabled || b.getAttribute("aria-disabled") === "true" ? "-" : "+") : "x";
-      l.push([new Date().toTimeString().slice(0, 8), SLOT, String(t).slice(0, 120), "f" + attachedCount(f) + "/" + f.length + " up" + (uploading() ? 1 : 0) + " s" + send + " t" + (tempState() ? 1 : 0) + " " + document.visibilityState[0] + " fr" + seenFrames.own + "/" + seenFrames.late + " q" + $$("user-query").length]);
+      l.push([new Date().toTimeString().slice(0, 8), SLOT, String(t).slice(0, 900), "f" + attachedCount(f) + "/" + f.length + " up" + (uploading() ? 1 : 0) + " s" + send + " t" + (tempState() ? 1 : 0) + " " + document.visibilityState[0] + " fr" + seenFrames.own + "/" + seenFrames.late + " q" + $$("user-query").length]);
       GM_setValue("trail", JSON.stringify(l.slice(-60)));
     } catch (e) { /* only a log */ }
   }
