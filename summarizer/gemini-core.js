@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.7.8";   // 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
+  const VERSION = "3.7.9";   // 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -392,6 +392,10 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     tempSaid = b ? "ضغطت زر المحادثة العابرة بس ما بيّن إنها اشتغلت" : "ما لقيت زر المحادثة العابرة";
     return false;
   }
+  const tempLook = () => {
+    const b = tempButton(), g = sigOf(b || document.body);
+    return [tempSaid.slice(0, 40), b ? `${b.tagName} ${g.aria}|${g.icon}|${b.getAttribute("aria-pressed")}|${b.disabled ? "off" : "on"}` : "no", document.visibilityState[0] + (document.hasFocus() ? "f" : ""), `fr${seenFrames.own}/${seenFrames.late}`, (W.innerWidth || 0) + "w", document.readyState[0], editor() ? "ed" : "noed", $$("[role=dialog], .cdk-overlay-container > *").length + "ov"].join("; ");
+  };
   const NOT_TEMP = /get app|download|install|account|profile|sign|share|menu|settings|upgrade|more|search|help|gemini|تطبيق|تنزيل|حساب|مشاركة|قائمة|إعدادات|اعدادات|ترقية|المزيد|بحث|مساعدة/i;
   /** Small icon buttons in the top right of the empty chat, the far right first (at most 2). */
   function cornerButtons() {
@@ -1064,7 +1068,14 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       else if (st && (st.state === "attach" || st.state === "needfiles")) { if (st.state === "needfiles") { st.state = "attach"; st.attachTries = 0; save(st); } await attachAgain(); }
       else if (st && st.state === "needtemp") {
         // 3.7.6: the button can come late in a tab nobody looks at, so it is tried again by itself
-        if (!tempReady(st) && freshChat() && Date.now() - tempAt > 20000) { tempAt = Date.now(); await tempOn(); }
+        if (!tempReady(st) && freshChat() && Date.now() - tempAt > 20000) {
+          tempAt = Date.now();
+          if (!(await tempOn())) {
+            note("المحادثة العابرة ما اشتغلت، أعيد المحاولة بنفسي [" + tempLook() + "]"); save(st);
+            // the page itself is stuck: opened again it is a new, empty chat (at most every 90 s)
+            if (!st.started && Date.now() - (+sessionStorage.getItem("bsum_rl") || 0) > 90000) { sessionStorage.setItem("bsum_rl", String(Date.now())); location.reload(); await sleep(60000); }
+          }
+        }
         if (tempReady(st) && freshChat()) { st.state = "attach"; st.tempMiss = 0; note("محادثة عابرة ✓ أكمّل"); save(st); await attachAgain(); } }
       else if (idle()) await nextWork();
     } catch (e) { note("خطأ: " + e.message); }
