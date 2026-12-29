@@ -1,0 +1,72 @@
+// 3.23 (his ask, Dec 29): quality before speed. Before a book's PDF is built, every part of its summary is
+// compared by Gemini with that part's own pages, in a temporary chat of its own that did not write it; what
+// is wrong is replaced in place and the part is looked at again. The same small question form mends an
+// equation that won't draw. This file only words the questions and reads the answers.
+export const ROUNDS = 4;              // looks at one part at most; past it the book stops and he is told
+const body = (t) => String(t || "").replace(/\[\[\s*(?:END\s+)?PART\s+\d+\s*\|[^\]]*\]\]/gi, "").replace(/^```[a-z]*\s*$/gim, "").trim();
+const askFor = (i, a, z, text) => { const x = { index: i, target: 0, pct: 0, pages: [a, z], chatParts: 1, fresh: text, message: text }; x.redo = `Your reply lacked its first or last line. Send it again whole: first line [[PART ${i} | PAGES ${a}-${z}]], last line [[END PART ${i} | CHECKED]].`; return x; };
+
+/** One file for all parts of a run: each part's pages, and after its last page what goes with them. */
+export function fileFor(stem, texts, parts) {
+  const pages = new Map();
+  for (const t of texts) for (const p of String(t).split(/(?==== PAGE \d+ ===)/)) { const m = /^=== PAGE (\d+) ===/.exec(p); if (m) pages.set(+m[1], p.trimEnd()); }
+  const out = [];
+  for (const x of parts) {
+    const own = []; for (let p = x.start + 1; p <= x.end + 1; p++) if (pages.has(p)) own.push(p);
+    own.forEach((p, i) => out.push(pages.get(p) + (i === own.length - 1 && x.add ? `\n\n${x.add}` : "") + "\n"));
+  }
+  return [{ name: `${stem} - 1.txt`, text: out.join("") }];
+}
+export const summaryBlock = (reply) => "##### SUMMARY #####\n" + body(reply);
+
+export function checkAsk(i, stem, a, z) {
+  return askFor(i, a, z, [
+    `The attached file holds pages ${a}-${z} of "${stem}" (each begins with === PAGE n ===) and, after the line ##### SUMMARY #####, a summary of those pages. The reader will study from the summary alone, so find every place where it is wrong.`,
+    "Take it statement by statement and equation by equation, and compare each with its page: numbers, units, signs, indices, exponents, limits, conditions, definitions, names, cause and effect, steps of a derivation, claims the pages do not make. Work an equation or example out again yourself. The page text comes from a PDF, so its own equations can be garbled: call one wrong only when the science or the text around it shows that it is.",
+    "Also report a main result, definition or final formula of these pages that the summary lacks.",
+    "Not errors: wording, order, shortening, skipped detail, exercises, references, headings, [FIGURE n] lines.",
+    "", `First line of your reply: [[PART ${i} | PAGES ${a}-${z}]]`,
+    "Then for each error these four lines:",
+    "ERROR page n",
+    "WAS: the wrong words copied exactly from the summary, long enough to occur only once (for something missing: the sentence it belongs after)",
+    "NOW: what takes their place, in the same language, equations in the same LaTeX (for something missing: that sentence, then the addition)",
+    "WHY: the reason, in one line",
+    "If nothing is wrong, write only OK.",
+    `Last line: [[END PART ${i} | CHECKED]]`].join("\n"));
+}
+/** {ok, errors:[{p, was, now, why}]}; null when the answer is neither. */
+export function readCheck(text) {
+  const t = body(text), errors = [];
+  for (const b of t.split(/^\s*[*#]*\s*ERROR\b/m).slice(1)) {
+    const m = /^([^\n]*)\n\s*WAS:\s*([\s\S]*?)\n\s*NOW:\s*([\s\S]*?)\n\s*WHY:\s*([^\n]*)/.exec(b);
+    if (m && m[2].trim()) errors.push({ p: +(/\d+/.exec(m[1]) || [0])[0], was: m[2].trim(), now: m[3].trim(), why: m[4].trim() });
+  }
+  if (errors.length) return { ok: false, errors };
+  return /^\s*OK\b/im.test(t) ? { ok: true, errors } : null;
+}
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Where `was` stands in the text: exactly, or with other spacing; null when it is not there or is there twice. */
+function spot(text, was) {
+  const forms = [was, was.replace(/^["“”'`]+|["“”'`]+$/g, "")];
+  for (const w of forms) { if (!w) continue; const i = text.indexOf(w); if (i >= 0) return text.indexOf(w, i + 1) < 0 ? [i, i + w.length] : null; }
+  const rx = new RegExp(esc(forms[1]).replace(/\s+/g, "\\s+"), "g"), all = forms[1].length > 11 ? [...text.matchAll(rx)] : [];
+  return all.length === 1 ? [all[0].index, all[0].index + all[0][0].length] : null;
+}
+const odd = (s) => (s.replace(/\\\$/g, "").match(/\$/g) || []).length % 2;
+/** Puts one correction in. Nothing is taken out without something in its place, and no equation is left half open. */
+export function mend(text, e) {
+  const at = spot(text, e.was);
+  if (!at || !e.now || odd(e.now) !== odd(e.was) || e.now.length > e.was.length + 2500) return null;
+  return text.slice(0, at[0]) + e.now + text.slice(at[1]);
+}
+
+export function mathAsk(i, stem, a, z, eqs) {
+  return askFor(i, a, z, [
+    `These equations of a summary of the attached pages of "${stem}" do not draw in MathJax 3:`,
+    ...eqs.map((t, n) => `EQ ${n + 1}: ${t.replace(/\s+/g, " ").trim()}`),
+    "Write each one again so that it is right by the pages and draws: plain LaTeX and amsmath only, no \\label, no \\ref, no own commands, braces closed, no $ signs around it.",
+    `First line of your reply: [[PART ${i} | PAGES ${a}-${z}]]. Then one line for each, as EQ n: the LaTeX. Last line: [[END PART ${i} | CHECKED]]`].join("\n"));
+}
+export const readMath = (text) => { const out = {}; for (const m of body(text).matchAll(/^\s*EQ\s+(\d+)\s*:\s*(.+)$/gm)) out[+m[1]] = m[2].trim().replace(/^\$+|\$+$/g, "").trim(); return out; };
+/** The same equation everywhere in the text. */
+export function swapEq(text, was, now) { const rx = new RegExp(esc(was.trim()).replace(/\s+/g, "\\s+"), "g"); return rx.test(text) ? text.replace(rx, () => now) : null; }
