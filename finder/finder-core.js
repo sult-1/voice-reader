@@ -83,10 +83,12 @@ var bookFinderCore = function (GM) {
     const raf = W.requestAnimationFrame.bind(W), caf = W.cancelAnimationFrame.bind(W), open = new Map(); let fid = 1e9;
     W.requestAnimationFrame = (cb) => {
       const id = ++fid, run = W.Zone && W.Zone.current && W.Zone.current.wrap ? W.Zone.current.wrap(cb, "bookfinder") : cb;
-      const go = (t) => { const n = open.get(id); if (n === undefined) return; open.delete(id); caf(n); run(t); };
-      open.set(id, raf(go)); later(() => go(W.performance.now()), W.document.visibilityState === "visible" ? 150 : 16); return id;
+      const go = (t) => { const o = open.get(id); if (!o) return; open.delete(id); caf(o.n); run(t); };
+      open.set(id, { n: raf(go), at: Date.now(), go }); return id;
     };
-    W.cancelAnimationFrame = (id) => { if (open.has(id)) { caf(open.get(id)); open.delete(id); } else caf(id); };
+    W.cancelAnimationFrame = (id) => { const o = open.get(id); if (o) { caf(o.n); open.delete(id); } else caf(id); };
+    const late = () => { const now = Date.now(); for (const o of [...open.values()]) if (now - o.at > 120) try { o.go(W.performance.now()); } catch (e) { console.error(e); } later(late, 60); };
+    NT(late, 0);
   } catch (e) { /* the tab works when it is shown */ }
   const later = (fn, ms) => { const id = ++seq; const run = () => { if (due.delete(id)) fn(); }; due.set(id, { at: Date.now() + ms, run }); NT(run, ms); if (worker) worker.postMessage([id, ms]); };
   GM.on("pulse", () => { const n = Date.now(); for (const f of [...due.values()]) if (f.at <= n) f.run(); tick(); });

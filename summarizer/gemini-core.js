@@ -63,10 +63,12 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     const raf = W.requestAnimationFrame.bind(W), caf = W.cancelAnimationFrame.bind(W), open = new Map(); let fid = 1e9;
     W.requestAnimationFrame = (cb) => {
       const id = ++fid, run = W.Zone && W.Zone.current && W.Zone.current.wrap ? W.Zone.current.wrap(cb, "bsum") : cb;
-      const go = (t) => { const n = open.get(id); if (n === undefined) return; open.delete(id); caf(n); run(t); };
-      open.set(id, raf(go)); setTimeout(() => go(W.performance.now()), W.document.visibilityState === "visible" ? 150 : 16); return id;
+      const go = (t) => { const o = open.get(id); if (!o) return; open.delete(id); caf(o.n); run(t); };
+      open.set(id, { n: raf(go), at: Date.now(), go }); return id;
     };
-    W.cancelAnimationFrame = (id) => { if (open.has(id)) { caf(open.get(id)); open.delete(id); } else caf(id); };
+    W.cancelAnimationFrame = (id) => { const o = open.get(id); if (o) { caf(o.n); open.delete(id); } else caf(id); };
+    const late = () => { const now = Date.now(); for (const o of [...open.values()]) if (now - o.at > 120) try { o.go(W.performance.now()); } catch (e) { console.error(e); } setTimeout(late, 60); };
+    NATIVE_T(late, 0);
   } catch (e) { /* the tab works when it is shown */ }
   /** Run every wait whose time has come (a pulse from the factory page calls this). */
   function fireDue() { const now = Date.now(); for (const f of [...due.values()]) if (f.at <= now) f.run(); }
