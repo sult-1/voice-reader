@@ -19,11 +19,12 @@ export function fileFor(stem, texts, parts) {
 }
 export const summaryBlock = (reply) => "##### SUMMARY #####\n" + body(reply);
 
-export function checkAsk(i, stem, a, z) {
+// 3.29: something missing is asked for in the first look only. Later looks kept finding one more skipped detail each, which cost a look and no accuracy.
+export function checkAsk(i, stem, a, z, looks = 0) {
   return askFor(i, a, z, [
     `The attached file holds pages ${a}-${z} of "${stem}" (each begins with === PAGE n ===) and, after the line ##### SUMMARY #####, a summary of those pages. The reader will study from the summary alone, so find every place where it is wrong.`,
     "Take it statement by statement and equation by equation, and compare each with its page: numbers, units, signs, indices, exponents, limits, conditions, definitions, names, cause and effect, steps of a derivation, claims the pages do not make. Work an equation or example out again yourself. The page text comes from a PDF, so its own equations can be garbled: call one wrong only when the science or the text around it shows that it is.",
-    "Also report a main result, definition or final formula of these pages that the summary lacks.",
+    looks ? "This summary was corrected once already: report only statements and equations that are wrong. Something missing is not an error now." : "Also report a main result, definition or final formula that a reader of these pages can not do without and the summary lacks, three at most.",
     "Also an error: a remark about the PDF, its garbled text or a misprint of the book. NOW is then the sentence stated right, without the remark.",
     "Not errors: wording, synonyms, order, shortening, skipped detail, a misprint in the book that the summary states right, exercises, references, headings, [FIGURE n] lines.",
     "", `First line of your reply: [[PART ${i} | PAGES ${a}-${z}]]`,

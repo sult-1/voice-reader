@@ -11,21 +11,21 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229m";
-import { marked } from "./vendor/marked.esm.js?v=20261229m";
-import * as core from "./core.js?v=20261229m";
-import { readBook } from "./pdftext.js?v=20261229m";
-import { findFigures } from "./figures.js?v=20261229m";
-import { buildPdf } from "./pdfbuild.js?v=20261229m";
-import { svgToPng } from "./mathsvg.js?v=20261229m";
-import * as tts from "./tts.js?v=20261229m";
-import * as web from "./drivesend.js?v=20261229m";
-import * as rev from "./review.js?v=20261229m";
-import { paintChain } from "./chain.js?v=20261229m";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229m";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229n";
+import { marked } from "./vendor/marked.esm.js?v=20261229n";
+import * as core from "./core.js?v=20261229n";
+import { readBook } from "./pdftext.js?v=20261229n";
+import { findFigures } from "./figures.js?v=20261229n";
+import { buildPdf } from "./pdfbuild.js?v=20261229n";
+import { svgToPng } from "./mathsvg.js?v=20261229n";
+import * as tts from "./tts.js?v=20261229n";
+import * as web from "./drivesend.js?v=20261229n";
+import * as rev from "./review.js?v=20261229n";
+import { paintChain } from "./chain.js?v=20261229n";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229n";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229m";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229n";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -806,7 +806,7 @@ async function startRun(stem, kind, ks, extra) {
     msgs = core.messages(stem, pls.map((p, i) => ({ ...p, index: i + 1 })), s.total, 1, core.cfgFor(s.mode), s.mode);
     files = rev.fileFor(stem, texts, pls);
   } else {
-    msgs = pls.map((p, i) => (kind === "check" ? rev.checkAsk(i + 1, stem, p.start + 1, p.end + 1) : rev.mathAsk(i + 1, stem, p.start + 1, p.end + 1, extra[p.index])));
+    msgs = pls.map((p, i) => (kind === "check" ? rev.checkAsk(i + 1, stem, p.start + 1, p.end + 1, ((s.check && s.check.parts[p.index]) || {}).round || 0) : rev.mathAsk(i + 1, stem, p.start + 1, p.end + 1, extra[p.index])));
     files = rev.fileFor(stem, texts, pls.map((p) => ({ ...p, add: kind === "check" ? rev.summaryBlock(got[p.index]) : "" })));
   }
   if (!files[0].text.trim()) throw new Error("ملفات نص الكتاب مو موجودة في «" + WORK + "»");
