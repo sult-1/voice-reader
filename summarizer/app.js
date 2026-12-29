@@ -11,20 +11,21 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229e";
-import { marked } from "./vendor/marked.esm.js?v=20261229e";
-import * as core from "./core.js?v=20261229e";
-import { readBook } from "./pdftext.js?v=20261229e";
-import { findFigures } from "./figures.js?v=20261229e";
-import { buildPdf } from "./pdfbuild.js?v=20261229e";
-import { svgToPng } from "./mathsvg.js?v=20261229e";
-import * as tts from "./tts.js?v=20261229e";
-import * as web from "./drivesend.js?v=20261229e";
-import { paintChain } from "./chain.js?v=20261229e";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229e";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229g";
+import { marked } from "./vendor/marked.esm.js?v=20261229g";
+import * as core from "./core.js?v=20261229g";
+import { readBook } from "./pdftext.js?v=20261229g";
+import { findFigures } from "./figures.js?v=20261229g";
+import { buildPdf } from "./pdfbuild.js?v=20261229g";
+import { svgToPng } from "./mathsvg.js?v=20261229g";
+import * as tts from "./tts.js?v=20261229g";
+import * as web from "./drivesend.js?v=20261229g";
+import * as rev from "./review.js?v=20261229g";
+import { paintChain } from "./chain.js?v=20261229g";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229g";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229e";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229g";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -54,6 +55,7 @@ async function kv(key, value) {
   return new Promise((res, rej) => {
     const tx = db.transaction("kv", value === undefined ? "readonly" : "readwrite");
     const st = tx.objectStore("kv");
+    if (TEST) key = "test:" + key;   // a test never touches what the real factory keeps
     const r = value === undefined ? st.get(key) : value === null ? st.delete(key) : st.put(value, key);
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
@@ -67,7 +69,7 @@ async function dropAudio() {
   const db = await idb();
   await new Promise((res) => {
     const tx = db.transaction("kv", "readwrite");
-    tx.objectStore("kv").delete(IDBKeyRange.bound("audio-part:", "audio-part:\uffff"));
+    tx.objectStore("kv").delete(IDBKeyRange.bound((TEST ? "test:" : "") + "audio-part:", (TEST ? "test:" : "") + "audio-part:\uffff"));
     tx.oncomplete = tx.onerror = tx.onabort = () => res();
   });
 }
@@ -84,18 +86,24 @@ async function read(d, name) { return (await d.getFileHandle(name)).getFile(); }
 async function readText(d, name) { try { return await (await read(d, name)).text(); } catch (e) { return null; } }
 async function exists(d, name) { try { await d.getFileHandle(name); return true; } catch (e) { return false; } }
 async function workDir(stem, create = true) { return sub(await sub(root, WORK, create), stem, create); }
-async function loadState(stem) { try { const t = await readText(await workDir(stem, false), STATE); return t ? JSON.parse(t) : null; } catch (e) { return null; } }
+async function loadState(stem) {
+  // 3.23: a state being written at this very moment can fail to read once: that must not look like a book without a state
+  for (let i = 0; ; i++) {
+    let d; try { d = await workDir(stem, false); if (!(await exists(d, STATE))) return null; } catch (e) { return null; }
+    try { return JSON.parse(await (await read(d, STATE)).text()); } catch (e) { if (i > 5) return null; await sleep(300); }
+  }
+}
 // For the queue's picture only (never changed): a state holds all of Gemini's replies, and the
 // queue used to read and parse every book's state on each repaint, many times a second while
 // audio ran. Now a state is read again only when its file changed.
 const stateMemo = new Map();
 async function peekState(stem) {
   let f;
-  try { f = await read(await workDir(stem, false), STATE); } catch (e) { stateMemo.delete(stem); return null; }
   const m = stateMemo.get(stem);
+  try { f = await read(await workDir(stem, false), STATE); } catch (e) { if (m && e.name !== "NotFoundError") return m.s; stateMemo.delete(stem); return loadState(stem); }
   if (m && m.t === f.lastModified && m.n === f.size) return m.s;
   let s = null;
-  try { s = JSON.parse(await f.text()); } catch (e) { return null; }
+  try { s = JSON.parse(await f.text()); } catch (e) { return m ? m.s : loadState(stem); }
   stateMemo.set(stem, { t: f.lastModified, n: f.size, s });
   return s;
 }
@@ -293,6 +301,7 @@ function statusOf(b) {
     case "planned": return { text: "جاهز يدخل جيميناي", cls: "muted" };
     case "gemini": {
       const g = s.gem || {};
+      if (s.run && ["run", "attach", "queued", "needfiles", "free"].includes(g.state)) { const m = s.run.map.length, x = s.run.n || 0; return { text: s.run.kind === "check" ? `جيميناي يراجع المحتوى مع صفحات الكتاب: خلص ${x} من ${m} جزء` : s.run.kind === "sum" ? `يعيد الأجزاء الناقصة: خلص ${x} من ${m}` : "يعيد كتابة المعادلات اللي ما انرسمت", frac: x / m }; }
       const k = Math.max(1, Math.min(n, g.k || got + 1));
       if (g.state === "limit") return { text: "خلص حد جيميناي. يكمّل لحاله بعد ", until: g.until, frac: got / n };
       if (g.state === "retry") return { text: "جيميناي علّق، يعيد المحاولة بعد ", until: g.until, frac: got / n };
@@ -304,10 +313,10 @@ function statusOf(b) {
       if (g.state === "queued" && geminiAlive()) return { text: "دوره في جيميناي: يبدأ أول ما يفضى تبويب من الكتاب اللي قبله", cls: "muted", frac: 0 };
       return { text: geminiAlive() ? "يفتح محادثة جديدة في جيميناي…" : "ينتظر تبويب جيميناي (اضغط «افتح جيميناي» فوق).", frac: 0 };
     }
-    case "replies": return { text: "يبني الـPDF…", frac: 1 };
+    case "replies": return s.notBefore > Date.now() ? { text: "جيميناي ما كمّل، يعيد بعد ", until: s.notBefore } : { text: "يجهّز المراجعة والـPDF…", frac: 1 };
     case "built": return { text: NO_AUDIO ? "الملخص جاهز" : "الملخص جاهز، ينتظر تحويل الصوت", cls: "muted" };
     case "done": return { text: "جاهز ✓" + (s.note ? ` (${s.note})` : ""), cls: "ok" };
-    case "failed": return { text: "ما زبط: " + (s.note || "خطأ") + ". تخطيته.", cls: "bad" };
+    case "failed": if (s.failedAt === "hold") return { text: "وقف قبل الصوت والدرايف: " + s.note, cls: "bad" }; return { text: "ما زبط: " + (s.note || "خطأ") + ". تخطيته.", cls: "bad" };
   }
   return { text: s.status };
 }
@@ -368,12 +377,14 @@ async function paintQueue() {
     const btn = (t, fn) => { const x = el("button", { textContent: t }); x.onclick = fn; row.append(x); };
     if (b.s && ["built", "done"].includes(b.s.status)) btn("افتح الملخص", () => openSummary(b.stem));
     if (b.s && b.s.status === "failed") btn("أعد المحاولة", () => retry(b.stem));
+    if (b.s && b.s.status === "failed" && b.s.failedAt === "hold") btn("كمّله كذا", async () => { if (!confirm(`يكمل «${b.stem}» للـPDF والصوت والدرايف وهو كذا؟\n${b.s.note}`)) return; await update(b.stem, (s) => { Object.assign(s, { status: "replies", force: true, note: "" }); }); poke(); paintSoon(); });
     if (b.s && ["built", "done"].includes(b.s.status)) btn("أعد بناء الـPDF", () => rebuildPdf(b.stem));
     if (b.s && ["built", "done"].includes(b.s.status)) btn("أعد التلخيص", () => redoBook(b.stem));
     if (b.s && b.s.status === "gemini") btn("الصق الردود يدوياً", () => showPaste(b.stem));
     if (row.childElementCount) card.append(row);
     list.append(card);
   }
+  paintHeld(books).catch(() => {});
   if (books.some((b) => !b.s && !sugg[b.stem])) suggestAhead();
 }
 setInterval(() => { for (const c of document.querySelectorAll(".count[data-until]")) c.textContent = countdown(+c.dataset.until); }, 1000);
@@ -399,8 +410,9 @@ async function openSummary(stem) {
   window.open(URL.createObjectURL(new Blob([await f.arrayBuffer()], { type: "application/pdf" })), "_blank");
 }
 async function retry(stem) {
-  await update(stem, (s) => { s.status = s.failedAt === "audio" ? "built" : s.failedAt === "build" ? "replies" : "planned"; s.note = ""; s.gem = null; });
-  await dropAudio();
+  const held = (await loadState(stem) || {}).failedAt === "hold";
+  await update(stem, (s) => { s.status = s.failedAt === "audio" ? "built" : ["build", "hold"].includes(s.failedAt) ? "replies" : "planned"; Object.assign(s, { note: "", gem: null, missTry: 0, mathTry: 0, checkTry: 0, notBefore: 0 }); if (s.check && !s.check.done) for (const c of Object.values(s.check.parts)) if (!c.ok) Object.assign(c, { round: 0, left: [], done: [] }); });
+  if (!held) await dropAudio();
   poke(); paintSoon();
 }
 
@@ -439,7 +451,7 @@ async function rebuildPdf(stem) {
   if (a && a.stem === stem) await dropAudio();
   const shelved = ((await kv("shelved").catch(() => null)) || []).filter((x) => x !== stem + core.SHORT_SUFFIX + ".vrbook");
   await kv("shelved", shelved);   // the new audio goes on the reader's shelf in place of the old one
-  await update(stem, (x) => { x.status = "replies"; x.note = ""; x.failedAt = null; });
+  await update(stem, (x) => { x.status = "replies"; x.note = ""; x.failedAt = null; x.noCheck = true; });   // nothing goes to Gemini for this one
   say(`«${stem}»: أبني الملخص من جديد من ردوده المحفوظة، وبعده الصوت.`);
   poke(); paintSoon();
 }
@@ -624,7 +636,8 @@ async function onProgress(p) {
   savedSig.set(p.stem, sig);
   const dir = await workDir(p.stem, false).catch(() => null);
   if (!dir) return;
-  await update(p.stem, async (s) => {
+  if (!collected && String(p.id).startsWith("run-")) return onRun(p);
+  const kept = await update(p.stem, async (s) => {
     if (!collected && p.id !== s.job) return false;               // an older run of this book
     if (collected && ((p.t || 0) < s.created || !["gemini", "planned", "failed"].includes(s.status))) return false;
     if (!collected && s.status !== "gemini") return false;        // already past Gemini
@@ -635,8 +648,10 @@ async function onProgress(p) {
     s.gem = { state: p.state, k: p.k, n: p.n, until: p.until || null, note: p.note || "", t: Date.now() };
     const all = Object.keys(s.got).length >= s.plan.length;
     if ((p.state === "done" || collected) && Object.keys(s.got).length) { s.status = "replies"; s.note = all ? "" : "فيه أجزاء ناقصة"; }
-    else if (p.state === "failed" || p.state === "stopped") { s.status = "failed"; s.failedAt = "gemini"; s.note = p.state === "stopped" ? "انلغى في جيميناي" : (p.note || "جيميناي ما زبط"); }
-  });
+    else if (p.state === "failed") { s.status = "replies"; s.gemWhy = p.note || "جيميناي ما كمّل"; s.notBefore = Date.now() + 5 * 60000; }   // 3.23: the parts that are missing are asked for again
+    else if (p.state === "stopped") { s.status = "failed"; s.failedAt = "gemini"; s.note = "انلغى في جيميناي"; }
+  }).catch(() => null);
+  if (!kept) savedSig.delete(p.stem);   // the book's file could not be written now: the same news is taken again at the next pull
   poke(); paintSoon();
 }
 
@@ -686,11 +701,12 @@ async function rasterSvg(svg, pw, ph) {
   } finally { URL.revokeObjectURL(url); }
 }
 const pngOf = (c) => new Promise((res) => c.toBlob(async (b) => res(new Uint8Array(await b.arrayBuffer())), "image/png"));
+const BAD_MATH = '[data-mml-node="merror"], [data-mjx-error], [data-mml-node="mtext"][fill="red"]';   // 3.23: a command MathJax does not know is printed as red code: not drawn either
 async function renderMath(tex, display, size) {
   const node = window.MathJax.tex2svg(tex, { display });
   const svg = node.querySelector("svg");
   // MathJax draws TeX it can't read as a red error box: that counts as not drawn (pdfbuild tidies and tries again)
-  if (!svg || svg.querySelector('[data-mml-node="merror"], [data-mjx-error]')) return null;
+  if (!svg || svg.querySelector(BAD_MATH)) return null;
   return svgToPng(svg.outerHTML, size, rasterSvg);
 }
 let fonts = null;
@@ -702,10 +718,11 @@ async function loadFonts() {
   return (fonts = { regular, bold, italic, bolditalic, mono, sans, sansbold });
 }
 
-async function build(stem) {
+/** Returns the equations that would not draw, [{k, tex}], and writes nothing then; `anyway` builds without them. */
+async function build(stem, anyway) {
   const s = await loadState(stem);
   const dir = await workDir(stem);
-  const text = await readText(dir, REPLIES);
+  const draft = await readText(dir, DRAFT), text = draft || await readText(dir, REPLIES);
   if (!text || !text.trim()) throw new Error("ما فيه ردود محفوظة");
   setLive(stem, "أبني الـPDF: أقرأ الكتاب…", 0);
   const pdf = await openPdf(await bookData(s.book || stem + ".pdf"));
@@ -736,8 +753,14 @@ async function build(stem) {
   const { bytes, report } = await buildPdf(
     { PDFLib: window.PDFLib, fontkit: window.fontkit, marked, fonts, renderMath },
     { title: stem + core.SHORT_SUFFIX, parts, figures, edges: core.edgeWords(book), overview, rtl, toc });
+  if (report.mathFailed.length && !anyway) {
+    setLive(stem, null);
+    const flat = (t) => t.replace(/\s+/g, " ").trim(), seen = new Set();
+    return report.mathFailed.filter((t) => !seen.has(flat(t)) && seen.add(flat(t))).map((t) => ({ k: (parts.find((p) => flat(p.clean || "").includes(flat(t))) || {}).index || 0, tex: t }));
+  }
   const name = stem + core.SHORT_SUFFIX + ".pdf";
   await write(await sub(root, FINAL), name, bytes);
+  if (draft) { await write(dir, REPLIES, draft); await dir.removeEntry(DRAFT).catch(() => {}); }   // the corrected replies take the old ones' place only now
   await driveForce(name);
   syncDrive();
   const missing = parts.filter((p) => !p.clean).map((p) => p.index);
@@ -756,6 +779,158 @@ async function build(stem) {
   });
   if (s.job) fire("bsum:forget", s.job);
   setLive(stem, null);
+  return [];
+}
+
+// -------------------------------------------------------------- quality --
+// 3.23 (his decisions, Dec 29): nothing goes to audio or Drive unless it is whole and right. When the replies
+// are in: 1) a part that is missing is asked for again; 2) Gemini compares every part with its own pages in
+// a chat that did not write it (review.js), and what is wrong is replaced; 3) an equation that won't draw is
+// written again. What still fails after a few tries stops that book alone, with the reason, and he is told.
+// A «run» is a small job for the Gemini tabs over some parts of a book: s.run = {id, kind, map: [part numbers]}.
+const DRAFT = "ردود مصححة.txt", REVIEW = "مراجعة المحتوى.txt", TRIES = 3;
+const joinParts = (o) => Object.keys(o).map(Number).sort((a, b) => a - b).map((k) => o[k]).join("\n\n") + "\n";
+const repliesOf = async (dir) => splitByPart(await readText(dir, DRAFT) || await readText(dir, REPLIES) || "");
+async function cause(stem, at, why) { const l = ((await kv("causes").catch(() => null)) || []).slice(-199); l.push({ t: Date.now(), stem, at, why: String(why).slice(0, 400) }); await kv("causes", l); }
+
+async function startRun(stem, kind, ks, extra) {
+  const s = await loadState(stem), dir = await workDir(stem), got = await repliesOf(dir), texts = [];
+  for (const f of s.files) texts.push(await readText(dir, f) || "");
+  const pls = ks.map((k) => s.plan.find((p) => p.index === k)).filter(Boolean), id = "run-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  let msgs, files;
+  if (kind === "sum") {
+    msgs = core.messages(stem, pls.map((p, i) => ({ ...p, index: i + 1 })), s.total, 1, core.cfgFor(s.mode), s.mode);
+    files = rev.fileFor(stem, texts, pls);
+  } else {
+    msgs = pls.map((p, i) => (kind === "check" ? rev.checkAsk(i + 1, stem, p.start + 1, p.end + 1) : rev.mathAsk(i + 1, stem, p.start + 1, p.end + 1, extra[p.index])));
+    files = rev.fileFor(stem, texts, pls.map((p) => ({ ...p, add: kind === "check" ? rev.summaryBlock(got[p.index]) : "" })));
+  }
+  if (!files[0].text.trim()) throw new Error("ملفات نص الكتاب مو موجودة في «" + WORK + "»");
+  await update(stem, (x) => { Object.assign(x, { status: "gemini", note: "", run: { id, kind, map: pls.map((p) => p.index), n: 0, eqs: extra || null, t: Date.now() }, gem: { state: "queued", t: Date.now() } }); });
+  if (FAKE) return void setTimeout(() => fakeAnswer(stem, id, kind, pls, msgs).catch(console.error), 50);
+  // a new book's own check goes before other work in Gemini; an old summary's check waits its turn, but for the two he hears next
+  fire("bsum:send", { id, stem, parts: msgs, files, created: Date.now(), auto: true, front: !s.audit || numOf(stem) <= AUDIT_FIRST });
+}
+/** News of a run from the Gemini tabs. */
+async function onRun(p) {
+  let ended = null;
+  const kept = await update(p.stem, (s) => {
+    if (!s.run || s.run.id !== p.id || s.status !== "gemini") return false;
+    s.run.n = Object.keys(p.got || {}).length;
+    s.gem = { state: p.state, k: p.k, n: p.n, until: p.until || null, note: p.note || "", t: Date.now() };
+    if (p.state === "stopped") { Object.assign(s, { status: "failed", failedAt: "hold", note: "انلغى في جيميناي", run: null }); return; }
+    if (["done", "failed"].includes(p.state)) { ended = s.run; }
+  }).catch(() => null);
+  if (ended) try { await locked(() => endRun(p, ended)); } catch (e) { console.error(e); ended = null; }
+  if (!kept || (["done", "failed"].includes(p.state) && !ended)) savedSig.delete(p.stem);
+  poke(); paintSoon();
+}
+async function endRun(p, run) {
+  const stem = p.stem, s = await loadState(stem), dir = await workDir(stem); if (!s || !s.run || s.run.id !== run.id) return;
+  const got = await repliesOf(dir), log = [], say1 = p.state === "failed" ? p.note || "جيميناي ما كمّل" : "";
+  let touched = false;
+  for (const [i, v] of Object.entries(p.got || {})) {
+    const k = run.map[i - 1], t = v && v.text; if (!k || !t) continue;
+    if (run.kind === "sum") {
+      const pl = s.plan.find((x) => x.index === k);
+      const one = splitByPart(t)[i]; if (!one) continue;
+      got[k] = one.replace(/\[\[\s*PART\s+\d+/i, `[[PART ${k}`).replace(/\[\[\s*END\s+PART\s+\d+[^\]]*\]\]/i, pl.finished ? `[[END PART ${k} | BOOK FINISHED]]` : `[[END PART ${k} | NEXT PAGE ${pl.end + 2}]]`);
+      touched = true;
+    } else if (run.kind === "check") {
+      const c = s.check.parts[k] = s.check.parts[k] || { round: 0, found: 0, fixed: 0 }, r = rev.readCheck(t); c.round++;
+      if (!r) { c.left = ["رد المراجعة ما انفهم"]; continue; }
+      c.left = []; c.ok = r.ok;
+      let text = got[k] || "", bad = 0;
+      for (const e of r.errors) {
+        // two looks that undo each other don't settle anything: that one is left for him
+        const back = (c.done || []).some((d) => d.was === e.now && d.now === e.was), next = back ? null : rev.mend(text, e);
+        if (next == null) { bad++; c.left.push(`صفحة ${e.p}: ${e.why}`); } else { text = next; c.fixed++; (c.done = c.done || []).push({ was: e.was, now: e.now }); touched = true; }
+        log.push(`الجزء ${k}، صفحة ${e.p}، مرة ${c.round}${next == null ? (back ? " (رجع عن تصحيح قبله)" : " (ما قدرت أحطه)") : ""}\nكان: ${e.was}\nصار: ${e.now}\nالسبب: ${e.why}\n`);
+      }
+      c.found += r.errors.length; c.last = r.errors.length; c.bad = bad; got[k] = text;
+    } else {
+      const ans = rev.readMath(t); await loadMath();
+      for (const [n, tex] of (run.eqs[k] || []).entries()) {
+        const now = ans[n + 1]; if (!now || !(await drawsMath(now))) continue;
+        const next = rev.swapEq(got[k] || "", tex, now); if (next != null) { got[k] = next; touched = true; log.push(`الجزء ${k}: معادلة ما كانت تنرسم\nكان: ${tex}\nصار: ${now}\n`); }
+      }
+    }
+  }
+  if (touched) await write(dir, DRAFT, joinParts(got));
+  if (log.length) await write(dir, REVIEW, ((await readText(dir, REVIEW)) || "") + log.join("\n") + "\n");
+  if (run.kind === "check") s.check.ms = (s.check.ms || 0) + Date.now() - run.t;
+  if (say1) s.gemWhy = say1;
+  Object.assign(s, { status: "replies", run: null, got: Object.fromEntries(Object.keys(got).map((k) => [k, { words: core.countWords(got[k]) }])), notBefore: say1 ? Date.now() + 5 * 60000 : 0 });
+  await saveState(s); fire("bsum:forget", run.id);
+}
+const drawsMath = async (tex) => { try { const n = window.MathJax.tex2svg(tex, { display: true }); return !!n.querySelector("svg") && !n.querySelector(BAD_MATH); } catch (e) { return false; } };
+
+/** This book stops here, before its audio and Drive; the others carry on. */
+async function hold(stem, at, why) {
+  await cause(stem, at, why);
+  await update(stem, (s) => { Object.assign(s, { status: "failed", failedAt: "hold", note: why, run: null }); });
+  setLive(stem, null); tellHim(stem, why); poke(); paintSoon();
+}
+/** The replies are in: what this book still needs before its PDF. */
+async function finishReplies(stem) {
+  const s = await loadState(stem), dir = await workDir(stem);
+  if (s.mode === "audio" || s.force || s.noCheck) return void await build(stem, true);
+  const got = await repliesOf(dir), missing = s.plan.map((p) => p.index).filter((k) => !got[k] || !got[k].trim());
+  if (missing.length) {
+    const n = (s.missTry || 0) + 1, why = `ناقصه ${missing.length === 1 ? "الجزء" : "الأجزاء"} ${missing.join("، ")}` + (s.gemWhy ? ` (${s.gemWhy.slice(0, 120)})` : "");
+    if (n > TRIES) return hold(stem, "جزء ناقص", why);
+    await cause(stem, "جزء ناقص، أعيده", why); await update(stem, (x) => { x.missTry = n; });
+    return startRun(stem, "sum", missing);
+  }
+  if (!s.check) { s.check = { t: Date.now(), parts: {}, ms: 0 }; await update(stem, (x) => { x.check = s.check; }); await dir.removeEntry(REVIEW).catch(() => {}); }
+  if (!s.check.done) {
+    const c = s.check.parts, open = s.plan.map((p) => p.index).filter((k) => !c[k] || !c[k].ok);
+    const again = open.filter((k) => !c[k] || c[k].round < rev.ROUNDS), over = open.filter((k) => !again.includes(k));
+    // at the last look a stray small correction that went in is fine; one that could not be settled is not
+    const stuck = over.filter((k) => c[k].bad || c[k].last > 2 || c[k].left && c[k].left.length);
+    if (stuck.length) return hold(stem, "المحتوى", `المراجعة ما ثبتت على الجزء ${stuck.join(" و")}: ${stuck.flatMap((k) => c[k].left).slice(0, 2).join("، ") || "كل مرة تلقى غلط جديد"}`);
+    if (s.gemWhy && again.length && (s.checkTry || 0) >= TRIES) return hold(stem, "المراجعة", s.gemWhy);
+    if (again.length) { await update(stem, (x) => { x.checkTry = s.gemWhy ? (s.checkTry || 0) + 1 : 0; x.gemWhy = ""; }); return startRun(stem, "check", again); }
+    const sum = (f) => Object.values(c).reduce((a, x) => a + (x[f] || 0), 0), st = (await kv("checkStats").catch(() => null)) || {};
+    st[stem] = { parts: s.plan.length, found: sum("found"), fixed: sum("fixed"), looks: sum("round"), min: Math.round(s.check.ms / 60000), old: !!s.audit, at: Date.now() }; await kv("checkStats", st);
+    await update(stem, (x) => { x.check.done = Date.now(); });
+    if (s.audit && !sum("fixed")) { await update(stem, (x) => { Object.assign(x, { status: "done", audit: false }); }); return; }   // an old summary with nothing wrong stays as it is
+  }
+  if (s.audit) { const shelved = ((await kv("shelved").catch(() => null)) || []).filter((x) => x !== stem + core.SHORT_SUFFIX + ".vrbook"); await kv("shelved", shelved); const a = await kv("audio").catch(() => null); if (a && a.stem === stem) await dropAudio(); }
+  const bad = await build(stem);
+  if (!bad.length) return;
+  const n = (s.mathTry || 0) + 1, by = {}; for (const b of bad) if (b.k) (by[b.k] = by[b.k] || []).push(b.tex);
+  const why = `${bad.length} معادلة ما انرسمت: ${bad.map((b) => b.tex.replace(/\s+/g, " ").slice(0, 60)).slice(0, 2).join(" ، ")}`;
+  if (n > TRIES || !Object.keys(by).length) return hold(stem, "معادلة", why);
+  await cause(stem, "معادلة، أعيد كتابتها", bad.map((b) => b.tex.replace(/\s+/g, " ").slice(0, 120)).join(" | "));
+  await update(stem, (x) => { x.mathTry = n; });
+  return startRun(stem, "math", Object.keys(by).map(Number), by);
+}
+// Old summaries made before the check (his pick, Dec 29: 21 to 44). They go one at a time beside the new books;
+// the old files stay as they are until the corrected ones take their place. kv «audit» = {from, to}: off when absent.
+const AUDIT_FIRST = 22;
+async function auditNext(books) {
+  const a = await kv("audit").catch(() => null); if (!a || books.some((x) => x.s && x.s.audit && x.s.status !== "failed" && x.s.status !== "done" && x.s.status !== "built")) return null;
+  for (const b of books) {
+    if (!(b.num >= a.from && b.num <= a.to) || !b.s || b.s.status !== "done" || b.s.mode === "audio" || b.s.check || b.s.auditNo) continue;
+    const s = await loadState(b.stem), dir = await workDir(b.stem), got = await repliesOf(dir);
+    const texts = []; for (const f of (s && s.files) || []) texts.push(await readText(dir, f)); const ok = s && Array.isArray(s.plan) && s.plan.every((p) => got[p.index] && p.end >= p.start) && texts.length && texts.every(Boolean);
+    if (!ok) { await update(b.stem, (x) => { x.auditNo = "ردوده أو نص كتابه مو محفوظة"; }); continue; }
+    return b;
+  }
+  return null;
+}
+// What he sees when a book stops: a line at the top of the page, the tab's title, and Chrome's own notice if he allowed it.
+function tellHim(stem, why) { try { if (window.Notification && Notification.permission === "granted") new Notification("مصنع الكتب: كتاب وقف", { body: `${stem}\n${why}`, tag: stem, requireInteraction: true }); } catch (e) { /* the line at the top is enough */ } }
+const TITLE = document.title;
+async function paintHeld(books) {
+  const l = books.filter((b) => b.s && b.s.status === "failed"), box = $("held"); box.classList.toggle("hide", !l.length); document.title = (l.length ? `⚠ ${l.length} وقف، ` : "") + TITLE;
+  box.replaceChildren(...(l.length ? [el("b", { textContent: l.length === 1 ? "كتاب واحد وقف ويحتاجك. الباقي ماشي." : `${l.length} كتب وقفت وتحتاجك. الباقي ماشي.` }), ...l.map((b) => el("div", { textContent: `${b.stem}: ${b.s.note || "خطأ"}` }))] : []));
+  if (l.length && window.Notification && Notification.permission === "default") { const x = el("button", { textContent: "نبهني من المتصفح لو وقف كتاب" }); x.onclick = () => Notification.requestPermission().then(() => paintSoon()); box.append(x); }
+  const st = Object.values((await kv("checkStats").catch(() => null)) || {}), sum = (f) => st.reduce((a, x) => a + (x[f] || 0), 0), cs = (await kv("causes").catch(() => null)) || [];
+  $("checked").textContent = st.length ? `راجعت محتوى ${st.length} كتاب مع صفحاته: لقيت ${sum("found")} غلط وصلّحت ${sum("fixed")}. متوسط المراجعة ${Math.round(sum("min") / st.length)} دقيقة للكتاب.` : "";
+  $("causesBox").classList.toggle("hide", !cs.length); $("causesN").textContent = `(${cs.length})`;
+  $("causes").replaceChildren(...cs.slice(-40).reverse().map((c) => el("div", { className: "muted", textContent: `${new Date(c.t).toLocaleString("ar", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}، ${c.stem}، ${c.at}: ${c.why}` })));
 }
 
 // ---------------------------------------------------------------- audio --
@@ -877,10 +1052,12 @@ function syncDrive() {
 async function driveForce(name) { const f = new Set((await kv("driveForce").catch(() => null)) || []); f.add(name); await kv("driveForce", [...f]); }
 /** What else the factory is doing, for the audio log (3.4): a slow minute of audio can then be read against it. */
 async function doing(tag, p) { tts.stats.doing.add(tag); try { return await p; } finally { tts.stats.doing.delete(tag); } }
+/** 3.23 (his ask, Dec 29): a book's PDF and audio go up together, so a book still being made sends nothing yet. One without audio is «done» when its PDF is. */
+async function making() { return new Set((await queue().catch(() => [])).filter((b) => b.s && b.s.status !== "done").map((b) => b.stem)); }
 /** Finished files that have not arrived, PDF before its audio, in number order. */
 async function driveLeft() {
-  const fin = await sub(root, FINAL), sent = await sentRec(), force = new Set((await kv("driveForce").catch(() => null)) || []), out = [];
-  for await (const [name, h] of fin.entries()) if (h.kind === "file" && finished(name)) { const f = await h.getFile(); if (f.size && (!sent[name] || sent[name].size !== f.size || force.has(name))) out.push({ name, size: f.size, force: force.has(name) }); }
+  const wait = await making(), fin = await sub(root, FINAL), sent = await sentRec(), force = new Set((await kv("driveForce").catch(() => null)) || []), out = [];
+  for await (const [name, h] of fin.entries()) if (h.kind === "file" && finished(name) && !wait.has(name.replace(/ Short\.(pdf|vrbook)$/i, ""))) { const f = await h.getFile(); if (f.size && (!sent[name] || sent[name].size !== f.size || force.has(name))) out.push({ name, size: f.size, force: force.has(name) }); }
   return out.sort((a, b) => numOf(a.name) - numOf(b.name) || a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
 /** One page at a time: a second factory page leaves the delivery to the first. */
@@ -1005,12 +1182,14 @@ async function geminiLane() {
     // replies waiting to be built go first: building needs no Gemini, so it doesn't wait for a book in Gemini («أعد بناء الـPDF»)
     // 3.3: with a Gemini tool of 3.6.0 or later, two books can be in Gemini at once: a tab with nothing
     // left in the first book (its last part is in the other tab) starts the next one instead of waiting
-    const inGem = books.filter((x) => x.s && x.s.status === "gemini").length;
+    const inGem = books.filter((x) => x.s && x.s.status === "gemini" && !x.s.audit).length;
     const cap = !FAKE && bridge && !older(bridge, "3.6.0") ? 2 : 1;
-    const b = books.find((x) => x.s && x.s.status === "replies")
+    const old = await auditNext(books).catch((e) => { console.error(e); return null; });   // 3.23: old summaries are checked beside the new books, one at a time
+    if (old) { await update(old.stem, (x) => { Object.assign(x, { audit: true, status: "replies", note: "" }); }); continue; }
+    const b = books.find((x) => x.s && x.s.status === "replies" && !(x.s.notBefore > Date.now()))
       || (inGem < cap && books.find((x) => !x.s || x.s.status === "planned"))
       || (inGem >= cap && await directNext(books))   // 3.18: a book that goes straight to audio needs no Gemini, so it doesn't wait for a place there
-      || books.find((x) => x.s && x.s.status === "gemini") || books.find((x) => !x.s || ["planned", "gemini", "replies"].includes(x.s.status));
+      || books.find((x) => x.s && x.s.status === "gemini") || books.find((x) => !x.s || ["planned", "gemini"].includes(x.s.status));
     if (!b) { await nap(30000); continue; }
     const stem = b.stem;
     const at = !b.s ? "plan" : b.s.status === "replies" ? "build" : "gemini";
@@ -1024,7 +1203,7 @@ async function geminiLane() {
         continue;
       }
       if (s.status === "gemini") { await nap(20000); continue; }   // the Gemini tab reports back
-      if (s.status === "replies") await doing("pdf", build(stem));
+      if (s.status === "replies") await doing("pdf", finishReplies(stem));
     } catch (e) { await fail(stem, at, e); }
   }
 }
@@ -1189,6 +1368,17 @@ document.addEventListener("bsum:reset-req", () => cleanStart(true));   // the Ge
 // Makes replies from the book's own text so the whole factory can be tried
 // without Gemini. Only with ?test=1&fake=1 (fake=limit also shows a short
 // Gemini-limit countdown first).
+const fakeSeen = {};
+/** Test answers for a run: the first look finds one error, the next none. */
+async function fakeAnswer(stem, id, kind, pls, msgs) {
+  const got = {}, all = await repliesOf(await workDir(stem));
+  for (const [i, p] of pls.entries()) {
+    const n = fakeSeen[stem + kind + p.index] = (fakeSeen[stem + kind + p.index] || 0) + 1, head = `[[PART ${i + 1} | PAGES ${p.start + 1}-${p.end + 1}]]\n`, tail = `\n[[END PART ${i + 1} | CHECKED]]`;
+    const line = (all[p.index] || "").split("\n").find((l) => l.length > 60 && !/[$#[]/.test(l)) || "";
+    got[i + 1] = { text: kind === "sum" ? `[[PART ${i + 1} | PAGES ${p.start + 1}-${p.end + 1}]]\n\n# Part again ${p.index}\n\nThe text of a part that was missing and came back when it was asked for again.\n\n[[END PART ${i + 1} | NEXT PAGE ${p.end + 2}]]` : head + (kind === "math" ? "EQ 1: \\frac{a}{b}" : FAKE === "bad" && p.index === 2 ? `ERROR page ${p.start + 1}\nWAS: words that are not in the summary\nNOW: other words\nWHY: test ${n}` : n > 1 || !line ? "OK" : `ERROR page ${p.start + 1}\nWAS: ${line.slice(0, 50)}\nNOW: CORRECTED ${line.slice(0, 50)}\nWHY: test`) + tail };
+  }
+  await onProgress({ id, stem, got, state: "done", k: pls.length, n: pls.length, note: "" });
+}
 async function fakeRun(stem) {
   const s = await loadState(stem);
   const dir = await workDir(stem);
@@ -1216,6 +1406,8 @@ async function fakeRun(stem) {
     await onProgress({ id, stem, got: {}, state: "limit", k: 1, n: s.plan.length, until: Date.now() + 15000, note: "" });
     await sleep(15000);
   }
+  if (FAKE === "miss") delete got[s.plan.length];
+  if (FAKE === "math") got[1].text = got[1].text.replace("\\frac{d^2 r}{d\\tau^2}", "\\begin{foo}x\\end{foo} \\undefinedmacro{x}");
   await onProgress({ id, stem, got, state: "done", k: s.plan.length, n: s.plan.length, note: "" });
 }
 
@@ -1278,5 +1470,6 @@ if (folderNow === "ok" && factoryOn) { wake(true); startLanes(); }
 }
 setTimeout(paintBridge, 1500);
 if (bridge) fire("bsum:pull", "");
+setInterval(() => { if (bridge && factoryOn && lanes) fire("bsum:pull", ""); }, 120000);   // 3.23: news from Gemini that was missed once is taken again
 keepAwake("bsum-factory");   // Chrome doesn't freeze the factory while it sits behind other tabs
 window.__bsumOK = true;

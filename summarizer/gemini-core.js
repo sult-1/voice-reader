@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.7.3";   // 3.7.3: an empty chat with no «New chat» button is used as it is
+  const VERSION = "3.7.4";   // 3.7.4: the factory can put a book's own check before other work ("front")
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -98,9 +98,10 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       migrateBooks();
       for (const x of jget("books", [])) if (x.id === job.id || x.stem === job.stem) dropBook(x.id);   // a book sent again replaces its older run
       GM_setValue("jobfiles_" + job.id, JSON.stringify(job.files));
-      const l = jget("books", []).concat([{ id: job.id, stem: job.stem, parts: job.parts, created: job.created || Date.now() }]);
-      for (const x of l.slice(0, -4)) dropBook(x.id);
-      GM_setValue("books", JSON.stringify(l.slice(-4)));
+      const me = { id: job.id, stem: job.stem, parts: job.parts, created: job.created || Date.now(), front: !!job.front }, was = jget("books", []), at = job.front ? was.filter((x) => x.front).length : was.length;
+      const l = [...was.slice(0, at), me, ...was.slice(at)];
+      while (l.length > 4) dropBook(l.splice(l.findIndex((x) => x.id !== me.id), 1)[0].id);
+      GM_setValue("books", JSON.stringify(l));
     });
     // new messages for a book already running (a new chat every few parts)
     document.addEventListener("bsum:parts", (e) => {
