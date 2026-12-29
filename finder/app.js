@@ -163,7 +163,7 @@ async function judge(list, groups) {
     if (g.swap && b.j.o && b.j.d < b.j.o) { b.state = "no"; b.why = `أخف من الأصلي: عمقه ${b.j.d} والأصلي ${b.j.o}. ` + b.j.r; g.fails.push({ t: b.t, why: "lighter than the book it replaces" }); continue; }
     if (b.near && b.j.k !== "collection" && b.j.d >= 7 && b.j.c >= 4) continue;
     // deep, whole and free, only not on exactly the subject: kept for the step to a neighbouring subject, and it wins there if nothing better comes
-    if (g.swap && !b.near && b.j.k !== "collection" && b.j.d >= 7 && b.j.c >= 4 && b.j.c < 5) { b.state = "no"; b.side = true; b.why = "موضوعه جنب موضوع الأصلي. " + b.j.r; g.fails.push({ t: b.t, why: "kept for a neighbouring subject" }); continue; }
+    if (g.swap && !b.near && b.j.c >= 4 && (b.j.k === "collection" ? b.j.d >= 8 : b.j.d >= 7 && b.j.c < 5)) { b.state = "no"; b.side = true; b.why = "موضوعه جنب موضوع الأصلي. " + b.j.r; g.fails.push({ t: b.t, why: "kept for a neighbouring subject" }); continue; }
     if (b.j.k === "collection" || b.j.d < 6 || b.j.c < (g.swap && b.j.d < 7 ? 6 : 5)) { b.state = "no"; b.why = (b.j.k === "collection" ? "مجموعة مقالات، مو كتاب واحد. " : b.j.d < 6 ? "أخف من اللي تبيه. " : "موضوعه ضيق. ") + b.j.r; g.fails.push({ t: b.t, why: b.j.k === "collection" ? "a collection of papers" : b.j.d < 6 ? "not deep enough" : "too narrow" }); }
   }
 }
