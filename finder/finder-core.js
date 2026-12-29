@@ -7,7 +7,7 @@
 // It never runs in the factory's Gemini tabs or his own, and shares no storage with the factory.
 var bookFinderCore = function (GM) {
   "use strict";
-  const V = "1.8";
+  const V = "1.9";
   const GEMINI = "https://gemini.google.com/app#bsum-check-bookfinder";   // "bsum-check" keeps the factory's tool from taking this tab for its books
   const jget = (k) => { try { return JSON.parse(GM.get(k, "null")); } catch (e) { return null; } };
   const jset = (k, v) => GM.set(k, JSON.stringify(v));
@@ -76,18 +76,35 @@ var bookFinderCore = function (GM) {
     w.postMessage([0, 0]); w.postMessage([-1, 3000]);
   } catch (e) { worker = null; }
   try { if (navigator.locks) navigator.locks.request("bookfinder-gemini-" + Math.random().toString(36).slice(2), () => new Promise(() => {})); } catch (e) { /* older Chrome */ }
-  // Gemini moves between chats on animation frames, and Chrome gives a tab in the background none, so a
-  // new chat hung until he looked at the tab. In this tab only, frames keep coming from the timers above.
+  // 1.9 (Dec 29): in a tab nobody looks at, Chrome gives no animation frames and lets a chain of timers move one step
+  // a minute. Gemini sends a message through a chain of about ten «setTimeout 0», so the press on Send led nowhere until
+  // the tab was shown. In such a tab only, its short waits and frames go through page messages, which are not slowed.
   try {
-    // A tab can call itself visible and still get no frame, so each request goes both ways and the first one runs it.
-    const raf = W.requestAnimationFrame.bind(W), caf = W.cancelAnimationFrame.bind(W), open = new Map(); let fid = 1e9;
-    W.requestAnimationFrame = (cb) => {
-      const id = ++fid, run = W.Zone && W.Zone.current && W.Zone.current.wrap ? W.Zone.current.wrap(cb, "bookfinder") : cb;
-      const go = (t) => { const o = open.get(id); if (!o) return; open.delete(id); caf(o.n); run(t); };
-      open.set(id, { n: raf(go), at: Date.now(), go }); return id;
+    const st0 = W.setTimeout.bind(W), ct0 = W.clearTimeout.bind(W), raf = W.requestAnimationFrame.bind(W), caf = W.cancelAnimationFrame.bind(W);
+    const held = new Map(), frames = new Map(), line = [], ch = new MessageChannel();
+    let hid = 1e9, asked = 0;
+    // shown = Chrome says so and a frame asked for a second ago came (a tab can call itself visible and get none)
+    const watched = () => { if (document.hidden) return false; const now = Date.now(); if (!asked) { asked = now; raf(() => { asked = 0; }); } return now - asked < 1000; };
+    ch.port1.onmessage = () => { const f = line.shift(); if (f) f(); };
+    const bucket = (max) => { let left = max, since = 0; return (fn) => { const now = Date.now(); if (now - since > 1000) { since = now; left = max; } if (left-- > 0) { line.push(fn); ch.port2.postMessage(0); } else later(fn, 50); }; };
+    const soon = bucket(400), frameSoon = bucket(30);   // a loop on the page can't keep the processor busy
+    W.setTimeout = (cb, ms, ...a) => {
+      if (typeof cb !== "function" || watched()) return st0(cb, ms, ...a);
+      const id = ++hid, go = () => { const n = held.get(id); if (n == null) return; held.delete(id); ct0(n); cb.apply(W, a); };
+      held.set(id, st0(go, ms));
+      if (!(ms > 20)) soon(go); else later(go, ms);
+      return id;
     };
-    W.cancelAnimationFrame = (id) => { const o = open.get(id); if (o) { caf(o.n); open.delete(id); } else caf(id); };
-    const late = () => { const now = Date.now(); for (const o of [...open.values()]) if (now - o.at > 120) try { o.go(W.performance.now()); } catch (e) { console.error(e); } later(late, 60); };
+    W.clearTimeout = (id) => { const n = held.get(id); if (n != null) { held.delete(id); ct0(n); } else ct0(id); };
+    W.requestAnimationFrame = (cb) => {
+      const id = ++hid, go = () => { const o = frames.get(id); if (!o) return; frames.delete(id); caf(o.n); cb(W.performance.now()); };
+      frames.set(id, { n: raf(go), at: Date.now(), go });
+      if (!watched()) frameSoon(go);
+      return id;
+    };
+    W.cancelAnimationFrame = (id) => { const o = frames.get(id); if (o) { caf(o.n); frames.delete(id); } else caf(id); };
+    // asked for while the tab was shown, and then it was not
+    const late = () => { const now = Date.now(); for (const o of [...frames.values()]) if (now - o.at > 120) try { o.go(); } catch (e) { console.error(e); } later(late, 60); };
     NT(late, 0);
   } catch (e) { /* the tab works when it is shown */ }
   const later = (fn, ms) => { const id = ++seq; const run = () => { if (due.delete(id)) fn(); }; due.set(id, { at: Date.now() + ms, run }); NT(run, ms); if (worker) worker.postMessage([id, ms]); };
