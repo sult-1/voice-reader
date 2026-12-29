@@ -994,7 +994,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   }
 
   // ------------------------------------------------------------- runner --
-  let working = false, busyFrom = 0;
+  let working = false, busyFrom = 0, tempAt = 0;
   const gemPaused = () => +GM_getValue("gem_pause", 0) > 0;
   GM_addValueChangeListener("gem_pause", () => { paint(); if (!gemPaused()) setTimeout(tick, 300); });
   // ------------------------------------------------------- self update --
@@ -1057,7 +1057,10 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       if (st && (st.state === "limit" || st.state === "retry") && Date.now() >= st.until) await resume();
       else if (st && st.state === "run") await step();
       else if (st && (st.state === "attach" || st.state === "needfiles")) { if (st.state === "needfiles") { st.state = "attach"; st.attachTries = 0; save(st); } await attachAgain(); }
-      else if (st && st.state === "needtemp") { if (tempReady(st) && freshChat()) { st.state = "attach"; st.tempMiss = 0; note("محادثة عابرة ✓ أكمّل"); save(st); await attachAgain(); } }
+      else if (st && st.state === "needtemp") {
+        // 3.7.6: the button can come late in a tab nobody looks at, so it is tried again by itself
+        if (!tempReady(st) && freshChat() && Date.now() - tempAt > 20000) { tempAt = Date.now(); await tempOn(); }
+        if (tempReady(st) && freshChat()) { st.state = "attach"; st.tempMiss = 0; note("محادثة عابرة ✓ أكمّل"); save(st); await attachAgain(); } }
       else if (idle()) await nextWork();
     } catch (e) { note("خطأ: " + e.message); }
     finally { working = false; }
