@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const F = await import("./shelf.js" + Q);
-export const VERSION = "4.3", NEED_CORE = "1.1";
+export const VERSION = "4.4", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", src: {}, lib: {}, auto: false, tab: "new", books: [], run: null, alt: { books: [], run: null } }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -247,6 +247,7 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const LV = { grad: "دراسات عليا", advanced: "بكالوريوس متقدم", undergrad: "بكالوريوس" };
 const chosen = () => { const out = []; if (!R().run) return out; for (const g of R().run.groups) { const p = pool(g.id).sort((a, b) => (b.no ? 1 : 0) - (a.no ? 1 : 0)), k = Math.max(g.need, p.filter((b) => b.no).length); out.push({ g, list: p.slice(0, k), more: p.slice(k) }); } return out; };
 // a number once taken stays with its book: `no` is set when he takes the result (or copies it)
+const searching = () => running && !!R().run && !R().run.end;   // files being fetched don't keep him from taking a result
 const firstFree = () => Math.max(S.next || 1, ...[...S.books, ...((S.alt || {}).books || [])].map((b) => (b.no || 0) + 1));
 const EDW = (b) => (b.e && !/^\d{4}$/.test(b.e) ? "، " + b.e : "");
 function facts(b) { const f = b.f || {}; return [(b.a || []).slice(0, 4).join(", "), (f.year || b.gy || "") + (f.firstYear ? ` (أول طبعة ${f.firstYear})` : ""), b.p || (f.cat || {}).publisher, f.pages ? f.pages + " صفحة" : "", LV[b.lv]].filter(Boolean).join(" · "); }
@@ -282,7 +283,7 @@ function paint() {
   $("maybeN").textContent = `(${M.length})`; $("noN").textContent = `(${N.length})`;
   $("maybes").replaceChildren(...M.map((b) => card(b))); $("nos").replaceChildren(...N.map((b) => { const d = el("div", "facts"); d.style.marginTop = "6px"; d.append(el("span", "en", b.t), " — " + (b.off ? "شلته أنت" : b.why)); return d; }));
   $("maybeBox").classList.toggle("hide", !M.length); $("noBox").classList.toggle("hide", !N.length);
-  $("take").disabled = running || !fresh1; $("take").classList.toggle("hide", !fresh1); $("take").textContent = `اعتمدها، وتدخل المصنع لحالها (${fresh1})`;
+  $("take").disabled = searching() || !fresh1; $("take").classList.toggle("hide", !fresh1); $("take").textContent = `اعتمدها، وتدخل المصنع لحالها (${fresh1})`;
   $("copy").disabled = !total && !H.length && !(S.aside || []).length;
 }
 function paintLink() { $("linkPanel").classList.toggle("hide", !!link); $("allowPanel").classList.toggle("hide", !link || !!S.allow2); lock(); if (link && vnum(link) < vnum(NEED_CORE)) say("حدّث الصفحة عشان تجي نسخة الوصلة الجديدة."); }
@@ -335,7 +336,7 @@ function paintAside() {
 }
 /** His one press: the books on the screen take their numbers for good and join the line, and their files start coming. */
 async function take() {
-  const o = build().used.filter((x) => !x.b.no); if (!o.length || running) return;
+  const o = build().used.filter((x) => !x.b.no); if (!o.length || searching()) return;
   intoList(o); S.auto = true; save(); paint();
   $("copied").textContent = `اعتمدت ${o.length}: ${o.map((x) => x.n).join("، ")}. ملفاتها تنزل لحالها بالدور، وتشوفها في «الملفات».`;
   await share(); await refill();
@@ -397,9 +398,9 @@ async function account() {
 /** The list for the factory's page, one small file in «تحت الشغل»: every number and where its file stands. Written only when it changed. */
 let shared = "";
 async function share(a) {
-  a = a || await account(); if (a.st !== "ok" || !a.work || !holder) return;
+  a = a || await account(); if (a.st !== "ok" || !holder) return;
   const o = { auto: S.auto, rows: a.rows.map((r) => ({ n: r.n, t: r.t, st: r.st, why: r.why, next: r.next })) }, t = JSON.stringify(o); if (t === shared) return;
-  await F.note(a, "القائمة.json", JSON.stringify({ v: 1, at: Date.now(), ...o })); shared = t;
+  await F.note(await F.where(false, true), "القائمة.json", JSON.stringify({ v: 1, at: Date.now(), ...o })); shared = t;
 }
 // one finder page does the work by itself; a second one open leaves it alone. The factory's page sees this lock and knows the finder is open.
 let holder = false;
