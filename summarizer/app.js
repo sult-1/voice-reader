@@ -11,21 +11,21 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229i";
-import { marked } from "./vendor/marked.esm.js?v=20261229i";
-import * as core from "./core.js?v=20261229i";
-import { readBook } from "./pdftext.js?v=20261229i";
-import { findFigures } from "./figures.js?v=20261229i";
-import { buildPdf } from "./pdfbuild.js?v=20261229i";
-import { svgToPng } from "./mathsvg.js?v=20261229i";
-import * as tts from "./tts.js?v=20261229i";
-import * as web from "./drivesend.js?v=20261229i";
-import * as rev from "./review.js?v=20261229i";
-import { paintChain } from "./chain.js?v=20261229i";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229i";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229j";
+import { marked } from "./vendor/marked.esm.js?v=20261229j";
+import * as core from "./core.js?v=20261229j";
+import { readBook } from "./pdftext.js?v=20261229j";
+import { findFigures } from "./figures.js?v=20261229j";
+import { buildPdf } from "./pdfbuild.js?v=20261229j";
+import { svgToPng } from "./mathsvg.js?v=20261229j";
+import * as tts from "./tts.js?v=20261229j";
+import * as web from "./drivesend.js?v=20261229j";
+import * as rev from "./review.js?v=20261229j";
+import { paintChain } from "./chain.js?v=20261229j";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229j";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229i";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229j";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -345,6 +345,7 @@ async function keepOpen() {
   oneGem = bridge && !gemPaused && wants && gemTabs === 1 ? oneGem || Date.now() : 0;   // 3.25: a tab that died leaves one working: after 10 minutes another takes its place
   noFinder = c.list && c.list.auto && !c.open && c.list.rows.some((r) => r.next) ? noFinder || Date.now() : 0;
   for (const [k, since, gap] of [["gemini", noGem, 10], ["gemini", oneGem && oneGem + 10 * 60000, 60], ["finder", noFinder, 30]]) if (since && Date.now() - since > 90000 && Date.now() - tried[k] > gap * 60000) { tried[k] = Date.now(); web.openTab(k); }
+  if (noGem || noFinder) paintSoon();
 }
 setInterval(() => { keepOpen().catch((e) => console.warn("keepOpen:", e)); }, 60000);
 let painting = null, paintAgain = false;
@@ -932,8 +933,9 @@ async function auditNext(books) {
 function tellHim(stem, why, title = "كتاب وقف") { try { if (window.Notification && Notification.permission === "granted") new Notification("مصنع الكتب: " + title, { body: `${stem}\n${why}`, tag: stem, requireInteraction: true }); } catch (e) { /* the line at the top is enough */ } }
 const TITLE = document.title;
 async function paintHeld(books) {
-  const l = books.filter((b) => b.s && b.s.status === "failed"), box = $("held"); box.classList.toggle("hide", !l.length); document.title = (l.length ? `⚠ ${l.length} وقف، ` : "") + TITLE;
-  box.replaceChildren(...(l.length ? [el("b", { textContent: l.length === 1 ? "كتاب واحد وقف ويحتاجك. الباقي ماشي." : `${l.length} كتب وقفت وتحتاجك. الباقي ماشي.` }), ...l.map((b) => el("div", { textContent: `${b.stem}: ${b.s.note || "خطأ"}` }))] : []));
+  const l = books.filter((b) => b.s && b.s.status === "failed"), box = $("held"); quiet = [["جيميناي", noGem], ["باحث الكتب", noFinder]].filter(([, t]) => t && Date.now() - t > 4 * 60000);   // 3.26: a page that went silent (closed, or put to sleep by Chrome) is said here; keepOpen opens it again
+  box.classList.toggle("hide", !l.length && !quiet.length); document.title = (l.length ? `⚠ ${l.length} وقف، ` : "") + TITLE;
+  box.replaceChildren(...(l.length ? [el("b", { textContent: l.length === 1 ? "كتاب واحد وقف ويحتاجك. الباقي ماشي." : `${l.length} كتب وقفت وتحتاجك. الباقي ماشي.` }), ...l.map((b) => el("div", { textContent: `${b.stem}: ${b.s.note || "خطأ"}` }))] : []), ...quiet.map(([k, t]) => el("div", { textContent: `صفحة ${k} ساكتة من ${Math.round((Date.now() - t) / 60000)} دقيقة. أفتح لك وحدة جديدة لحالي، ولو ما فتحت افتحها أنت.` })));
   if (l.length && window.Notification && Notification.permission === "default") { const x = el("button", { textContent: "نبهني من المتصفح لو وقف كتاب" }); x.onclick = () => Notification.requestPermission().then(() => paintSoon()); box.append(x); }
   const all = (await kv("checkStats").catch(() => null)) || {}; await paintReviewed(books, all).catch((e) => console.warn(e));
   const st = Object.values(all), sum = (f) => st.reduce((a, x) => a + (x[f] || 0), 0), cs = (await kv("causes").catch(() => null)) || [];
