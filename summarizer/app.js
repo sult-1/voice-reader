@@ -11,20 +11,20 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229b";
-import { marked } from "./vendor/marked.esm.js?v=20261229b";
-import * as core from "./core.js?v=20261229b";
-import { readBook } from "./pdftext.js?v=20261229b";
-import { findFigures } from "./figures.js?v=20261229b";
-import { buildPdf } from "./pdfbuild.js?v=20261229b";
-import { svgToPng } from "./mathsvg.js?v=20261229b";
-import * as tts from "./tts.js?v=20261229b";
-import * as web from "./drivesend.js?v=20261229b";
-import { paintChain } from "./chain.js?v=20261229b";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229b";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229c";
+import { marked } from "./vendor/marked.esm.js?v=20261229c";
+import * as core from "./core.js?v=20261229c";
+import { readBook } from "./pdftext.js?v=20261229c";
+import { findFigures } from "./figures.js?v=20261229c";
+import { buildPdf } from "./pdfbuild.js?v=20261229c";
+import { svgToPng } from "./mathsvg.js?v=20261229c";
+import * as tts from "./tts.js?v=20261229c";
+import * as web from "./drivesend.js?v=20261229c";
+import { paintChain } from "./chain.js?v=20261229c";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229c";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229b";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229c";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -852,14 +852,14 @@ async function paintDrive() {
     if (!TEST) $("driveLink").classList.remove("hide");
   } else {
     txt.className = "bad";
-    txt.textContent = "الرفع للدرايف يحتاج وصلة صغيرة تتركب مرة وحدة. اضغط الزر، وبعدين «Install» في الصفحة اللي تفتح، وارجع هنا.";
+    txt.textContent = "الرفع للدرايف يحتاج وصلة صغيرة تتركب مرة وحدة. اضغط الزر، وبعدين «Install» في صفحة Tampermonkey اللي تفتح، وارجع هنا.";
     $("driveLink").classList.remove("hide");
     if (s === "ask") $("allowDrive").classList.remove("hide");
   }
   if (driveErr) $("driveTry").classList.remove("hide");
   return s;
 }
-$("driveLink").onclick = () => { linkAsked = true; window.open("../drive/drive.user.js", "_blank"); };
+$("driveLink").onclick = () => { linkAsked = true; window.open("https://raw.githubusercontent.com/sult-1/voice-reader/main/drive/drive.user.js", "_blank"); };   // from this address Tampermonkey opens its install page; from our own site the page's service worker answers first and only the code shows
 let linkAsked = false;
 document.addEventListener("visibilitychange", () => {   // back from installing: the page has to load again to meet the helper
   if (document.hidden || !linkAsked || web.linked()) return;

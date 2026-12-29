@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const F = await import("./shelf.js" + Q);
-export const VERSION = "4.4", NEED_CORE = "1.1";
+export const VERSION = "4.5", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", src: {}, lib: {}, auto: false, tab: "new", books: [], run: null, alt: { books: [], run: null } }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -516,7 +516,7 @@ async function probe() {
 async function allowedNow() { say("أتأكد إن الوصلة مسموح لها"); if (await probe()) { say(""); return true; } say("سماح القراءة ما هو شغال الحين. الخطوات فوق ترجعه."); scrollTo({ top: 0, behavior: "smooth" }); return false; }
 $("allow").onclick = async () => { $("allow").disabled = true; $("allowSaid").textContent = "أجرب…"; const ok = await probe(); $("allow").disabled = false; $("allowSaid").textContent = ok ? "" : "للحين ما انفتح السماح. تأكد إن النجمة * انضافت وانحفظت، وحدّث الصفحة."; if (ok) say("تمام، كل شيء جاهز. اختر العلوم واضغط «ابحث»."); };
 let sent = false;
-$("install").onclick = () => { sent = true; open("finder.user.js", "_blank"); };
+$("install").onclick = () => { sent = true; open("https://raw.githubusercontent.com/sult-1/voice-reader/main/finder/finder.user.js", "_blank"); };
 document.addEventListener("visibilitychange", () => { if (!document.hidden && sent && !link) location.reload(); });
 addEventListener("beforeunload", (e) => { if (running) e.preventDefault(); });
 tab(["new", "alt", "files", "mine"].includes(S.tab) ? S.tab : "files"); paintAside();
