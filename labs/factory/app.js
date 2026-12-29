@@ -11,21 +11,21 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229f";
-import { marked } from "./vendor/marked.esm.js?v=20261229f";
-import * as core from "./core.js?v=20261229f";
-import { readBook } from "./pdftext.js?v=20261229f";
-import { findFigures } from "./figures.js?v=20261229f";
-import { buildPdf } from "./pdfbuild.js?v=20261229f";
-import { svgToPng } from "./mathsvg.js?v=20261229f";
-import * as tts from "./tts.js?v=20261229f";
-import * as web from "./drivesend.js?v=20261229f";
-import * as rev from "./review.js?v=20261229f";
-import { paintChain } from "./chain.js?v=20261229f";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229f";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229g";
+import { marked } from "./vendor/marked.esm.js?v=20261229g";
+import * as core from "./core.js?v=20261229g";
+import { readBook } from "./pdftext.js?v=20261229g";
+import { findFigures } from "./figures.js?v=20261229g";
+import { buildPdf } from "./pdfbuild.js?v=20261229g";
+import { svgToPng } from "./mathsvg.js?v=20261229g";
+import * as tts from "./tts.js?v=20261229g";
+import * as web from "./drivesend.js?v=20261229g";
+import * as rev from "./review.js?v=20261229g";
+import { paintChain } from "./chain.js?v=20261229g";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229g";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229f";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229g";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -694,11 +694,12 @@ async function rasterSvg(svg, pw, ph) {
   } finally { URL.revokeObjectURL(url); }
 }
 const pngOf = (c) => new Promise((res) => c.toBlob(async (b) => res(new Uint8Array(await b.arrayBuffer())), "image/png"));
+const BAD_MATH = '[data-mml-node="merror"], [data-mjx-error], [data-mml-node="mtext"][fill="red"]';   // 3.23: a command MathJax does not know is printed as red code: not drawn either
 async function renderMath(tex, display, size) {
   const node = window.MathJax.tex2svg(tex, { display });
   const svg = node.querySelector("svg");
   // MathJax draws TeX it can't read as a red error box: that counts as not drawn (pdfbuild tidies and tries again)
-  if (!svg || svg.querySelector('[data-mml-node="merror"], [data-mjx-error]')) return null;
+  if (!svg || svg.querySelector(BAD_MATH)) return null;
   return svgToPng(svg.outerHTML, size, rasterSvg);
 }
 let fonts = null;
@@ -854,7 +855,7 @@ async function endRun(p, run) {
   Object.assign(s, { status: "replies", run: null, got: Object.fromEntries(Object.keys(got).map((k) => [k, { words: core.countWords(got[k]) }])), notBefore: say1 ? Date.now() + 5 * 60000 : 0 });
   await saveState(s); fire("bsum:forget", run.id);
 }
-const drawsMath = async (tex) => { try { const n = window.MathJax.tex2svg(tex, { display: true }); return !!n.querySelector("svg") && !n.querySelector('[data-mml-node="merror"], [data-mjx-error]'); } catch (e) { return false; } };
+const drawsMath = async (tex) => { try { const n = window.MathJax.tex2svg(tex, { display: true }); return !!n.querySelector("svg") && !n.querySelector(BAD_MATH); } catch (e) { return false; } };
 
 /** This book stops here, before its audio and Drive; the others carry on. */
 async function hold(stem, at, why) {
@@ -1366,7 +1367,7 @@ async function fakeAnswer(stem, id, kind, pls, msgs) {
   for (const [i, p] of pls.entries()) {
     const n = fakeSeen[stem + kind + p.index] = (fakeSeen[stem + kind + p.index] || 0) + 1, head = `[[PART ${i + 1} | PAGES ${p.start + 1}-${p.end + 1}]]\n`, tail = `\n[[END PART ${i + 1} | CHECKED]]`;
     const line = (all[p.index] || "").split("\n").find((l) => l.length > 60 && !/[$#[]/.test(l)) || "";
-    got[i + 1] = { text: kind === "sum" ? `[[PART ${i + 1} | PAGES ${p.start + 1}-${p.end + 1}]]\n\n# Part again ${p.index}\n\nThe text of a part that was missing and came back when it was asked for again.\n\n[[END PART ${i + 1} | NEXT PAGE ${p.end + 2}]]` : head + (kind === "math" ? "EQ 1: \\frac{a}{b}" : n > 1 || !line ? "OK" : `ERROR page ${p.start + 1}\nWAS: ${line.slice(0, 50)}\nNOW: CORRECTED ${line.slice(0, 50)}\nWHY: test`) + tail };
+    got[i + 1] = { text: kind === "sum" ? `[[PART ${i + 1} | PAGES ${p.start + 1}-${p.end + 1}]]\n\n# Part again ${p.index}\n\nThe text of a part that was missing and came back when it was asked for again.\n\n[[END PART ${i + 1} | NEXT PAGE ${p.end + 2}]]` : head + (kind === "math" ? "EQ 1: \\frac{a}{b}" : FAKE === "bad" && p.index === 2 ? `ERROR page ${p.start + 1}\nWAS: words that are not in the summary\nNOW: other words\nWHY: test ${n}` : n > 1 || !line ? "OK" : `ERROR page ${p.start + 1}\nWAS: ${line.slice(0, 50)}\nNOW: CORRECTED ${line.slice(0, 50)}\nWHY: test`) + tail };
   }
   await onProgress({ id, stem, got, state: "done", k: pls.length, n: pls.length, note: "" });
 }
@@ -1398,7 +1399,7 @@ async function fakeRun(stem) {
     await sleep(15000);
   }
   if (FAKE === "miss") delete got[s.plan.length];
-  if (FAKE === "math") got[1].text = got[1].text.replace("\\frac{d^2 r}{d\\tau^2}", "\\undefinedmacro{x}{");
+  if (FAKE === "math") got[1].text = got[1].text.replace("\\frac{d^2 r}{d\\tau^2}", "\\begin{foo}x\\end{foo} \\undefinedmacro{x}");
   await onProgress({ id, stem, got, state: "done", k: s.plan.length, n: s.plan.length, note: "" });
 }
 
