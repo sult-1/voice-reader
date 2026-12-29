@@ -11,22 +11,25 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261228c";
-import { marked } from "./vendor/marked.esm.js?v=20261228c";
-import * as core from "./core.js?v=20261228c";
-import { readBook } from "./pdftext.js?v=20261228c";
-import { findFigures } from "./figures.js?v=20261228c";
-import { buildPdf } from "./pdfbuild.js?v=20261228c";
-import { svgToPng } from "./mathsvg.js?v=20261228c";
-import * as tts from "./tts.js?v=20261228c";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261228c";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229a";
+import { marked } from "./vendor/marked.esm.js?v=20261229a";
+import * as core from "./core.js?v=20261229a";
+import { readBook } from "./pdftext.js?v=20261229a";
+import { findFigures } from "./figures.js?v=20261229a";
+import { buildPdf } from "./pdfbuild.js?v=20261229a";
+import { svgToPng } from "./mathsvg.js?v=20261229a";
+import * as tts from "./tts.js?v=20261229a";
+import * as web from "./drivesend.js?v=20261229a";
+import { paintChain } from "./chain.js?v=20261229a";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229a";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261228c";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229a";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
 let selfUpd = null;   // 3.9: the newer version the page waits to update itself to (see self-update)
+const SIDE = "تحت الشغل", LIST = "القائمة.json";   // the finder's side: books that wait, and its list of all numbers
 const IN = "الكتب", FINAL = "الكتب النهائية", WORK = "الأجزاء";
 const STATE = "الحالة.json", REPLIES = "ردود جيميناي.txt", REPORT = "تقرير.txt";
 const GEMINI = "https://gemini.google.com/app";
@@ -125,7 +128,7 @@ async function paintFolder() {
   const s = await folderStatus();
   const txt = $("folderState");
   for (const b of ["pickFolder", "allowFolder", "changeFolder"]) $(b).classList.add("hide");
-  for (const p of ["factoryPanel", "queuePanel", "drivePanel"]) $(p).classList.toggle("hide", s !== "ok");
+  for (const p of ["factoryPanel", "queuePanel", "drivePanel", "chainPanel"]) $(p).classList.toggle("hide", s !== "ok");
   if (s === "unsupported") {
     txt.className = "bad";
     txt.textContent = "هالمتصفح ما يقدر يحفظ في مجلد على جهازك. افتح الصفحة في Chrome على الكمبيوتر.";
@@ -145,6 +148,7 @@ async function paintFolder() {
     await sub(root, IN); await sub(root, FINAL); await sub(root, WORK);
     await paintQueue();
     await paintDrive();
+    chainNow().catch((e) => console.warn("chain:", e));
     upgradeRunning().catch(console.error);
     libraryBackfill().then(syncDrive).catch((e) => console.error(e));
   }
@@ -309,8 +313,33 @@ function statusOf(b) {
   return { text: s.status };
 }
 
+let chainT = 0, chainLate = 0;
+function chainSoon(ms) { if (!chainLate) chainLate = setTimeout(() => { chainLate = 0; chainNow().catch(() => {}); }, ms); }
+/** «سير الكتب»: every number on his list and where it stands, from the file to Drive. */
+async function chainNow() {
+  if (!root || TEST && !Q.get("chain")) return;
+  const fin = {}; for await (const [name, h] of (await sub(root, FINAL)).entries()) if (h.kind === "file" && finished(name)) fin[name] = 1;
+  let list = null; try { list = JSON.parse(await readText(await sub(root, SIDE, false), LIST)); } catch (e) { /* the finder has not written it yet */ }
+  const books = await queue(), left = await driveLeft();
+  const open = !!(await navigator.locks.query()).held.find((l) => l.name === "bf-page");
+  paintChain($("chain"), { books: books.map((b) => ({ ...b, st: statusOf(b) })), list, fin, left: new Set(left.map((x) => x.name)), now: driveNow, err: driveErr, linked: !!web.linked(), finder: open, on: factoryOn, numOf, titleOf, suffix: core.SHORT_SUFFIX });
+  chainT = Date.now();
+  return { books, list, open };
+}
+// 3.18: one page is enough to start the chain. While the factory runs, the helper opens Gemini or the
+// finder's page in the background when the work needs it and it isn't open.
+const tried = { gemini: 0, finder: 0 }; let noGem = 0, noFinder = 0;
+async function keepOpen() {
+  if (!root || TEST || !factoryOn || !web.linked()) return;
+  const c = await chainNow(); if (!c) return;
+  const wants = c.books.some((b) => !b.s || ["planned", "gemini"].includes(b.s.status));
+  noGem = bridge && !gemPaused && wants && !geminiAlive() && !gemTabs ? noGem || Date.now() : 0;
+  noFinder = c.list && c.list.auto && !c.open && c.list.rows.some((r) => r.next) ? noFinder || Date.now() : 0;
+  for (const [k, since, gap] of [["gemini", noGem, 10], ["finder", noFinder, 30]]) if (since && Date.now() - since > 90000 && Date.now() - tried[k] > gap * 60000) { tried[k] = Date.now(); web.openTab(k); }
+}
+setInterval(() => { keepOpen().catch((e) => console.warn("keepOpen:", e)); }, 60000);
 let painting = null, paintAgain = false;
-function paintSoon() { if (painting) { paintAgain = true; return; } painting = setTimeout(async () => { await paintQueue().catch(() => {}); painting = null; if (paintAgain) { paintAgain = false; paintSoon(); } }, 150); }
+function paintSoon() { if (painting) { paintAgain = true; return; } painting = setTimeout(async () => { await paintQueue().catch(() => {}); if (Date.now() - chainT > 4000) await chainNow().catch((e) => console.warn("chain:", e)); else chainSoon(4500); painting = null; if (paintAgain) { paintAgain = false; paintSoon(); } }, 150); }
 async function paintQueue() {
   if (!root) return;
   const list = $("queue");
@@ -538,8 +567,9 @@ function paintPause() {
   b.classList.toggle("primary", gemPaused);
 }
 $("pauseGemini").onclick = () => {
-  fire("bsum:pause", gemPaused ? "0" : "1");
-  say(gemPaused ? "رجّعت جيميناي. التبويبات تكمّل من نفس الجزء." : "وقّفت جيميناي مؤقتاً. التبويبات تخلص الرد اللي تكتبه الحين وما ترسل شيء بعده. الصوت يكمّل عادي.");
+  const was = gemPaused;
+  fire("bsum:pause", was ? "0" : "1");
+  say(was ? "رجّعت جيميناي. التبويبات تكمّل من نفس الجزء." : "وقّفت جيميناي مؤقتاً. التبويبات تخلص الرد اللي تكتبه الحين وما ترسل شيء بعده. الصوت يكمّل عادي.");
 };
 document.addEventListener("bsum:lanes", (e) => { const n = +e.detail; if (n !== gemTabs) { gemTabs = n; paintBridge(); } });
 // 3.5: every 5 minutes, which version of the Gemini tool is on the site; the tool's own part on this
@@ -802,73 +832,95 @@ async function driveDest() {
 }
 const drivePath = () => (drive.name === FINAL ? `«${FINAL}»` : drive.name === DRIVE_TOP ? `«${DRIVE_TOP}/${FINAL}»` : `«${drive.name}/${DRIVE_TOP}/${FINAL}»`);
 function driveNote(t, bad = false) { const n = $("driveNote"); n.textContent = t || ""; n.className = bad ? "bad" : "muted"; }
+// 3.18 (his ask, Dec 29): the finished files go up by themselves through Drive's own web page, in a background
+// tab that the installed helper opens and closes, so no Google program is needed. The Drive disk stays
+// as a second way where the helper isn't installed. What has arrived is kept by name and size
+// («driveSent»), so nothing goes twice, whichever way it went.
+let driveErr = null, driveNow = null;          // why the last try failed; the file on its way {name, text}
+const sentRec = async () => (await kv("driveSent").catch(() => null)) || {};
+const folderId = (t) => { const m = /(?:folders\/)?([\w-]{20,80})(?:[/?#]|$)/.exec(String(t || "").trim()); return m ? m[1] : null; };
 async function paintDrive() {
-  const s = await driveStatus(), txt = $("driveState");
-  for (const b of ["pickDrive", "allowDrive", "changeDrive"]) $(b).classList.add("hide");
-  if (s === "none") {
-    txt.className = "muted";
-    txt.textContent = `عشان توصل الكتب لجوالك: ثبّت برنامج Google Drive للكمبيوتر وسجّل دخول، وبعدين اختر هنا «${DRIVE_TOP}» من قرص الدرايف (غالباً G:، داخل My Drive)، أو «My Drive» نفسه لو ما عندك «${DRIVE_TOP}»: أسويه وداخله «${FINAL}»، وأنسخ له كل كتاب يخلص بنفس اسمه.`;
-    $("pickDrive").classList.remove("hide");
-  } else if (s === "ask") {
-    txt.className = "muted";
-    txt.textContent = `المتصفح يبي إذنك مرة ثانية لمجلد الدرايف «${drive.name}». اضغط «اسمح» واختر «السماح في كل زيارة» عشان ما يسألك بعد كل تشغيل للكمبيوتر. الكتب تنتظر لين تسمح.`;
-    $("allowDrive").classList.remove("hide"); $("changeDrive").classList.remove("hide");
-  } else if (s === "gone") {
-    txt.className = "bad";
-    txt.textContent = `قرص Google Drive ما هو على هالكمبيوتر، فالملخصات الجديدة ما تنسخ للدرايف لحالها. تلقاها في «${FINAL}» داخل مجلد المصنع. لو ركّبت برنامج Google Drive مرة ثانية اضغط «غيّر» واختر «${DRIVE_TOP}».`;
-    $("changeDrive").classList.remove("hide");
+  const s = await driveStatus(), txt = $("driveState"), id = await kv("driveFolder").catch(() => null), on = web.linked() && !TEST;
+  for (const b of ["allowDrive", "driveLink", "driveIdRow", "driveTry"]) $(b).classList.add("hide");
+  if (on) {
+    txt.className = id ? "ok" : "bad";
+    txt.textContent = id ? `الدرايف ✓ كل كتاب يخلص يرتفع ملخصه وصوته لحالهم إلى «${FINAL}». المصنع يفتح تبويب الدرايف وقت الرفع ويسكره، وما عليك إلا حسابك يكون مسجل دخول.` : `الصق رابط مجلد «${FINAL}» من الدرايف مرة وحدة.`;
+    if (!id) $("driveIdRow").classList.remove("hide");
   } else if (s === "ok") {
     txt.className = "ok";
-    txt.textContent = `الدرايف ✓ الكتب تنسخ لـ${drivePath()}.`;
-    if (!TEST) $("changeDrive").classList.remove("hide");
-  } else txt.textContent = "";
+    txt.textContent = `الدرايف ✓ الكتب تنسخ لـ${drivePath()} عن طريق برنامج Google Drive.`;
+    if (!TEST) $("driveLink").classList.remove("hide");
+  } else {
+    txt.className = "bad";
+    txt.textContent = "الرفع للدرايف يحتاج وصلة صغيرة تتركب مرة وحدة. اضغط الزر، وبعدين «Install» في الصفحة اللي تفتح، وارجع هنا.";
+    $("driveLink").classList.remove("hide");
+    if (s === "ask") $("allowDrive").classList.remove("hide");
+  }
+  if (driveErr) $("driveTry").classList.remove("hide");
   return s;
 }
-async function pickDrive() {
-  try {
-    const h = await window.showDirectoryPicker({ id: "bsumdrive", mode: "readwrite" });
-    await kv("drive", h);
-  } catch (e) {
-    if (e.name !== "AbortError") driveNote("ما قدرت أفتح هالمجلد: " + e.message + ". اختر «My Drive» نفسه أو مجلد داخله، مو القرص كله.", true);
-  }
-  if ((await paintDrive()) === "ok") syncDrive();
-}
-$("pickDrive").onclick = pickDrive;
-$("changeDrive").onclick = pickDrive;
-$("allowDrive").onclick = async () => { await drive.requestPermission({ mode: "readwrite" }); if ((await paintDrive()) === "ok") syncDrive(); };
+$("driveLink").onclick = () => { linkAsked = true; window.open("../drive/drive.user.js", "_blank"); };
+let linkAsked = false;
+document.addEventListener("visibilitychange", () => {   // back from installing: the page has to load again to meet the helper
+  if (document.hidden || !linkAsked || web.linked()) return;
+  linkAsked = false; if (!audioBusy && !tts.stats.doing.size && !pendingUpd) location.reload(); else driveNote("ركبتها؟ حدّث هالصفحة لما يخلص اللي شغال عليه الحين.");
+});
+$("driveIdSave").onclick = async () => { const id = folderId($("driveId").value); if (!id) return driveNote("هذا مو رابط مجلد في الدرايف.", true); await kv("driveFolder", id); driveNote(""); await paintDrive(); syncDrive(); };
+$("driveTry").onclick = () => { driveErr = null; paintDrive(); syncDrive(); };
+$("allowDrive").onclick = async () => { await drive.requestPermission({ mode: "readwrite" }); await paintDrive(); syncDrive(); };
 
 let syncing = null;
 function syncDrive() {
-  if (!syncing) syncing = copyToDrive().catch((e) => { console.error(e); driveNote("ما قدرت أنسخ للدرايف: " + ((e && e.message) || e) + ". أحاول مرة ثانية بعد شوي.", true); }).finally(() => { syncing = null; });
+  if (!syncing) syncing = copyToDrive().catch((e) => { console.error(e); driveNote("ما قدرت أوصّل للدرايف: " + ((e && e.message) || e) + ". أحاول مرة ثانية بعد شوي.", true); }).finally(() => { syncing = null; driveNow = null; paintSoon(); });
   return syncing;
 }
 async function driveForce(name) { const f = new Set((await kv("driveForce").catch(() => null)) || []); f.add(name); await kv("driveForce", [...f]); }
 /** What else the factory is doing, for the audio log (3.4): a slow minute of audio can then be read against it. */
 async function doing(tag, p) { tts.stats.doing.add(tag); try { return await p; } finally { tts.stats.doing.delete(tag); } }
-async function copyToDrive() { return doing("drive", copyToDriveNow()); }
-async function copyToDriveNow() {
-  if (!root || (await driveStatus()) !== "ok") return;
-  const fin = await sub(root, FINAL), dest = await driveDest();
-  const names = [];
-  for await (const [name, h] of fin.entries()) if (h.kind === "file" && finished(name)) names.push(name);
-  names.sort((a, b) => numOf(a) - numOf(b) || a.localeCompare(b, undefined, { numeric: true }));  // PDF before its audio
-  let copied = 0;
-  // a book built again («أعد بناء الـPDF») is copied over its old copy, same name, even if the size matches
-  const force = new Set((await kv("driveForce").catch(() => null)) || []);
-  for (const name of names) {
-    const f = await read(fin, name);
-    let have = -1;
-    try { have = (await read(dest, name)).size; } catch (e) { /* not there yet */ }
-    if (have === f.size && !force.has(name)) continue;
-    driveNote(`أنسخ للدرايف: ${name}…`);
-    await write(dest, name, f);
-    if (force.delete(name)) await kv("driveForce", [...force]);
-    copied++;
-  }
-  const count = names.length;
-  driveNote(count ? `ملفات الكتب في الدرايف: ${count}${copied ? ` (نسخت الحين ${copied})` : ""}. آخر مرة شيّكت: ${new Date().toLocaleTimeString("ar", { hour: "numeric", minute: "2-digit" })}` : "ما فيه كتب خلصت للحين.");
+/** Finished files that have not arrived, PDF before its audio, in number order. */
+async function driveLeft() {
+  const fin = await sub(root, FINAL), sent = await sentRec(), force = new Set((await kv("driveForce").catch(() => null)) || []), out = [];
+  for await (const [name, h] of fin.entries()) if (h.kind === "file" && finished(name)) { const f = await h.getFile(); if (f.size && (!sent[name] || sent[name].size !== f.size || force.has(name))) out.push({ name, size: f.size, force: force.has(name) }); }
+  return out.sort((a, b) => numOf(a.name) - numOf(b.name) || a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
-setInterval(() => { if (root) syncDrive(); }, 10 * 60000);
+/** One page at a time: a second factory page leaves the delivery to the first. */
+async function copyToDrive() {
+  if (TEST) return doing("drive", copyToDriveNow());
+  return navigator.locks.request("bsum-drive", { ifAvailable: true }, async (l) => { if (l) await copyToDriveNow(); });
+}
+async function arrived(name, size, how) {
+  const all = await sentRec(); all[name] = { size, how, at: Date.now() }; await kv("driveSent", all);
+  const force = new Set((await kv("driveForce").catch(() => null)) || []); if (force.delete(name)) await kv("driveForce", [...force]);
+}
+const WAITS = [2, 5, 10, 20, 30];               // minutes until the next try after a failure
+async function copyToDriveNow() {
+  if (!root) return;
+  const id = await kv("driveFolder").catch(() => null), viaWeb = web.linked() && id && !TEST, disk = viaWeb ? "" : await driveStatus();
+  if (!viaWeb && disk !== "ok") return paintDrive();
+  if (driveErr && Date.now() < driveErr.next) return;
+  let dest = null, count = 0;
+  if (!viaWeb) {                                // the disk shows what is there already
+    dest = await driveDest();
+    for (const x of await driveLeft()) { let have = -1; try { have = (await read(dest, x.name)).size; } catch (e) { /* not there yet */ } if (have === x.size && !x.force) await arrived(x.name, x.size, "disk"); }
+  }
+  try {
+    for (;;) {
+      if (selfUpd) break;                       // the page is about to update itself; the rest goes after
+      const x = (await driveLeft())[0]; if (!x) break;
+      const f = await read(await sub(root, FINAL), x.name), on = (t) => { driveNow = { name: x.name, text: t }; driveNote(`${x.name}: ${t}`); chainSoon(2000); };
+      on("أجهّزه للرفع");
+      tts.stats.doing.add("drive");
+      try {
+        if (viaWeb) await web.send(id, x.name, f, { replace: x.force, on }); else await write(dest, x.name, f);
+      } catch (e) { driveErr = { name: x.name, why: (e && e.message) || String(e), n: (driveErr ? driveErr.n : 0) + 1 }; driveErr.next = Date.now() + WAITS[Math.min(WAITS.length - 1, driveErr.n - 1)] * 60000; throw e; } finally { tts.stats.doing.delete("drive"); }
+      await arrived(x.name, f.size, viaWeb ? "web" : "disk"); driveErr = null; count++;
+    }
+  } finally { if (viaWeb) web.close(); paintDrive(); }
+  const all = Object.keys(await sentRec()).length;
+  driveNote(`في الدرايف ${all} ملف${count ? ` (وصل الحين ${count})` : ""}. آخر مرة شيّكت: ${new Date().toLocaleTimeString("ar", { hour: "numeric", minute: "2-digit" })}`);
+}
+setInterval(() => { if (root) syncDrive(); }, 2 * 60000);
+web.find(() => { paintDrive(); if (root) syncDrive(); });
 
 function readerDb() {
   return new Promise((res, rej) => {
@@ -941,6 +993,10 @@ async function fail(stem, at, e) {
   setLive(stem, null);
 }
 
+async function directNext(books) {
+  const modes = (await kv("modes").catch(() => null)) || {}, sugg = (await kv("suggest").catch(() => null)) || {};
+  return books.find((x) => !x.s && (modes[x.stem] || (sugg[x.stem] || {}).mode) === "audio") || null;
+}
 async function geminiLane() {
   while (factoryOn) {
     if (selfUpd) { await nap(5000); continue; }   // 3.9: nothing new starts while the page waits to update itself
@@ -953,6 +1009,7 @@ async function geminiLane() {
     const cap = !FAKE && bridge && !older(bridge, "3.6.0") ? 2 : 1;
     const b = books.find((x) => x.s && x.s.status === "replies")
       || (inGem < cap && books.find((x) => !x.s || x.s.status === "planned"))
+      || (inGem >= cap && await directNext(books))   // 3.18: a book that goes straight to audio needs no Gemini, so it doesn't wait for a place there
       || books.find((x) => x.s && x.s.status === "gemini") || books.find((x) => !x.s || ["planned", "gemini", "replies"].includes(x.s.status));
     if (!b) { await nap(30000); continue; }
     const stem = b.stem;

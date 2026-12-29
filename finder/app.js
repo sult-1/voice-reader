@@ -7,7 +7,7 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const F = await import("./shelf.js" + Q);
-export const VERSION = "4.2", NEED_CORE = "1.1";
+export const VERSION = "4.3", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", src: {}, lib: {}, auto: false, tab: "new", books: [], run: null, alt: { books: [], run: null } }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -245,7 +245,9 @@ const WHY = (r) => { const w = r.why || ""; return /لستتك/.test(w) ? "alrea
 // --------------------------------------------------------------- paint --
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const LV = { grad: "دراسات عليا", advanced: "بكالوريوس متقدم", undergrad: "بكالوريوس" };
-const chosen = () => { const out = []; if (!R().run) return out; for (const g of R().run.groups) out.push({ g, list: pool(g.id).slice(0, g.need), more: pool(g.id).slice(g.need) }); return out; };
+const chosen = () => { const out = []; if (!R().run) return out; for (const g of R().run.groups) { const p = pool(g.id).sort((a, b) => (b.no ? 1 : 0) - (a.no ? 1 : 0)), k = Math.max(g.need, p.filter((b) => b.no).length); out.push({ g, list: p.slice(0, k), more: p.slice(k) }); } return out; };
+// a number once taken stays with its book: `no` is set when he takes the result (or copies it)
+const firstFree = () => Math.max(S.next || 1, ...[...S.books, ...((S.alt || {}).books || [])].map((b) => (b.no || 0) + 1));
 const EDW = (b) => (b.e && !/^\d{4}$/.test(b.e) ? "، " + b.e : "");
 function facts(b) { const f = b.f || {}; return [(b.a || []).slice(0, 4).join(", "), (f.year || b.gy || "") + (f.firstYear ? ` (أول طبعة ${f.firstYear})` : ""), b.p || (f.cat || {}).publisher, f.pages ? f.pages + " صفحة" : "", LV[b.lv]].filter(Boolean).join(" · "); }
 function card(b, n) {
@@ -258,7 +260,7 @@ function card(b, n) {
   const r = el("div", "row");
   const a = (u, t) => { if (!u || !/^https?:/.test(u)) return; const x = el("a", "", t); x.href = u; x.target = "_blank"; x.rel = "noopener noreferrer"; r.append(x); };
   a(f.page || (b.state !== "ok" ? b.u : ""), "صفحة الكتاب"); if (b.state !== "maybe") a(f.pdf, "ملف PDF");   // an unconfirmed copy is not linked
-  if (b.state === "ok") { const x = el("button", "", "ما أبيه"); x.onclick = () => { b.off = true; save(); paint(); }; r.append(x); }
+  if (b.no) r.append(el("span", "ok", "معتمد برقم " + b.no)); else if (b.state === "ok") { const x = el("button", "", "ما أبيه"); x.onclick = () => { b.off = true; save(); paint(); }; r.append(x); }
   if (b.state === "maybe" || b.state === "hand") { const x = el("button", "", "شفته وتمام، ضيفه"); x.onclick = () => { b.state = "ok"; b.f.how = ["أنت تأكدت منه"]; b.f.yearFrom = b.f.year ? b.f.yearFrom : "حسب جيميناي"; save(); paint(); }; r.append(x); }
   if (r.childNodes.length) d.append(r);
   return d;
@@ -266,11 +268,11 @@ function card(b, n) {
 function paint() {
   $("out").classList.toggle("hide", !R().run || !["new", "alt"].includes(S.tab));
   if (!R().run) return;
-  const ch = chosen(), box = $("books"); box.textContent = ""; let n = S.next || 1, total = 0;
+  const ch = chosen(), box = $("books"); box.textContent = ""; let n = firstFree(), total = 0, fresh1 = 0;
   for (const { g, list, more } of ch) {
     if (!list.length && running) continue;
     box.append(el("h3", "", (g.n ? g.n + ". " : "") + g.ar));
-    for (const b of list) { b.num = g.n || n++; box.append(card(b, b.num)); total++; }
+    for (const b of list) { b.num = b.no || g.n || n++; if (!b.no) fresh1++; box.append(card(b, b.num)); total++; }
     if (!list.length) box.append(el("div", "muted", "ما لقيت له كتاب مجاني يجتاز التأكد."));
     if (more.length) { const x = el("details"); x.append(el("summary", "", `احتياط (${more.length})`)); more.forEach((b) => x.append(card(b))); box.append(x); }
   }
@@ -280,6 +282,7 @@ function paint() {
   $("maybeN").textContent = `(${M.length})`; $("noN").textContent = `(${N.length})`;
   $("maybes").replaceChildren(...M.map((b) => card(b))); $("nos").replaceChildren(...N.map((b) => { const d = el("div", "facts"); d.style.marginTop = "6px"; d.append(el("span", "en", b.t), " — " + (b.off ? "شلته أنت" : b.why)); return d; }));
   $("maybeBox").classList.toggle("hide", !M.length); $("noBox").classList.toggle("hide", !N.length);
+  $("take").disabled = running || !fresh1; $("take").classList.toggle("hide", !fresh1); $("take").textContent = `اعتمدها، وتدخل المصنع لحالها (${fresh1})`;
   $("copy").disabled = !total && !H.length && !(S.aside || []).length;
 }
 function paintLink() { $("linkPanel").classList.toggle("hide", !!link); $("allowPanel").classList.toggle("hide", !link || !!S.allow2); lock(); if (link && vnum(link) < vnum(NEED_CORE)) say("حدّث الصفحة عشان تجي نسخة الوصلة الجديدة."); }
@@ -288,13 +291,13 @@ function paintList() { const n = C.lastNumber(S.list); $("listInfo").textContent
 // ---------------------------------------------------------------- copy --
 const esc = (t) => String(t || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 function build() {
-  let n = S.next || 1, html = "", text = ""; const day = new Date().toLocaleDateString("ar-u-nu-latn-ca-gregory", { day: "numeric", month: "long", year: "numeric" }); const used = [];
+  let n = firstFree(), html = "", text = ""; const day = new Date().toLocaleDateString("ar-u-nu-latn-ca-gregory", { day: "numeric", month: "long", year: "numeric" }); const used = [];
   for (const { g, list } of chosen()) {
     if (!list.length) continue;
     html += `<h2 dir="rtl">${esc(g.ar)}</h2>`; text += `\n${g.ar}\n`;
     for (const b of list) {
       const f = b.f, rows = [["المؤلف", (b.a || []).join(", ")], ["السنة والناشر", [f.year || b.gy, b.p || (f.cat || {}).publisher, f.pages && f.pages + " صفحة"].filter(Boolean).join("، ")], ["الشرح", b.x], ["السعر", "مجاني"], ["التوفر ومكان الوجود", (f.parts ? `منشور فصول، ${f.parts.length} ملف PDF مجاني.` : f.unread ? `كامل ومجاني من ناشره، وملفه ما انفتح للأداة (${day}).` : `الكتاب كامل ملف PDF مجاني، انفتح وتأكدت منه الأداة في ${day}.`)]];
-      const no = g.n || n++, title = `${no}. ${b.ar ? b.ar + " " : ""}(${b.t}${EDW(b)})`;
+      const no = b.no || g.n || n++, title = `${no}. ${b.ar ? b.ar + " " : ""}(${b.t}${EDW(b)})`;
       html += `<h3 dir="rtl">${esc(title)}</h3>` + rows.filter((r) => r[1]).map(([k, v]) => `<p dir="rtl"><b>${k}:</b> ${esc(v)}</p>`).join("");
       text += `\n${title}\n` + rows.filter((r) => r[1]).map(([k, v]) => `${k}: ${v}`).join("\n");
       for (const [k, u] of [["الرابط", f.page || f.pdf], ["ملف PDF", f.page && f.pdf]]) if (u) { html += `<p dir="rtl"><b>${k}:</b> <a href="${esc(u)}">${esc(u)}</a></p>`; text += `\n${k}: ${u}`; }
@@ -313,8 +316,9 @@ function intoList(used) {
   for (const { b, n } of used) {
     const line = `${n}. ${b.t} — ${(b.a || []).slice(0, 3).join(", ")}`, L = S.list.split("\n"), e = entries().filter((x) => x.n === n).pop();
     if (e) L[e.i] = line; else { const last = entries().pop(); last ? L.splice(last.i + 1, 0, line) : L.push(line); }
-    S.list = L.join("\n"); const f = b.f || {}; delete S.lib[n];   // where its file comes from, for «الملفات»
+    S.list = L.join("\n"); const f = b.f || {}, src0 = JSON.stringify(S.src[n] || null); b.no = n;   // where its file comes from, for «الملفات»
     if (f.parts) S.src[n] = { files: f.parts, page: f.page }; else if (f.pdf) S.src[n] = { files: [{ u: f.pdf, t: b.t }], page: f.page }; else S.src[n] = { page: f.page || b.u };
+    if (JSON.stringify(S.src[n]) !== src0) delete S.lib[n];
   }
   $("list").value = S.list; paintList();
 }
@@ -328,6 +332,13 @@ function paintAside() {
   const A = S.aside || []; $("asideBox").classList.toggle("hide", !A.length); if (!A.length) return;
   $("asideN").textContent = `(${A.flatMap((x) => x.n).join("، ")})`;
   $("asides").replaceChildren(...A.map((x) => { const d = el("div", "facts"); d.dir = "auto"; d.style.whiteSpace = "pre-wrap"; d.textContent = x.text; return d; }));
+}
+/** His one press: the books on the screen take their numbers for good and join the line, and their files start coming. */
+async function take() {
+  const o = build().used.filter((x) => !x.b.no); if (!o.length || running) return;
+  intoList(o); S.auto = true; save(); paint();
+  $("copied").textContent = `اعتمدت ${o.length}: ${o.map((x) => x.n).join("، ")}. ملفاتها تنزل لحالها بالدور، وتشوفها في «الملفات».`;
+  await share(); await refill();
 }
 async function copy() {
   const now = build(), A = S.aside || [], fresh = R().run && !(R().copied && A.length) ? now : { html: "", text: "", used: [] };
@@ -383,6 +394,29 @@ async function account() {
   });
   return { ...s, rows, stray: s.files.work.filter((f) => !f.n) };
 }
+/** The list for the factory's page, one small file in «تحت الشغل»: every number and where its file stands. Written only when it changed. */
+let shared = "";
+async function share(a) {
+  a = a || await account(); if (a.st !== "ok" || !a.work || !holder) return;
+  const o = { auto: S.auto, rows: a.rows.map((r) => ({ n: r.n, t: r.t, st: r.st, why: r.why, next: r.next })) }, t = JSON.stringify(o); if (t === shared) return;
+  await F.note(a, "القائمة.json", JSON.stringify({ v: 1, at: Date.now(), ...o })); shared = t;
+}
+// one finder page does the work by itself; a second one open leaves it alone. The factory's page sees this lock and knows the finder is open.
+let holder = false;
+try { navigator.locks.request("bf-page", () => { holder = true; refill().catch(() => {}); return new Promise(() => {}); }); } catch (e) { holder = true; }
+/** A file he put in «تحت الشغل» himself joins by itself: checked, numbered, moved to «الكتب». No site is asked. */
+async function sweep(a) {
+  const said = Object.values(S.lib), fresh1 = a.files.work.filter((f) => !said.some((l) => l.st === "work" && l.name === f.name && l.size === f.size) && !odd.has(f.name + f.size)); if (!fresh1.length) return false;
+  if (fresh1.some((f) => sizes.get(f.name) !== f.size)) { fresh1.forEach((f) => sizes.set(f.name, f.size)); return false; }   // still being copied: looked at again next time
+  running = true; fresh(); lock(); let put = 0;
+  try {
+    const known = [...Object.entries(S.lib).map(([n, l]) => ({ n: +n, ...l })), ...odd.values()];
+    for (const r of await F.sort(await F.where(false, true), books(), known, { pdfjs: await reader(), say, stop: () => stopped })) { if (r.n) { S.lib[r.n] = { ...r, at: Date.now() }; if (r.st === "ready") put++; } else odd.set(r.name + r.size, r); }
+    if (put) say(`نقلت ${put} من «${F.WORK}» إلى «${F.READY}».`);
+  } catch (e) { say("ما قدرت أفحص «" + F.WORK + "»: " + e.message); }
+  running = false; save(); lock(); return true;
+}
+const odd = new Map(), sizes = new Map();
 const mb = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + " قيقا" : Math.max(1, Math.round(n / 1e6)) + " ميقا");
 let painted = 0;
 async function paintFiles() {
@@ -446,12 +480,15 @@ async function collect({ only, force, retry, quiet } = {}) {
     if (stopped) S.auto = false;
     say(stopped ? "وقفت. اضغط «اجمع الكتب» وتكمل من مكانها." : (put ? `نقلت ${put} من «${F.WORK}» إلى «${F.READY}». ` : "") + (got ? `نزّلت ${got}. ` : "") + (left ? `${wait1} تنتظر المصنع، وأنزّل الباقي لما يخلصون.` : "كل كتاب أقدر أنزّله صار عندك."));
   } catch (e) { S.auto = false; say("وقف الجمع: " + e.message); }
-  running = false; setBar(null); save(); lock(); paintFiles();
+  running = false; setBar(null); save(); lock(); paintFiles().then((a) => share(a)).catch(() => {});
 }
-$("goFiles").onclick = () => { if (S.auto && !running) { S.auto = false; save(); say(""); return paintFiles(); } S.auto = true; save(); collect({ retry: true }); };
+$("goFiles").onclick = () => { if (S.auto && !running) { S.auto = false; save(); say(""); share().catch(() => {}); return paintFiles(); } S.auto = true; save(); collect({ retry: true }); };
 /** While the page is open it looks every few minutes whether the factory has worked through what it had. */
-async function refill() { if (!S.auto || running || !link || !S.allow2) return; const a = await account(); if (S.tab === "files") paintFiles(); if (a.st === "ok" && a.rows.some((r) => r.next) && a.rows.filter((r) => r.st === "ready").length <= LOW) collect({ quiet: true }); }
+async function refill() {
+  if (running || !holder) return; let a = await account(); if (a.st !== "ok") return; if (await sweep(a)) a = await account(); await share(a); if (S.tab === "files") paintFiles();
+  if (!S.auto || !link || !S.allow2) return; if (a.st === "ok" && a.rows.some((r) => r.next) && a.rows.filter((r) => r.st === "ready").length <= LOW) collect({ quiet: true }); }
 setInterval(() => refill().catch(() => {}), 240000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refill().catch(() => {}); });
 // a page's address he pastes himself: its chapters or its file become that book's source
 $("goLinks").onclick = async () => {
   if (running) return; const rows = S.joins.split("\n").map((l) => { const u = l.match(/https?:\/\/[^\s،,]+/g), n = /^\s*(\d{1,4})\b/.exec(l); return u && { u, n: n ? +n[1] : null }; }).filter(Boolean);
@@ -466,6 +503,7 @@ $("goLinks").onclick = async () => {
   }
   save(); if (only.length) await collect({ only, force: true }); else { say("ولا رابط انفتح."); paintFiles(); }
 };
+$("take").onclick = () => take().catch((e) => say(e.message));
 $("copy").onclick = () => copy().catch((e) => { $("copied").textContent = "النسخ ما ضبط: " + e.message; });
 // Tampermonkey asks once whether the helper may read any site. A small neutral page tells whether he allowed it.
 // "Allow once" covers one request, so two sites must answer, and quickly.
@@ -485,4 +523,4 @@ if (R().run && !R().run.end) say("البحث وقف قبل يكمل. اللي ت
 window.bfOK = true;
 for (let i = 0; i < 12 && !link; i++) { postMessage({ bf: "ping" }, location.origin); await sleep(i < 4 ? 250 : 700); }
 paintLink(); refill().catch(() => {});
-if (/[?&]test\b/.test(location.search)) window.__bf = { S, C, J, F, account, collect, findSource, books, reader, get, json, openPdf, candidates, prompt, parse, judge, go, build, putAside, intoList, SCIENCES };
+if (/[?&]test\b/.test(location.search)) window.__bf = { refill, sweep, share, take, chosen, paint, S, C, J, F, account, collect, findSource, books, reader, get, json, openPdf, candidates, prompt, parse, judge, go, build, putAside, intoList, SCIENCES };
