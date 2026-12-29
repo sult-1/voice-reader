@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.7.5";   // 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
+  const VERSION = "3.7.6";   // 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -56,6 +56,18 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (worker) worker.postMessage([id, ms || 0]);
     return id;
   }
+  // 3.7.6 (Dec 29): Gemini opens a chat and its menus on animation frames, and Chrome gives none to a tab nobody
+  // looks at: a new chat hung («اضغط محادثة جديدة») till the tab was shown. Here frames come from the timers above too.
+  if (location.hostname === "gemini.google.com") try {
+    // A tab can call itself visible and still get no frame, so each request goes both ways and the first one runs it.
+    const raf = W.requestAnimationFrame.bind(W), caf = W.cancelAnimationFrame.bind(W), open = new Map(); let fid = 1e9;
+    W.requestAnimationFrame = (cb) => {
+      const id = ++fid, run = W.Zone && W.Zone.current && W.Zone.current.wrap ? W.Zone.current.wrap(cb, "bsum") : cb;
+      const go = (t) => { const n = open.get(id); if (n === undefined) return; open.delete(id); caf(n); run(t); };
+      open.set(id, raf(go)); setTimeout(() => go(W.performance.now()), W.document.visibilityState === "visible" ? 150 : 16); return id;
+    };
+    W.cancelAnimationFrame = (id) => { if (open.has(id)) { caf(open.get(id)); open.delete(id); } else caf(id); };
+  } catch (e) { /* the tab works when it is shown */ }
   /** Run every wait whose time has come (a pulse from the factory page calls this). */
   function fireDue() { const now = Date.now(); for (const f of [...due.values()]) if (f.at <= now) f.run(); }
   function setInterval(fn, ms) {

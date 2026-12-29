@@ -7,7 +7,7 @@
 // It never runs in the factory's Gemini tabs or his own, and shares no storage with the factory.
 var bookFinderCore = function (GM) {
   "use strict";
-  const V = "1.7";
+  const V = "1.8";
   const GEMINI = "https://gemini.google.com/app#bsum-check-bookfinder";   // "bsum-check" keeps the factory's tool from taking this tab for its books
   const jget = (k) => { try { return JSON.parse(GM.get(k, "null")); } catch (e) { return null; } };
   const jset = (k, v) => GM.set(k, JSON.stringify(v));
@@ -79,13 +79,14 @@ var bookFinderCore = function (GM) {
   // Gemini moves between chats on animation frames, and Chrome gives a tab in the background none, so a
   // new chat hung until he looked at the tab. In this tab only, frames keep coming from the timers above.
   try {
-    const raf = W.requestAnimationFrame.bind(W), caf = W.cancelAnimationFrame.bind(W), off = new Set(); let fid = 1e9;
+    // A tab can call itself visible and still get no frame, so each request goes both ways and the first one runs it.
+    const raf = W.requestAnimationFrame.bind(W), caf = W.cancelAnimationFrame.bind(W), open = new Map(); let fid = 1e9;
     W.requestAnimationFrame = (cb) => {
-      if (W.document.visibilityState === "visible") return raf(cb);
       const id = ++fid, run = W.Zone && W.Zone.current && W.Zone.current.wrap ? W.Zone.current.wrap(cb, "bookfinder") : cb;
-      later(() => { if (!off.delete(id)) run(W.performance.now()); }, 16); return id;
+      const go = (t) => { const n = open.get(id); if (n === undefined) return; open.delete(id); caf(n); run(t); };
+      open.set(id, raf(go)); later(() => go(W.performance.now()), W.document.visibilityState === "visible" ? 150 : 16); return id;
     };
-    W.cancelAnimationFrame = (id) => { if (id > 1e9) off.add(id); else caf(id); };
+    W.cancelAnimationFrame = (id) => { if (open.has(id)) { caf(open.get(id)); open.delete(id); } else caf(id); };
   } catch (e) { /* the tab works when it is shown */ }
   const later = (fn, ms) => { const id = ++seq; const run = () => { if (due.delete(id)) fn(); }; due.set(id, { at: Date.now() + ms, run }); NT(run, ms); if (worker) worker.postMessage([id, ms]); };
   GM.on("pulse", () => { const n = Date.now(); for (const f of [...due.values()]) if (f.at <= n) f.run(); tick(); });
