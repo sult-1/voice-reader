@@ -24,16 +24,19 @@ export function checkAsk(i, stem, a, z) {
     `The attached file holds pages ${a}-${z} of "${stem}" (each begins with === PAGE n ===) and, after the line ##### SUMMARY #####, a summary of those pages. The reader will study from the summary alone, so find every place where it is wrong.`,
     "Take it statement by statement and equation by equation, and compare each with its page: numbers, units, signs, indices, exponents, limits, conditions, definitions, names, cause and effect, steps of a derivation, claims the pages do not make. Work an equation or example out again yourself. The page text comes from a PDF, so its own equations can be garbled: call one wrong only when the science or the text around it shows that it is.",
     "Also report a main result, definition or final formula of these pages that the summary lacks.",
-    "Not errors: wording, order, shortening, skipped detail, exercises, references, headings, [FIGURE n] lines.",
+    "Also an error: a remark about the PDF, its garbled text or a misprint of the book. NOW is then the sentence stated right, without the remark.",
+    "Not errors: wording, synonyms, order, shortening, skipped detail, a misprint in the book that the summary states right, exercises, references, headings, [FIGURE n] lines.",
     "", `First line of your reply: [[PART ${i} | PAGES ${a}-${z}]]`,
     "Then for each error these four lines:",
     "ERROR page n",
     "WAS: the wrong words copied exactly from the summary, long enough to occur only once (for something missing: the sentence it belongs after)",
-    "NOW: what takes their place, in the same language, equations in the same LaTeX (for something missing: that sentence, then the addition)",
+    "NOW: what takes their place, in the same language, equations in the same LaTeX (for something missing: that sentence, then the addition). It is read as the summary itself, so it says nothing about pages, the PDF or this check",
     "WHY: the reason, in one line",
     "If nothing is wrong, write only OK.",
     `Last line: [[END PART ${i} | CHECKED]]`].join("\n"));
 }
+/** Remarks that don't belong in a summary he listens to: such a part is looked at once more. */
+export const REMARK = /\bPDF\b|\bgarbled\b|\bmisprint|\btypo\b|\btypographic|\bmisnomer\b/i;
 /** {ok, errors:[{p, was, now, why}]}; null when the answer is neither. */
 export function readCheck(text) {
   const t = body(text), errors = [];

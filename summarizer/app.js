@@ -11,21 +11,21 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229k";
-import { marked } from "./vendor/marked.esm.js?v=20261229k";
-import * as core from "./core.js?v=20261229k";
-import { readBook } from "./pdftext.js?v=20261229k";
-import { findFigures } from "./figures.js?v=20261229k";
-import { buildPdf } from "./pdfbuild.js?v=20261229k";
-import { svgToPng } from "./mathsvg.js?v=20261229k";
-import * as tts from "./tts.js?v=20261229k";
-import * as web from "./drivesend.js?v=20261229k";
-import * as rev from "./review.js?v=20261229k";
-import { paintChain } from "./chain.js?v=20261229k";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229k";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229m";
+import { marked } from "./vendor/marked.esm.js?v=20261229m";
+import * as core from "./core.js?v=20261229m";
+import { readBook } from "./pdftext.js?v=20261229m";
+import { findFigures } from "./figures.js?v=20261229m";
+import { buildPdf } from "./pdfbuild.js?v=20261229m";
+import { svgToPng } from "./mathsvg.js?v=20261229m";
+import * as tts from "./tts.js?v=20261229m";
+import * as web from "./drivesend.js?v=20261229m";
+import * as rev from "./review.js?v=20261229m";
+import { paintChain } from "./chain.js?v=20261229m";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229m";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229k";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229m";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -342,9 +342,9 @@ async function keepOpen() {
   const c = await chainNow(); if (!c) return;
   const wants = c.books.some((b) => !b.s || ["planned", "gemini"].includes(b.s.status));
   noGem = bridge && !gemPaused && wants && !geminiAlive() && !gemTabs ? noGem || Date.now() : 0;
-  oneGem = bridge && !gemPaused && wants && gemTabs === 1 ? oneGem || Date.now() : 0;   // 3.25: a tab that died leaves one working: after 10 minutes another takes its place
+  oneGem = bridge && !gemPaused && wants && gemTabs === 1 ? oneGem || Date.now() : 0;   // 3.25: a tab that died leaves one working: after 3 minutes another takes its place
   noFinder = c.list && c.list.auto && !c.open && c.list.rows.some((r) => r.next) ? noFinder || Date.now() : 0;
-  for (const [k, since, gap] of [["gemini", noGem, 10], ["gemini", oneGem && oneGem + 10 * 60000, 60], ["finder", noFinder, 30]]) if (since && Date.now() - since > 90000 && Date.now() - tried[k] > gap * 60000) { tried[k] = Date.now(); web.openTab(k); }
+  for (const [k, since, gap] of [["gemini", noGem, 10], ["gemini", oneGem && oneGem + 2 * 60000, 30], ["finder", noFinder, 30]]) if (since && Date.now() - since > 90000 && Date.now() - tried[k] > gap * 60000) { tried[k] = Date.now(); web.openTab(k); }
   if (noGem || noFinder) paintSoon();
 }
 setInterval(() => { keepOpen().catch((e) => console.warn("keepOpen:", e)); }, 60000);
@@ -888,7 +888,10 @@ async function finishReplies(stem) {
   }
   if (!s.check) { s.check = { t: Date.now(), parts: {}, ms: 0 }; await update(stem, (x) => { x.check = s.check; }); await dir.removeEntry(REVIEW).catch(() => {}); }
   if (!s.check.done) {
-    const c = s.check.parts, open = s.plan.map((p) => p.index).filter((k) => !c[k] || !c[k].ok);
+    const c = s.check.parts;
+    for (const [k, x] of Object.entries(c)) if (x.ok && !x.again && x.round < rev.ROUNDS && rev.REMARK.test(got[k] || "")) { x.ok = false; x.again = 1; x.left = []; }   // 3.28
+    await update(stem, (x) => { x.check = s.check; });
+    const open = s.plan.map((p) => p.index).filter((k) => !c[k] || !c[k].ok);
     const again = open.filter((k) => !c[k] || c[k].round < rev.ROUNDS), over = open.filter((k) => !again.includes(k));
     // at the last look a stray small correction that went in is fine; one that could not be settled is not
     const stuck = over.filter((k) => c[k].bad || c[k].last > 2 || c[k].left && c[k].left.length);
