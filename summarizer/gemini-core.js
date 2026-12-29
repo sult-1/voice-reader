@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.7.9";   // 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
+  const VERSION = "3.7.10";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -123,7 +123,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       GM_setValue("parts_upd", e.detail);
       try { const u = JSON.parse(e.detail), l = jget("books", []), b = l.find((x) => x.id === u.id); if (b && Array.isArray(u.parts) && u.parts.length === b.parts.length) { b.parts = u.parts; GM_setValue("books", JSON.stringify(l)); } } catch (err) { /* bad update */ }
     });
-    document.addEventListener("bsum:pull", () => { for (const k of GM_listValues()) if (k.startsWith("prog_")) push(k.slice(5)); sendEvt("bsum:paused", +GM_getValue("gem_pause", 0) > 0 ? "1" : "0"); });
+    document.addEventListener("bsum:pull", () => { for (const k of GM_listValues()) if (k.startsWith("prog_")) push(k.slice(5)); sendEvt("bsum:paused", +GM_getValue("gem_pause", 0) > 0 ? "1" : "0"); sendEvt("bsum:trail", GM_getValue("trail", "[]")); });
     document.addEventListener("bsum:forget", (e) => { GM_deleteValue("prog_" + e.detail); dropBook(e.detail); });
     GM_addValueChangeListener("last", (name, old, val) => { if (val) { push(String(val).split("|")[0]); pruneBooks(); } });
     // how many Gemini tabs work now (up to two, each in its own chats)
@@ -909,7 +909,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     for (const w = waiter(30000); !w.over && !editor();) await w.nap(1000);
     const ed = editor();
     if (!ed) return "none";
-    if (attachedCount(names) > 0 && !(await emptyBox(names))) return "wrong";
+    if (attachedCount(names) > 0 && !(await emptyBox(names))) { attachSaid = ["box not emptied"]; return "wrong"; }
     const ways = [
       () => {
         const ins = $$("input[type=file]").filter((i) => !inHistory(i));
@@ -1731,7 +1731,16 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
 
   // ----------------------------------------------------------------- UI --
   let msg = "";
-  function note(t) { msg = t; if (st) st.note = t; }
+  function note(t) { msg = t; if (st) { if (st.note !== t) trail(t); st.note = t; } }
+  /** The last steps of each tab with what its input box looked like, for finding out why it got stuck. */
+  function trail(t) {
+    try {
+      const l = jget("trail", []) || [], b = sendButton(), f = (st && st.files) || [];
+      const send = b ? (b.disabled || b.getAttribute("aria-disabled") === "true" ? "-" : "+") : "x";
+      l.push([new Date().toTimeString().slice(0, 8), SLOT, String(t).slice(0, 120), "f" + attachedCount(f) + "/" + f.length + " up" + (uploading() ? 1 : 0) + " s" + send + " t" + (tempState() ? 1 : 0) + " " + document.visibilityState[0] + " fr" + seenFrames.own + "/" + seenFrames.late + " q" + $$("user-query").length]);
+      GM_setValue("trail", JSON.stringify(l.slice(-60)));
+    } catch (e) { /* only a log */ }
+  }
   const box = document.createElement("div");
   box.dir = "rtl";
   box.id = "bsum-panel";
