@@ -50,7 +50,8 @@ h1{font-size:21px;margin:0}h1 small{font-size:12px;font-weight:400;color:var(--m
 .spd{justify-self:start;font-weight:700;min-width:66px;border-radius:24px;color:var(--acc);border-color:var(--acc)}
 .ico{width:46px;height:46px;border-radius:50%;padding:0}.ico svg{width:24px;height:24px;fill:currentColor}
 .play{background:var(--acc);color:var(--bg);border:0;width:58px;height:58px;border-radius:50%;padding:0}.play svg{width:28px;height:28px;fill:currentColor}
-.left{justify-self:end;font-size:13px;color:var(--mute);text-align:end}
+.left{justify-self:end;font-size:13px;color:var(--mute);text-align:end;display:flex;flex-direction:column;align-items:flex-end;gap:2px}
+.loud{font-size:12px;padding:2px 8px;min-height:0;border-radius:12px}
 .toast{position:fixed;top:12px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 16px;border-radius:12px;z-index:20;max-width:92vw;width:max-content;font-size:15px;box-shadow:0 6px 20px rgb(0 0 0/.25);display:flex;align-items:center;gap:10px}
 .toast button{background:none;color:inherit;border:1px solid currentColor;min-height:36px;flex:none}
 @media(max-height:480px){.top{display:none}.player{padding-top:0}.seek input{height:18px}.play{width:46px;height:46px}}
@@ -81,12 +82,12 @@ h1{font-size:21px;margin:0}h1 small{font-size:12px;font-weight:400;color:var(--m
         <button class="play" id="bPlay" aria-label="تشغيل"><svg viewBox="0 0 24 24" id="playIco"><path d="M7 5v14l12-7z"/></svg></button>
         <button class="ico" id="bNext" aria-label="الجملة التالية"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zM10 12l10-6v12z"/></svg></button>
       </div>
-      <div class="left" id="sLeft"></div>
+      <div class="left"><button class="loud" id="bLoud" aria-label="صوت أعلى"></button><span id="sLeft"></span></div>
     </div>
   </div>
 </div>
 <script type="module">
-import("./follow.js?v=1.9").catch((e)=>{console.error(e);document.getElementById("list").textContent="ما قدرت أحمّل الصفحة. تأكد من الإنترنت وحدّثها مرة ثانية."});
+import("./follow.js?v=1.10").catch((e)=>{console.error(e);document.getElementById("list").textContent="ما قدرت أحمّل الصفحة. تأكد من الإنترنت وحدّثها مرة ثانية."});
 </script>
 </body>
 </html>

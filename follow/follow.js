@@ -3,10 +3,16 @@
 // (IndexedDB "vr2", localStorage "vr2.books"). The book opened last is kept in a database of its own ("vrf"):
 // its PDF, and its audio when the reader doesn't have it. Opening another one replaces it.
 import { pageString, place, boxes } from "./map.js?v=1.9";
-const VERSION = "1.9";
+const VERSION = "1.10";
 const PDFJS = "./vendor/pdf.min.mjs", WORKER = new URL("./vendor/pdf.worker.min.mjs", import.meta.url).href;
-const SPEEDS = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3];
-const BASE = 1.55;      // the reader's own: its 1x plays the raw audio 1.55 times faster (index.html 2.2)
+const SPEEDS = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.5, 4, 4.5, 5];
+// 1.10, same as the reader 2.4 (his ask, Dec 30): the speed label is the recording's own speed, like YouTube (it was the label x 1.55 since 2.2).
+// A speed saved under the old scale is carried over once, to the nearest label, so what he hears stays about the same.
+(()=>{try{if(localStorage.getItem('vr2.trueRate'))return;localStorage.setItem('vr2.trueRate','1');
+  const S=[1,1.25,1.5,1.75,2,2.25,2.5,2.75,3,3.5,4,4.5,5],near=r=>S.reduce((a,b)=>Math.abs(b-r*1.55)<Math.abs(a-r*1.55)?b:a);
+  const B=JSON.parse(localStorage.getItem('vr2.books')||'null');if(Array.isArray(B)){for(const b of B)b.rate=near(b.rate||1);localStorage.setItem('vr2.books',JSON.stringify(B))}
+  const M=JSON.parse(localStorage.getItem('vrf.mine')||'null');if(M&&typeof M==='object'){for(const k in M)M[k].rate=near(M[k].rate||1);localStorage.setItem('vrf.mine',JSON.stringify(M))}
+}catch(e){}})();
 
 const $ = (id) => document.getElementById(id);
 const ar = (n) => Number(n).toLocaleString("ar");
@@ -79,7 +85,7 @@ async function drawShelf() {
   const M = mine(), all = B.sort((a, b) => numOf(a.title) - numOf(b.title) || a.title.localeCompare(b.title));
   for (const k of kept) if (k[0] === "x" && M[k]) all.push({ id: k, ...M[k] });
   all.sort((a, b) => kept.has(b.id) - kept.has(a.id));       // the open book first
-  $("list").innerHTML = all.map((b) => `<div class="bkrow"><button class="bk" data-id="${esc(b.id)}"><b>${esc(b.title)}</b><small>${ar(pct(b))}٪${b.dur ? " · " + hms(b.dur / BASE) : ""}</small>${kept.has(b.id) ? '<small class="ok">كمّل ◂</small>' : '<small class="no">+ الـPDF</small>'}<span class="bar"><i style="width:${pct(b)}%"></i></span></button></div>`).join("");
+  $("list").innerHTML = all.map((b) => `<div class="bkrow"><button class="bk" data-id="${esc(b.id)}"><b>${esc(b.title)}</b><small>${ar(pct(b))}٪${b.dur ? " · " + hms(b.dur) : ""}</small>${kept.has(b.id) ? '<small class="ok">كمّل ◂</small>' : '<small class="no">+ الـPDF</small>'}<span class="bar"><i style="width:${pct(b)}%"></i></span></button></div>`).join("");
   $("list").querySelectorAll("[data-id]").forEach((el) => el.onclick = () => { const id = el.dataset.id; if (kept.has(id)) return openBook(id); want = id; $("fPdf").click(); });
   $("bAdd").textContent = hand.pdf ? "باقي ملف الصوت. اضغط واختره" : hand.aud ? "باقي ملف الـPDF. اضغط واختره" : "افتح كتاب";
   $("hint").textContent = hand.pdf ? stem2(hand.pdf.name) + ".vrbook" : hand.aud ? hand.aud.title + ".pdf" : "اختر ملف الصوت والـPDF. تلقى Drive في قائمة ☰ إذا ما طلع قدامك.";
@@ -138,6 +144,23 @@ async function match(f, target) {
 
 // -------------------------------------------------------------- book --
 const AU = new Audio(); AU.preload = "auto"; AU.preservesPitch = true;
+/* 1.10, same as the reader 2.4 (his ask, Dec 30: too quiet in the car): the voice goes through a compressor and a limiter, about 8 dB louder
+ * (his books: speech -22 dB with peaks near 0, after it -14 dB with peaks under -1.4 dB). Built on the first tap on
+ * play, since the browser allows sound processing only after a tap. He can switch it off with the speaker button. */
+const loudOn=()=>{try{return localStorage.getItem('vr2.loud')!=='0'}catch(e){return true}};
+let LX=null;
+function loudWire(){if(!LX)return;try{LX.src.disconnect()}catch(e){}LX.src.connect(loudOn()?LX.inp:LX.ctx.destination)}
+function loudUp(){
+  if(LX){if(LX.ctx.state!=='running')LX.ctx.resume().catch(()=>{});return}
+  if(!loudOn())return;
+  try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const ctx=new C(),src=ctx.createMediaElementSource(AU);
+    const g=ctx.createGain();g.gain.value=2;
+    const c=ctx.createDynamicsCompressor();c.threshold.value=-30;c.knee.value=6;c.ratio.value=3;c.attack.value=0.003;c.release.value=0.15;
+    const L=ctx.createDynamicsCompressor();L.threshold.value=-8;L.knee.value=0;L.ratio.value=20;L.attack.value=0.001;L.release.value=0.05;
+    g.connect(c);c.connect(L);L.connect(ctx.destination);LX={ctx,src,inp:g};loudWire();
+    ctx.onstatechange=()=>{if(ctx.state!=='running'&&!AU.paused)ctx.resume().catch(()=>{})};
+  }catch(e){LX=null}}
+
 let book = null, rec = null, doc = null, chunks = [], cur = 0, url = null, opening = 0, seekingAudio = false, lastSave = 0, seen = null, playedAt = 0;
 let sizes = [], crop = { l: 0, r: 0, t: 0 }, zoom = 1, following = true;
 const info = new Map();        // page -> what's on it and where each sentence sits
@@ -428,17 +451,19 @@ function tick() {
 let tickT = 0;
 AU.ontimeupdate = () => { if (document.hidden) tick(); else meta(); };
 AU.onseeked = () => { seekingAudio = false; };
-AU.onplay = () => { stopLooking(); playedAt = Date.now(); clearInterval(tickT); tickT = setInterval(tick, 100); icon(); awake(); };
+AU.onplay = () => { if (LX && LX.ctx.state !== "running") LX.ctx.resume().catch(() => {}); stopLooking(); playedAt = Date.now(); clearInterval(tickT); tickT = setInterval(tick, 100); icon(); awake(); };
 AU.onpause = () => { clearInterval(tickT); icon(); save(true); lock?.release?.().catch(() => {}); lock = null; };
 AU.onended = () => toast("خلص الكتاب 🎉");
 AU.onerror = () => { if (book && AU.src) toast("ما قدر يشغّل الصوت. أضف ملف الصوت مرة ثانية", 6000); };
 function icon() { const on = !AU.paused; $("playIco").innerHTML = on ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>' : '<path d="M7 5v14l12-7z"/>'; $("bPlay").setAttribute("aria-label", on ? "إيقاف مؤقت" : "تشغيل"); }
 function seekTo(i) { if (!rec) return; cur = Math.max(0, Math.min(chunks.length - 1, i)); seekingAudio = true; try { AU.currentTime = rec.pairs[cur][1]; } catch (e) { seekingAudio = false; } show(); save(true); }
-function setRate(r) { book.rate = r; AU.playbackRate = AU.defaultPlaybackRate = r * BASE; $("bSpd").textContent = Math.round(r * 100) / 100 + "x"; }
-const toggle = () => { if (!book) return; if (AU.paused) { if (!following) comeBack(); AU.play().catch(() => toast("اضغط تشغيل مرة ثانية")); } else AU.pause(); };
+function setRate(r) { book.rate = r; AU.playbackRate = AU.defaultPlaybackRate = r; $("bSpd").textContent = Math.round(r * 100) / 100 + "x"; }
+const toggle = () => { if (!book) return; if (AU.paused) { if (!following) comeBack(); loudUp(); AU.play().catch(() => toast("اضغط تشغيل مرة ثانية")); } else AU.pause(); };
 $("bPlay").onclick = toggle;
 $("bPrev").onclick = () => { if (rec) seekTo(AU.currentTime - rec.pairs[cur][1] > 1.2 ? cur : cur - 1); };
 $("bNext").onclick = () => seekTo(cur + 1);
+function showLoud() { const on = loudOn(); $("bLoud").textContent = on ? "🔊 عالي" : "🔈 عادي"; $("bLoud").setAttribute("aria-pressed", on); }
+$("bLoud").onclick = () => { try { localStorage.setItem("vr2.loud", loudOn() ? "0" : "1"); } catch (e) { /* ignore */ } if (loudOn()) loudUp(); loudWire(); showLoud(); }; showLoud();
 $("bSpd").onclick = () => { if (!book) return; setRate(SPEEDS.find((x) => x > (book.rate || 1) + 0.01) || SPEEDS[0]); save(true); meta(); };
 let sliding = false;
 $("seek").oninput = () => { if (!book) return; sliding = true; const off = book.len * $("seek").value / 1000; $("sNow").textContent = ar(Math.round($("seek").value / 10)) + "٪"; $("sPage").textContent = "ص " + ar(pageAt(off) + 1); };

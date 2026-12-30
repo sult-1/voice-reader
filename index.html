@@ -65,7 +65,8 @@ textarea{min-height:140px;resize:vertical;direction:ltr;text-align:left}
 .spd{justify-self:start;font-weight:700;font-size:18px;min-width:72px;border-radius:24px;color:var(--acc);border-color:var(--acc);font-variant-numeric:tabular-nums}
 .ico{width:54px;height:54px;border-radius:50%;padding:0}.ico svg{width:26px;height:26px;fill:currentColor}
 .play{background:var(--acc);color:var(--bg);border:0;width:70px;height:70px;border-radius:50%;padding:0}.play svg{width:32px;height:32px;fill:currentColor}
-.left{justify-self:end;font-size:13px;color:var(--mute);text-align:end;font-variant-numeric:tabular-nums}
+.left{justify-self:end;font-size:13px;color:var(--mute);text-align:end;font-variant-numeric:tabular-nums;display:flex;flex-direction:column;align-items:flex-end;gap:2px}
+.loud{font-size:12px;padding:2px 8px;min-height:0;border-radius:12px}
 .toast{position:fixed;top:12px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:12px;z-index:20;max-width:92vw;font-size:15px;box-shadow:0 6px 20px rgb(0 0 0/.25)}
 @media(max-width:600px){h1{font-size:17px}.tabs button{min-width:0;padding:0 12px}.shelf{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(140px,44%);overflow-x:auto;padding-bottom:4px}.slot{min-height:92px}.page{font-size:19px;height:calc(100dvh - 400px)}.mid{gap:10px}}
 @media(prefers-reduced-motion:reduce){.page span,.pbar i{transition:none}}
@@ -73,7 +74,7 @@ textarea{min-height:140px;resize:vertical;direction:ltr;text-align:left}
 </head>
 <body>
 <header class="top">
-  <h1>قارئي الصوتي <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.3</small></h1>
+  <h1>قارئي الصوتي <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.4</small></h1>
   <nav class="tabs" role="tablist">
     <button role="tab" id="tListen" aria-selected="true">🎧 استمع</button>
     <button role="tab" id="tConv" aria-selected="false">💻 حوّل كتاب</button>
@@ -166,7 +167,7 @@ textarea{min-height:140px;resize:vertical;direction:ltr;text-align:left}
       <button class="play" id="bPlay" aria-label="تشغيل"><svg viewBox="0 0 24 24" id="playIco"><path d="M7 5v14l12-7z"/></svg></button>
       <button class="ico" id="bNext" aria-label="الجملة التالية"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zM10 12l10-6v12z"/></svg></button>
     </div>
-    <div class="left" id="sLeft"></div>
+    <div class="left"><button class="ico loud" id="bLoud" aria-label="صوت أعلى"></button><span id="sLeft"></span></div>
   </div>
 </div>
 
@@ -182,6 +183,13 @@ function hms(s){s=Math.max(60,Math.round(s));const h=Math.floor(s/3600),m=Math.f
 const idb=new Promise((res,rej)=>{const r=indexedDB.open('vr2',1);r.onupgradeneeded=()=>r.result.createObjectStore('b');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
 const tx=(mode,fn)=>idb.then(d=>new Promise((res,rej)=>{const q=fn(d.transaction('b',mode).objectStore('b'));q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)}));
 const iget=k=>tx('readonly',s=>s.get(k)),iput=(k,v)=>tx('readwrite',s=>s.put(v,k)),idel=k=>tx('readwrite',s=>s.delete(k));
+// 2.4 (his ask, Dec 30): the speed label is the recording's own speed, like YouTube (it was the label x 1.55 since 2.2).
+// A speed saved under the old scale is carried over once, to the nearest label, so what he hears stays about the same.
+(()=>{try{if(localStorage.getItem('vr2.trueRate'))return;localStorage.setItem('vr2.trueRate','1');
+  const S=[1,1.25,1.5,1.75,2,2.25,2.5,2.75,3,3.5,4,4.5,5],near=r=>S.reduce((a,b)=>Math.abs(b-r*1.55)<Math.abs(a-r*1.55)?b:a);
+  const B=JSON.parse(localStorage.getItem('vr2.books')||'null');if(Array.isArray(B)){for(const b of B)b.rate=near(b.rate||1);localStorage.setItem('vr2.books',JSON.stringify(B))}
+  const M=JSON.parse(localStorage.getItem('vrf.mine')||'null');if(M&&typeof M==='object'){for(const k in M)M[k].rate=near(M[k].rate||1);localStorage.setItem('vrf.mine',JSON.stringify(M))}
+}catch(e){}})();
 let books=[];try{books=JSON.parse(localStorage.getItem('vr2.books')||'[]')}catch(e){}
 const byId=id=>books.find(b=>b.id===id);
 function persist(){try{localStorage.setItem('vr2.books',JSON.stringify(books))}catch(e){}}
@@ -199,10 +207,24 @@ $('tListen').onclick=()=>tab('listen');$('tConv').onclick=()=>tab('conv');
 
 /* ================= LISTEN ================= */
 const AU=new Audio();AU.preload='auto';AU.preservesPitch=true;AU.mozPreservesPitch=true;AU.webkitPreservesPitch=true;
-const SPEEDS=[1,1.25,1.5,1.75,2,2.25,2.5,2.75,3];
-// 2.2 (his ask, Dec 24): 1x = a person reading aloud, ~180 words a minute. The voice itself reads ~116 a minute
-// (36 of his finished books, words over audio length), so every label plays 1.55 times faster than the raw audio
-const BASE=1.55;
+const SPEEDS=[1,1.25,1.5,1.75,2,2.25,2.5,2.75,3,3.5,4,4.5,5];
+/* 2.4 (his ask, Dec 30: too quiet in the car): the voice goes through a compressor and a limiter, about 8 dB louder
+ * (his books: speech -22 dB with peaks near 0, after it -14 dB with peaks under -1.4 dB). Built on the first tap on
+ * play, since the browser allows sound processing only after a tap. He can switch it off with the speaker button. */
+const loudOn=()=>{try{return localStorage.getItem('vr2.loud')!=='0'}catch(e){return true}};
+let LX=null;
+function loudWire(){if(!LX)return;try{LX.src.disconnect()}catch(e){}LX.src.connect(loudOn()?LX.inp:LX.ctx.destination)}
+function loudUp(){
+  if(LX){if(LX.ctx.state!=='running')LX.ctx.resume().catch(()=>{});return}
+  if(!loudOn())return;
+  try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;const ctx=new C(),src=ctx.createMediaElementSource(AU);
+    const g=ctx.createGain();g.gain.value=2;
+    const c=ctx.createDynamicsCompressor();c.threshold.value=-30;c.knee.value=6;c.ratio.value=3;c.attack.value=0.003;c.release.value=0.15;
+    const L=ctx.createDynamicsCompressor();L.threshold.value=-8;L.knee.value=0;L.ratio.value=20;L.attack.value=0.001;L.release.value=0.05;
+    g.connect(c);c.connect(L);L.connect(ctx.destination);LX={ctx,src,inp:g};loudWire();
+    ctx.onstatechange=()=>{if(ctx.state!=='running'&&!AU.paused)ctx.resume().catch(()=>{})};
+  }catch(e){LX=null}}
+
 let seekingAudio=false,book=null,rec=null,chunks=[],pages=[0],cur=0,shown=-1,url=null,lastSave=0,pendingT=null;
 const pct=b=>b.len?Math.min(100,Math.round(b.pos/b.len*100)):0;
 function bs(arr,v,get){let lo=0,hi=arr.length-1,a=0;while(lo<=hi){const m=(lo+hi)>>1;if(get(arr[m])<=v){a=m;lo=m+1}else hi=m-1}return a}
@@ -212,7 +234,7 @@ const pageOf=off=>bs(pages,off,x=>x);
 function autoPages(t){const p=[0];let x=CPP;while(x<t.length){const s=t.indexOf(' ',x);if(s<0)break;p.push(s+1);x=s+CPP}return p}
 
 function drawShelf(){const s=$('shelf');
-  s.innerHTML=books.slice().sort((a,b)=>numOfTitle(a.title)-numOfTitle(b.title)||(numOfTitle(a.title)<Infinity?a.title.localeCompare(b.title):b.updated-a.updated)).map(b=>`<button class="slot${book&&b.id===book.id?' on':''}" data-id="${b.id}"><b>${esc(b.title)}</b><small>${pct(b)}٪${b.dur?' · '+hms(b.dur/BASE):''}</small><span class="bar"><i style="width:${pct(b)}%"></i></span></button>`).join('')
+  s.innerHTML=books.slice().sort((a,b)=>numOfTitle(a.title)-numOfTitle(b.title)||(numOfTitle(a.title)<Infinity?a.title.localeCompare(b.title):b.updated-a.updated)).map(b=>`<button class="slot${book&&b.id===book.id?' on':''}" data-id="${b.id}"><b>${esc(b.title)}</b><small>${pct(b)}٪${b.dur?' · '+hms(b.dur):''}</small><span class="bar"><i style="width:${pct(b)}%"></i></span></button>`).join('')
    +(books.length&&books.length<MAX?`<button class="slot add" id="sAdd">+ افتح كتاب صوتي<br><small>${ar(books.length)} من ${ar(MAX)}</small></button>`:'');
   s.querySelectorAll('[data-id]').forEach(el=>el.onclick=()=>openBook(el.dataset.id));
   if($('sAdd'))$('sAdd').onclick=()=>$('fOpen').click();
@@ -244,7 +266,7 @@ async function openBook(id){if(book&&book.id===id){tab('listen');return}if(book)
   cur=idxAt(b.pos||0);
   seekingAudio=true;if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(r.audio);AU.src=url;
   const start=P[cur]?P[cur][1]:0;AU.addEventListener('loadedmetadata',()=>{try{AU.currentTime=start}catch(e){}setTimeout(()=>{seekingAudio=false},1500);if(AU.duration&&isFinite(AU.duration)){b.dur=AU.duration;persist();drawShelf();showMeta()}},{once:true});
-  AU.playbackRate=(b.rate||1)*BASE;AU.defaultPlaybackRate=(b.rate||1)*BASE;
+  AU.playbackRate=b.rate||1;AU.defaultPlaybackRate=b.rate||1;
   $('rTitle').textContent=b.title;$('reader').classList.remove('hide');
   drawShelf();render();showRate();setPlayIco();tab('listen');
   if('mediaSession' in navigator){try{navigator.mediaSession.metadata=new MediaMetadata({title:b.title,artist:'قارئي الصوتي'})}catch(e){}}}
@@ -272,15 +294,17 @@ AU.ontimeupdate=()=>{if(!rec||seekingAudio)return;const i=idxAtTime(AU.currentTi
 AU.onseeked=()=>{seekingAudio=false};
 function seekTo(i){if(!rec)return;i=Math.max(0,Math.min(chunks.length-1,i));cur=i;seekingAudio=true;try{AU.currentTime=rec.pairs[i][1]}catch(e){seekingAudio=false}render();save(true)}
 function setPlayIco(){const on=!AU.paused;$('playIco').innerHTML=on?'<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>':'<path d="M7 5v14l12-7z"/>';$('bPlay').setAttribute('aria-label',on?'إيقاف مؤقت':'تشغيل')}
-AU.onplay=setPlayIco;AU.onpause=()=>{setPlayIco();save(true)};
+AU.onplay=()=>{setPlayIco();if(LX&&LX.ctx.state!=='running')LX.ctx.resume().catch(()=>{})};AU.onpause=()=>{setPlayIco();save(true)};
 AU.onended=()=>{setPlayIco();save(true);toast('خلص الكتاب 🎉')};
 AU.onerror=()=>{if(book)toast('ما قدر يشغّل الصوت. جرّب تفتح الملف مرة ثانية',6000)};
-$('bPlay').onclick=()=>{if(!book)return;if(AU.paused){AU.play().catch(()=>toast('اضغط تشغيل مرة ثانية'))}else AU.pause()};
+$('bPlay').onclick=()=>{if(!book)return;if(AU.paused){loudUp();AU.play().catch(()=>toast('اضغط تشغيل مرة ثانية'))}else AU.pause()};
 $('bPrev').onclick=()=>{const back=AU.currentTime-rec.pairs[cur][1]>1.2?cur:cur-1;seekTo(back)};
 $('bNext').onclick=()=>seekTo(cur+1);
+function showLoud(){const on=loudOn();$('bLoud').textContent=on?'🔊 عالي':'🔈 عادي';$('bLoud').setAttribute('aria-pressed',on)}
+$('bLoud').onclick=()=>{try{localStorage.setItem('vr2.loud',loudOn()?'0':'1')}catch(e){}if(loudOn())loudUp();loudWire();showLoud()};showLoud();
 function showRate(){const r=book?book.rate||1:1;$('bSpd').textContent=(Math.round(r*100)/100)+'x'}
 $('bSpd').onclick=()=>{if(!book)return;const r=book.rate||1;const k=SPEEDS.findIndex(x=>x>r+0.01);const n=k<0?SPEEDS[0]:SPEEDS[k];
-  book.rate=n;AU.playbackRate=n*BASE;AU.defaultPlaybackRate=n*BASE;persist();showRate();showMeta()};
+  book.rate=n;AU.playbackRate=n;AU.defaultPlaybackRate=n;persist();showRate();showMeta()};
 let seeking=false;
 $('seek').oninput=()=>{seeking=true;if(!book)return;const off=Math.round(book.len*$('seek').value/1000);$('sNow').textContent=Math.round($('seek').value/10)+'٪';$('sPage').textContent='ص '+ar(pageOf(off)+1)};
 $('seek').onchange=()=>{seeking=false;if(!book)return;seekTo(idxAt(Math.round(book.len*$('seek').value/1000)))};
