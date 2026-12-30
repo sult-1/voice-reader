@@ -172,7 +172,7 @@ export async function findFigures(pdf, book, pages, env) {
     const page = await pdf.getPage(p + 1);
     const vp = page.getViewport({ scale: DETECT });
     const cv = env.canvas(Math.ceil(vp.width), Math.ceil(vp.height));
-    const ctx = cv.getContext("2d");
+    const ctx = cv.getContext("2d", { willReadFrequently: true });   // 3.30: read back right away, so it stays off the graphics card (a game and the audio are on it)
     ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
     await page.render({ canvasContext: ctx, viewport: vp, intent: "print" }).promise;
     const img = ctx.getImageData(0, 0, cv.width, cv.height);
@@ -197,17 +197,27 @@ export async function findFigures(pdf, book, pages, env) {
   // cut them out at 200 dpi
   const byPage = new Map();
   for (const f of kept) { if (!byPage.has(f.page)) byPage.set(f.page, []); byPage.get(f.page).push(f); }
+  let cut = 0;
   for (const [pg, list] of byPage) {
     const page = await pdf.getPage(pg);
+    // 3.30: a page with several drawings is painted once and they are cut from it (book 47 has 4,614 on 1,155 pages; each used to paint its whole page again)
+    let whole = null;
+    if (list.length > 1) {
+      const vp = page.getViewport({ scale: OUT }); whole = env.canvas(Math.ceil(vp.width), Math.ceil(vp.height));
+      const c = whole.getContext("2d", { willReadFrequently: true }); c.fillStyle = "#fff"; c.fillRect(0, 0, whole.width, whole.height);
+      await page.render({ canvasContext: c, viewport: vp, intent: "print" }).promise;
+    }
     for (const f of list) {
       const vp = page.getViewport({ scale: OUT, offsetX: -f.rect.x0 * OUT, offsetY: -f.rect.y0 * OUT });
       const w = Math.max(1, Math.round(W(f.rect) * OUT)), h = Math.max(1, Math.round(H(f.rect) * OUT));
       const cv = env.canvas(w, h);
-      const ctx = cv.getContext("2d");
+      const ctx = cv.getContext("2d", { willReadFrequently: true });
       ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h);
-      await page.render({ canvasContext: ctx, viewport: vp, intent: "print" }).promise;
+      if (whole) ctx.drawImage(whole, -Math.round(f.rect.x0 * OUT), -Math.round(f.rect.y0 * OUT));
+      else await page.render({ canvasContext: ctx, viewport: vp, intent: "print" }).promise;
       f.png = await env.png(cv);
       f.w = W(f.rect); f.h = H(f.rect);
+      if (++cut % 10 === 0 && env.onCut) env.onCut(cut, kept.length);
     }
     page.cleanup();
   }

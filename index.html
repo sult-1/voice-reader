@@ -74,7 +74,7 @@ textarea{min-height:140px;resize:vertical;direction:ltr;text-align:left}
 </head>
 <body>
 <header class="top">
-  <h1>قارئي الصوتي <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.4</small></h1>
+  <h1>قارئي الصوتي <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.5</small></h1>
   <nav class="tabs" role="tablist">
     <button role="tab" id="tListen" aria-selected="true">🎧 استمع</button>
     <button role="tab" id="tConv" aria-selected="false">💻 حوّل كتاب</button>
@@ -173,7 +173,7 @@ textarea{min-height:140px;resize:vertical;direction:ltr;text-align:left}
 
 <script>
 const $=id=>document.getElementById(id);
-const CDN='https://cdnjs.cloudflare.com/ajax/libs/',PDFV=CDN+'pdf.js/3.11.174/',MAX=30,CPP=1800;
+const CDN='https://cdnjs.cloudflare.com/ajax/libs/',PDFV=CDN+'pdf.js/3.11.174/',MAX=100,CPP=1800;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ar=n=>Number(n).toLocaleString('ar');
 let toastT;function toast(m,ms){let t=document.querySelector('.toast');if(!t){t=document.createElement('div');t.className='toast';t.setAttribute('role','status');document.body.append(t)}t.textContent=m;t.classList.remove('hide');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.add('hide'),ms||4000)}

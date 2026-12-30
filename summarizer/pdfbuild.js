@@ -46,8 +46,21 @@ export function resolveMarker(raw, figs, lo, hi, edges, placed) {
 export function tidyTex(t, display) {
   t = String(t).replace(/\\(?:label|eqref|ref)\{[^}]*\}/g, (m) => (/^\\eqref/.test(m) ? "(" + /\{([^}]*)\}/.exec(m)[1] + ")" : /^\\ref/.test(m) ? /\{([^}]*)\}/.exec(m)[1] : ""))
     .replace(/\\(?:nonumber|notag)\b/g, "");
+  t = t.replace(/\\text\{\s*\\AA\s*\}|\\AA(?![A-Za-z])/g, "\\text{Å}");   // 3.30: book 60 stopped three times on it
   if (!display) t = t.replace(/\\tag\*?\{[^}]*\}/g, "");
   return t.replace(/\\begin\{(align|gather|multline|eqnarray|flalign)\*?\}/g, "\\begin{aligned}").replace(/\\end\{(align|gather|multline|eqnarray|flalign)\*?\}/g, "\\end{aligned}").trim();
+}
+const triesOf = (tex, display) => [tidyTex(tex, display), deepTidy(tidyTex(tex, display))].filter((t, i, a) => t.trim() && a.indexOf(t) === i);
+/** 3.30: the equations of these texts that will not draw, each as mathItem would try it. */
+export async function badEquations(marked, texts, draws, on) {
+  const all = new Map(); for (const t of texts) if (t) for (const [kind, x] of markdownBlocks(marked, t).store) { if (kind === "F") continue; const tex = kind === "D" ? x.replace(/\\tag\*?\{[^}]*\}/g, "").trim() : x; all.set(kind + tex, [tex, kind === "D"]); }
+  const bad = []; let i = 0;
+  for (const [tex, display] of all.values()) {
+    let ok = false; for (const t of triesOf(tex, display)) if (await draws(t, display)) { ok = true; break; }
+    if (!ok) bad.push(tex);
+    if (++i % 100 === 0) { if (on) on(i, all.size); await new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); }); }
+  }
+  return bad;
 }
 /** A second try for TeX that didn't draw: unpaired \left / \right, braces left open,
  *  a stray & or \\ outside an environment, and a trailing \\. */
@@ -175,7 +188,7 @@ export async function buildPdf(env, doc) {
 
   const report = { placed: [], unknown: [], mathOk: 0, mathFailed: [] };
   const figMap = new Map(doc.figures.map((f) => [f.id, f]));
-  const imgCache = new Map();
+  const imgCache = new Map(), drawn = new Map();
   const embedPng = async (bytes) => { if (!imgCache.has(bytes)) imgCache.set(bytes, await pdf.embedPng(bytes)); return imgCache.get(bytes); };
 
   const pages = [];
@@ -209,7 +222,8 @@ export async function buildPdf(env, doc) {
    *  failed equation is tidied and drawn again, and one that still fails is left out rather
    *  than shown as code (it goes in the report). */
   async function mathItem(tex, display, size) {
-    const tries = [tidyTex(tex, display), deepTidy(tidyTex(tex, display))].filter((t, i, a) => t.trim() && a.indexOf(t) === i);
+    const key = display + "|" + size + "|" + tex; if (drawn.has(key)) { report.mathOk++; return drawn.get(key); }   // 3.30: the same symbol comes hundreds of times in a book: drawn once
+    const tries = triesOf(tex, display);
     let r = null;
     for (const t of tries) {
       try { r = await env.renderMath(t, display, size); } catch (e) { r = null; }
@@ -217,7 +231,7 @@ export async function buildPdf(env, doc) {
     }
     if (!r) { report.mathFailed.push(tex); return null; }
     report.mathOk++;
-    return { img: await embedPng(r.png), w: r.w, h: r.h, depth: r.depth };
+    const it = { img: await embedPng(r.png), w: r.w, h: r.h, depth: r.depth }; drawn.set(key, it); return it;
   }
   /** runs → words: [{parts:[seg|img], w, rtl}] ; words separated by spaces */
   async function words(runs, size, base = {}) {

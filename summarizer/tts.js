@@ -64,7 +64,7 @@ export const isArabic = (t) => { const s = t.slice(0, 4000); return (s.match(/[\
 // ------------------------------------------------------------ engines --
 // the factory's own switch, on unless turned off here (the voice reader keeps its own)
 export const gameMode = () => { try { return localStorage.getItem("bsum.game") !== "0"; } catch (e) { return true; } };
-export const setGameMode = (on) => { try { localStorage.setItem("bsum.game", on ? "1" : "0"); if (on) localStorage.setItem("bsum.super", "0"); } catch (e) { /* ignore */ } };
+export const setGameMode = (on) => { try { localStorage.setItem("bsum.game", on ? "1" : "0"); if (on) { localStorage.setItem("bsum.super", "0"); localStorage.setItem("bsum.light", "0"); } } catch (e) { /* ignore */ } };
 // Super charge: for when he's asleep or away. Several voice engines, each in
 // its own worker on the graphics chip, are kept fed so the chip stays near full
 // load without stops. Off unless turned on; it turns game mode off.
@@ -72,7 +72,18 @@ export const setGameMode = (on) => { try { localStorage.setItem("bsum.game", on 
 export const superEngines = () => { try { const n = +localStorage.getItem("bsum.engines"); return n >= 1 && n <= 4 ? n : 2; } catch (e) { return 2; } };
 export const setSuperEngines = (n) => { try { localStorage.setItem("bsum.engines", String(n)); } catch (e) { /* ignore */ } };
 export const superMode = () => { try { return localStorage.getItem("bsum.super") === "1"; } catch (e) { return false; } };
-export const setSuperMode = (on) => { try { localStorage.setItem("bsum.super", on ? "1" : "0"); if (on) localStorage.setItem("bsum.game", "0"); } catch (e) { /* ignore */ } };
+export const setSuperMode = (on) => { try { localStorage.setItem("bsum.super", on ? "1" : "0"); if (on) { localStorage.setItem("bsum.game", "0"); localStorage.setItem("bsum.light", "0"); } } catch (e) { /* ignore */ } };
+
+// 3.30 (his ask, Dec 30): «سوبر ألعاب», for light games (Rocket League took 30% of his card, 60% with game mode's
+// audio; he wants about 80%). Game mode feeds one engine one short piece at a time, and the card waits between them.
+// Here the engines sit in workers of their own with longer pieces queued, so they never wait. Three strengths: one
+// engine; two that rest a third of each piece's time (one engine added about 30% to the card, two full ones fill it);
+// two that hardly rest. If the card runs out of room one engine goes, as in super charge. Game mode is unchanged.
+export const lightMode = () => { try { return localStorage.getItem("bsum.light") === "1" && !superMode(); } catch (e) { return false; } };
+export const setLightMode = (on) => { try { localStorage.setItem("bsum.light", on ? "1" : "0"); if (on) { localStorage.setItem("bsum.super", "0"); localStorage.setItem("bsum.game", "0"); } else if (!superMode()) localStorage.setItem("bsum.game", "1"); } catch (e) { /* ignore */ } };
+const LIGHT = { low: [1, 0], mid: [2, 0.35], high: [2, 0.1] };
+export const lightPower = () => { try { const p = localStorage.getItem("bsum.lightPower"); return LIGHT[p] ? p : "mid"; } catch (e) { return "mid"; } };
+export const setLightPower = (p) => { try { localStorage.setItem("bsum.lightPower", p); } catch (e) { /* ignore */ } };
 
 const WSRC = (th) => `import {KokoroTTS} from "${KURL}";let tts=null;
 try{Object.defineProperty(self.navigator,'hardwareConcurrency',{get:()=>${th * 2}})}catch(e){}
@@ -184,16 +195,16 @@ function gpuWorker(capMB) {
   });
 }
 /** A set of engines; each job goes to the one with the fewest jobs waiting. */
-async function gpuPool(size) {
+async function gpuPool(size, rest = 0) {
   const ws = [];
-  const share = () => Math.floor(gpuLimitMB() / size);   // each engine's share of his limit
-  let easeF = 0;
+  const share = () => (size === 1 ? Math.min(2200, gpuLimitMB()) : Math.floor(gpuLimitMB() / size));   // each engine's share of his limit; one alone never needs more than 2.2 GB
+  let easeF = rest;
   const mk = async () => { const w = await gpuWorker(share()); if (easeF) w.ease(easeF); return w; };
   for (let i = 0; i < size; i++) ws.push(await mk());
   return {
     dev: "gpu", pool: true, ws,
     // 3.12: each engine rests this share of its last piece's time before the next one (0 = full speed)
-    setEase: (f) => { easeF = f; for (const w of ws) w.ease(f); },
+    setEase: (f) => { easeF = f = Math.max(f, rest); for (const w of ws) w.ease(f); },
     get size() { return ws.length; },
     run: (t) => ws.filter((w) => !w.retiring).reduce((a, b) => (b.busy < a.busy ? b : a)).run(t),
     add: async () => { ws.push(await mk()); },
@@ -403,6 +414,10 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
     onStatus("سوبر تشارج: أشغّل محركات الصوت على كرت الشاشة…", j.next / C.length);
     try { eng = await gpuPool(superEngines()); ew = encWorker(SR, KB); } catch (e) { console.warn("super charge off:", e); eng = null; }
   }
+  if (!eng && lightMode()) {
+    onStatus("سوبر ألعاب: أشغّل محرك الصوت على كرت الشاشة…", j.next / C.length);
+    try { eng = await gpuPool(...LIGHT[lightPower()]); eng.light = true; ew = encWorker(SR, KB); } catch (e) { console.warn("super game off:", e); eng = null; }
+  }
   if (!eng) eng = await kLoad();
   if (!window.lamejs) await loadScript(CDN + "lamejs/1.2.1/lame.min.js");
   const slow = eng.dev !== "gpu" ? " (على المعالج لأن ما فيه كرت شاشة متاح، فبيكون بطيء)" : "";
@@ -587,7 +602,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
     const done = i + 1;
     let eta = "";
     if (done - i0 >= 5) { const per = (performance.now() - t0) / 1000 / (done - i0); eta = "، باقي تقريباً " + Math.ceil((per * (C.length - done) + 30) / 60) + " دقيقة"; }
-    onStatus(`أحوّله لصوت${eng.pool ? " (سوبر تشارج، " + eng.size + " محركات)" : ""}: ${Math.floor(done / C.length * 100)}%${eta}${slow}`, done / C.length);
+    onStatus(`أحوّله لصوت${eng.light ? " (سوبر ألعاب)" : eng.pool ? " (سوبر تشارج، " + eng.size + " محركات)" : ""}: ${Math.floor(done / C.length * 100)}%${eta}${slow}`, done / C.length);
     if (shouldStop() && done < C.length) {
       stopping = true;
       for (const x of q.splice(0)) await x.pr.catch(() => {});

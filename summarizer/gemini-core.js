@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.7.14";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
+  const VERSION = "3.8.0";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -130,9 +130,9 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       migrateBooks();
       for (const x of jget("books", [])) if (x.id === job.id || x.stem === job.stem) dropBook(x.id);   // a book sent again replaces its older run
       GM_setValue("jobfiles_" + job.id, JSON.stringify(job.files));
-      const me = { id: job.id, stem: job.stem, parts: job.parts, created: job.created || Date.now(), front: !!job.front }, was = jget("books", []), at = job.front ? was.filter((x) => x.front).length : was.length;
+      const me = { id: job.id, stem: job.stem, parts: job.parts, created: job.created || Date.now(), front: !!job.front, kind: job.kind || "" }, was = jget("books", []), at = job.front ? was.filter((x) => x.front).length : was.length;
       const l = [...was.slice(0, at), me, ...was.slice(at)];
-      while (l.length > 4) dropBook(l.splice(l.findIndex((x) => x.id !== me.id), 1)[0].id);
+      while (l.length > 12) dropBook(l.splice(l.findIndex((x) => x.id !== me.id), 1)[0].id);
       GM_setValue("books", JSON.stringify(l));
     });
     // new messages for a book already running (a new chat every few parts)
@@ -143,8 +143,8 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     document.addEventListener("bsum:pull", () => { for (const k of GM_listValues()) if (k.startsWith("prog_")) push(k.slice(5)); sendEvt("bsum:paused", +GM_getValue("gem_pause", 0) > 0 ? "1" : "0"); sendEvt("bsum:trail", GM_getValue("trail", "[]")); });
     document.addEventListener("bsum:forget", (e) => { GM_deleteValue("prog_" + e.detail); dropBook(e.detail); });
     GM_addValueChangeListener("last", (name, old, val) => { if (val) { push(String(val).split("|")[0]); pruneBooks(); } });
-    // how many Gemini tabs work now (up to two, each in its own chats)
-    const tabsNow = () => ["a", "b"].filter((x) => { try { const o = JSON.parse(GM_getValue("owner_" + x, "null")); return !!o && Date.now() - o.t < 75000; } catch (e) { return false; } }).length;
+    // how many Gemini tabs work now (3.8.0: up to four, each in its own chats)
+    const tabsNow = () => ["a", "b", "c", "d"].filter((x) => { try { const o = JSON.parse(GM_getValue("owner_" + x, "null")); return !!o && Date.now() - o.t < 75000; } catch (e) { return false; } }).length;
     // Gemini's freezes (3.5.0): how many and how long in the last hour and day, for the factory page
     const freezes = () => {
       let l = []; try { l = JSON.parse(GM_getValue("freezes", "[]")) || []; } catch (e) { l = []; }
@@ -152,7 +152,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       return { hour: sum(Date.now() - 36e5), day: sum(Date.now() - 864e5) };
     };
     // Gemini tabs still on a version before 3.6.0 (they don't see the book list): the page asks him to refresh them
-    const oldTabs = () => ["a", "b"].filter((x) => { const o = jget("owner_" + x, null); if (!o || Date.now() - o.t >= 75000) return false; const v = String(o.v || "0").split(".").map(Number); return (v[0] || 0) * 1e6 + (v[1] || 0) * 1e3 + (v[2] || 0) < 3006000; }).length;
+    const oldTabs = () => ["a", "b", "c", "d"].filter((x) => { const o = jget("owner_" + x, null); if (!o || Date.now() - o.t >= 75000) return false; const v = String(o.v || "0").split(".").map(Number); return (v[0] || 0) * 1e6 + (v[1] || 0) * 1e3 + (v[2] || 0) < 3006000; }).length;
     const beat = () => { const t = +GM_getValue("gem_beat", 0); sendEvt("bsum:beat", String(t ? Date.now() - t : 1e12)); sendEvt("bsum:lanes", String(tabsNow())); sendEvt("bsum:oldtabs", String(oldTabs())); sendEvt("bsum:freezes", freezes()); };
     GM_addValueChangeListener("gem_beat", beat);
     setInterval(beat, 5000);
@@ -163,7 +163,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     // «بداية نظيفة»: the page wipes its work folder and asks us to forget every run
     document.documentElement.dataset.bsumReset = "1";
     document.addEventListener("bsum:reset", () => {
-      for (const k of GM_listValues()) if (["bsum_run_v2", "job", "jobfiles", "last", "book", "lane_a", "lane_b", "hold"].includes(k) || /^(prog_|jobfiles_|arch_)/.test(k)) GM_deleteValue(k);
+      for (const k of GM_listValues()) if (["bsum_run_v2", "job", "jobfiles", "last", "book", "hold"].includes(k) || /^(prog_|jobfiles_|arch_|lane_)/.test(k)) GM_deleteValue(k);
       GM_setValue("books", "[]");
       GM_setValue("reset", Date.now());   // the Gemini tab cleans its input box and opens a new chat
     });
@@ -212,7 +212,10 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   // A closed tab frees its lane at once: it lets go when the page goes away,
   // and every working tab holds a lock ("bsum-gemini-<tab>") that Chrome drops
   // when the tab closes or dies, so a lane whose tab holds no lock is free.
-  const LANES = ["a", "b"];
+  // 3.8.0 (his ask, Dec 30): four tabs, lanes a to d. Half of the working tabs write (summaries, and the
+  // other jobs the factory hands over: missing parts, equations, a part to settle), half compare parts with
+  // the book. A tab whose kind has nothing waiting takes the other kind.
+  const LANES = ["a", "b", "c", "d"];
   const STALE = 3 * 60000;
   let TAB = sessionStorage.getItem("bsum_tab") || Math.random().toString(36).slice(2);
   sessionStorage.setItem("bsum_tab", TAB);
@@ -228,7 +231,11 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   /** The tab that holds this lane is gone (closed, crashed, or reloaded as another tab). */
   const goneTab = (o) => !!o && !!o.lk && o.tab !== TAB && !!liveLocks && o.since < liveAt && !liveLocks.has("bsum-gemini-" + o.tab);
   const staleOwner = (o) => !o || Date.now() - o.t > STALE || goneTab(o);
-  const laneNo = (x) => (x === "b" ? 2 : 1);
+  const laneNo = (x) => Math.max(1, LANES.indexOf(x) + 1);
+  const liveLanes = () => LANES.filter((x) => x === SLOT || !staleOwner(ownerOf(x)));
+  /** "write" or "check": what this tab takes first. A tab alone finishes books first, so it checks. */
+  function role() { const l = liveLanes(), i = l.indexOf(SLOT); return l.length > 1 && i < Math.ceil(l.length / 2) ? "write" : "check"; }
+  const kindOf = (b) => (b.kind ? (b.kind === "check" ? "check" : "write") : /^run-/.test(String(b.id)) ? "check" : "write");
   let SLOT = null, slotAt = 0;
   const isOwner = () => !!SLOT && (ownerOf(SLOT) || {}).tab === TAB;
   function claim() { if (!SLOT) return; GM_setValue("owner_" + SLOT, JSON.stringify({ tab: TAB, t: Date.now(), lk: lockSince ? 1 : 0, since: lockSince, v: VERSION })); GM_setValue("gem_beat", Date.now()); }
@@ -765,7 +772,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   // a lane that moved on to the next book leaves its replies of this book behind ("arch_<lane>_<id>")
   const lanesOf = (id) => LANES.map((x) => (x === SLOT ? st : loadLane(x))).filter((l) => l && l.id === id)
     .concat(LANES.map((x) => jget("arch_" + x + "_" + id, null)).filter(Boolean));
-  const otherRun = (id) => LANES.filter((x) => x !== SLOT).map(loadLane).find((l) => l && l.id === id);
+  const otherRuns = (id) => LANES.filter((x) => x !== SLOT).map((x) => { const l = loadLane(x); if (l) l.lane = x; return l; }).filter((l) => l && l.id === id);
   /** Every reply of the book, from both lanes (a good one beats a short one). */
   function allGot(id) {
     const got = {};
@@ -1426,8 +1433,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   /** My run is for a book the factory moved on from, or the other tab stopped it. */
   function dropOld() {
     if (!st || !active(st)) return;
-    const o = otherRun(st.id);
-    if (bookGone(st.id) || (o && ["failed", "stopped"].includes(o.state))) { st.state = "stopped"; note("وقفت: الكتاب انتهى في التبويب الثاني أو المصنع انتقل للي بعده"); save(st); }
+    if (bookGone(st.id) || otherRuns(st.id).some((o) => ["failed", "stopped"].includes(o.state))) { st.state = "stopped"; note("وقفت: الكتاب انتهى في تبويب ثاني أو المصنع انتقل للي بعده"); save(st); }
   }
   async function attachAgain(force) {
     if (attaching) return;
@@ -1440,7 +1446,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (hd && hd.lane !== SLOT && hd.until > Date.now() + 1000) {
       Object.assign(st, { state: "limit", until: hd.until, phase: "send" });
       const t = new Date(hd.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-      note(`التبويب الثاني وصل لحد جيميناي${hd.why ? " («" + hd.why.slice(0, 80) + "»)" : ""}. أكمّل الجزء ${st.k} الساعة ${t} معه.`);
+      note(`تبويب ثاني وصل لحد جيميناي${hd.why ? " («" + hd.why.slice(0, 80) + "»)" : ""}. أكمّل الجزء ${st.k} الساعة ${t} معه.`);
       return save(st);
     }
     let files = filesOf(st.id);
@@ -1505,7 +1511,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         }
       }
       const h = hold();
-      if (h && h.lane !== SLOT && h.until > Date.now() + 1000) return waitUntil(s, "limit", h.until, "التبويب الثاني وصل للحد" + (h.why ? ": " + h.why : ""));
+      if (h && h.lane !== SLOT && h.until > Date.now() + 1000) return waitUntil(s, "limit", h.until, "تبويب ثاني وصل للحد" + (h.why ? ": " + h.why : ""));
       if (!(await strongModel(s))) return;   // never send with a light model
       const msg = msgFor(s, part);
       const before = responses().length;
@@ -1678,8 +1684,9 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   let going = false;
   async function nextWork() {
     if (going || !isOwner()) return;
-    const list = bookList();
-    if (!list.length) return;
+    const all = bookList(), mine = role();
+    if (!all.length) return;
+    const list = [...all.filter((b) => kindOf(b) === mine), ...all.filter((b) => kindOf(b) !== mine)];
     going = true;
     try {
       let busyIn = null;
@@ -1687,38 +1694,36 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         if (st && st.id === b.id && ["failed", "stopped"].includes(st.state)) continue;
         const pg = jget("prog_" + b.id, null);
         if (pg && TERMINAL.includes(pg.state)) continue;   // a book already handed back
-        const o = otherRun(b.id);   // the other tab's run of this book
-        if (o && ["failed", "stopped"].includes(o.state)) continue;
+        const others = otherRuns(b.id);   // the other tabs' runs of this book
+        if (others.some((o) => ["failed", "stopped"].includes(o.state))) continue;
         const got = allGot(b.id), n = b.parts.length, cp = chunkSize(b.parts);
         if (b.parts.every((p) => got[p.index])) {
           if (st && st.id === b.id && st.state !== "done") { st.state = "done"; note("خلص «" + b.stem + "». الردود رجعت للمصنع."); save(st); }
           continue;
         }
-        const oLive = !!o && !staleOwner(ownerOf(o.lane));
         for (let a = 1; a <= n; a += cp) {
           const z = Math.min(a + cp - 1, n);
           const left = b.parts.slice(a - 1, z).map((p) => p.index).filter((i) => !got[i]);
           if (!left.length) continue;
-          if (o && active(o) && overlap(o, a, z)) {
-            if (oLive) continue;   // the other tab is on these
-            // the other tab is gone (silent for 3 minutes): take its parts over
-            GM_setValue(laneKey(o.lane), JSON.stringify(Object.assign({}, o, { state: "moved", moves: (o.moves || 0) + 1, note: "كمّلها التبويب الثاني" })));
-          }
+          const on = others.filter((o) => active(o) && overlap(o, a, z));
+          if (on.some((o) => !staleOwner(ownerOf(o.lane)))) continue;   // another tab is on these
+          // the tab that had them is gone (silent for 3 minutes): take its parts over
+          for (const o of on) { GM_setValue(laneKey(o.lane), JSON.stringify(Object.assign({}, o, { state: "moved", moves: (o.moves || 0) + 1, note: "كمّلها تبويب ثاني" }))); o.state = "moved"; }
           if (!st || st.id !== b.id) { leaveBook(st); st = { id: b.id, stem: b.stem, lane: SLOT, parts: b.parts, files: [], got: {}, log: [], k: 1, state: "free", started: Date.now(), moves: 0 }; }
           Object.assign(st, { lane: SLOT, from: left[0], to: z, k: left[0], chatStart: left[0], redo: false, tries: {}, errs: {}, restarts: 0, attachTries: 0, autoAgain: false,
             failSend: 0, failSince: null, busy: 0, busySince: null, phase: "send", state: "attach", chat: "/app", started: false, until: null, attachedIn: null, tempSkip: false, tempMiss: 0 });
-          note((list[0].id !== b.id ? "«" + b.stem + "»: " : "") + `آخذ الأجزاء ${left[0]} إلى ${z}…`);
+          note((all[0].id !== b.id ? "«" + b.stem + "»: " : "") + `آخذ الأجزاء ${left[0]} إلى ${z}…`);
           save(st); paint();
-          if (SLOT === "b") {
-            // both tabs may pick the same parts at the same moment: tab 1 keeps them
+          if (SLOT !== "a") {
+            // tabs may pick the same parts at the same moment: the lower number keeps them
             await sleep(2500);
-            const o2 = loadLane("a");
-            if (o2 && o2.id === st.id && active(o2) && overlap(o2, st.from, st.to)) { st.state = "free"; note("التبويب الأول أخذ هالأجزاء. آخذ اللي بعدها"); return save(st); }
+            const first = LANES.slice(0, LANES.indexOf(SLOT)).map(loadLane).some((o2) => o2 && o2.id === st.id && active(o2) && overlap(o2, st.from, st.to));
+            if (first) { st.state = "free"; note("تبويب ثاني أخذ هالأجزاء. آخذ اللي بعدها"); return save(st); }
           }
           going = false;
           return attachAgain();
         }
-        if (o && active(o)) busyIn = busyIn || o;
+        busyIn = busyIn || others.find(active) || null;
       }
       if (!st || st.state === "done") return;
       const wait = busyIn ? `باقي الأجزاء في التبويب ${laneNo(busyIn.lane)}، وما فيه كتاب ثاني جاهز. أنتظر` : "أنتظر الكتاب الجاي من المصنع";
@@ -1799,9 +1804,9 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   }
   function paint() {
     body.replaceChildren();
-    line("مصنع الكتب · " + VERSION + (SLOT ? " · تبويب " + laneNo(SLOT) : "") + (BSUM_LOAD && BSUM_LOAD.mode === "require" ? " (نسخة احتياط)" : ""), "font-weight:bold");
+    line("مصنع الكتب · " + VERSION + (SLOT ? " · تبويب " + laneNo(SLOT) + (role() === "write" ? " (يلخّص)" : " (يطابق)") : "") + (BSUM_LOAD && BSUM_LOAD.mode === "require" ? " (نسخة احتياط)" : ""), "font-weight:bold");
     if (DEBUG) { line("تبويب فحص: ما ياخذ أي كتاب.", "margin-top:4px;opacity:.9"); return; }
-    if (!SLOT) { line("فيه تبويبين جيميناي شغالين، وهذا الثالث ما يشتغل. تقدر تسكّره.", "margin-top:4px;opacity:.9"); return; }
+    if (!SLOT) { line("فيه 4 تبويبات جيميناي شغالة، وهذا الزايد ما يشتغل. تقدر تسكّره.", "margin-top:4px;opacity:.9"); return; }
     if (st && st.stem) {
       const done = Object.keys(allGot(st.id)).length;
       line(st.stem + ": خلص " + done + " من " + st.parts.length + " جزء" + (active(st) && st.from ? " (هالتبويب على الأجزاء " + st.from + " إلى " + st.to + ")" : "") + ". " + (st.note || msg || ""));
@@ -1809,12 +1814,11 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (gemPaused()) line(st && st.state === "run" && (st.phase === "wait" || st.phase === "copy")
       ? "⏸ موقف مؤقتاً من صفحة المصنع. آخذ الرد اللي جيميناي يكتبه الحين، بعدين أوقف."
       : "⏸ موقف مؤقتاً من صفحة المصنع. ما أرسل شيء لين ترجّعه من هناك.", "margin-top:4px;font-weight:bold;color:#ffd27a");
-    { const f = freezeSummary().hour; if (f.n) line(`تعليق جيميناي آخر ساعة (التبويبين): ${f.n} مرة، أطولها ${Math.round(f.max)} ثانية`, "margin-top:4px;opacity:.8"); }
+    { const f = freezeSummary().hour; if (f.n) line(`تعليق جيميناي آخر ساعة (كل التبويبات): ${f.n} مرة، أطولها ${Math.round(f.max)} ثانية`, "margin-top:4px;opacity:.8"); }
     { const v = !DEBUG && wantUpdate(); if (v) line("فيه نسخة جديدة من الأداة (" + v + "). أحدّث هالتبويب بنفسي أول ما يخلص الرد اللي ينكتب.", "margin-top:4px;opacity:.85"); }
     { let t = null; try { t = JSON.parse(sessionStorage.getItem("bsum_upd") || "null"); } catch (e) { t = null; } if (t && vnum(t.v) > vnum(VERSION) && t.n >= 3) line("حاولت أحدّث للنسخة " + t.v + " وما نزلت. حدّث الصفحة بنفسك (F5).", "margin-top:4px;color:#f6aea9"); }
     if (st && st.noPicker && active(st)) line("ما شفت زر اختيار الموديل. تأكد إنه Neon أو Helium.", "margin-top:4px;color:#f6aea9");
-    const otherLane = SLOT === "a" ? "b" : "a";
-    if (st && (active(st) || st.state === "free") && staleOwner(ownerOf(otherLane))) line("عشان يخلص أسرع: افتح تبويب جيميناي ثاني من زر «افتح جيميناي» في صفحة المصنع.", "opacity:.75;margin-top:4px");
+
     if (st && (st.state === "limit" || st.state === "retry") && st.until) line("باقي " + left(st.until), "margin-top:4px;font-weight:bold");
     if (st && st.state === "needtemp") {
       body.appendChild(btn("كمّل بمحادثة عادية هالمرة", () => { claim(); st.tempSkip = true; st.state = "attach"; note("أكمّل بمحادثة عادية لهالأجزاء"); save(st); paint(); tick(); }));
@@ -1942,7 +1946,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       version: VERSION,
       // does Chrome report the page's long blocks to the tool? (a 1.2 s busy loop should show as one)
       fzProbe: async () => { let got = 0; const o = new PerformanceObserver((l) => { got += l.getEntries().length; }); o.observe({ type: "longtask" }); const t = performance.now(); while (performance.now() - t < 1200) { /* busy */ } await sleep(800); o.disconnect(); return { got, list: freezeSummary() }; },
-      upd: () => ({ version: VERSION, site: siteVersion(), want: wantUpdate(), lanes: ["a", "b"].map((x) => { const o = ownerOf(x); return o ? x + ":" + (o.v || "<3.6") + ":" + Math.round((Date.now() - o.t) / 1000) + "s" : x + ":-"; }) }),
+      upd: () => ({ version: VERSION, site: siteVersion(), want: wantUpdate(), lanes: LANES.map((x) => { const o = ownerOf(x); return o ? x + ":" + (o.v || "<3.6") + ":" + Math.round((Date.now() - o.t) / 1000) + "s" : x + ":-"; }) }),
       limitNow: () => { const l = limitLinesNow().filter((x) => isLimit(x) && /\bresets?\b|يتجدد|يتصفر/i.test(x)); const r = parseReset(l.join("\n")); return { lines: l, reset: r ? new Date(r).toTimeString().slice(0, 5) : null }; },
       look: () => ({ path: location.pathname, fresh: freshChat(), editor: !!editor(), temp: tempState(), tempBtn: desc(tempButton()), newChatBtn: desc(newChatButton()), model: modelName(), modelBtn: desc(modelButton()), queries: $$("user-query").length, replies: responses().length, tempSaid }),
       newChat: (force) => newChat(force),
@@ -1990,7 +1994,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       state: () => {
         const lane = (x) => { const l = loadLane(x); return l && { id: l.id, stem: l.stem, state: l.state, k: l.k, from: l.from, to: l.to, note: l.note, log: (l.log || []).slice(-8), stops: Object.entries(l.got || {}).filter(([, g]) => /\[\[\s*STOP/i.test(g.text || "")).map(([k, g]) => k + ": " + (/\[\[\s*STOP[\s\S]{0,300}/i.exec(g.text) || [""])[0]) }; };
         const list = bookList(true), job = list[0] || null, files = job ? filesOf(job.id) : null;
-        return { a: lane("a"), b: lane("b"), books: list.map((x) => ({ id: x.id, stem: x.stem, parts: x.parts.length })), book: job && { id: job.id, stem: job.stem, parts: (job.parts || []).length }, files: (files || []).map((f) => ({ name: f.name, len: f.text.length })) };
+        return { a: lane("a"), b: lane("b"), c: lane("c"), d: lane("d"), role: SLOT ? role() : null, books: list.map((x) => ({ id: x.id, stem: x.stem, kind: kindOf(x), parts: x.parts.length })), book: job && { id: job.id, stem: job.stem, parts: (job.parts || []).length }, files: (files || []).map((f) => ({ name: f.name, len: f.text.length })) };
       },
       pages: (from, to) => {
         const b0 = bookList(true)[0], files = b0 ? filesOf(b0.id) : null;

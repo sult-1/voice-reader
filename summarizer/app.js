@@ -11,21 +11,21 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261229n";
-import { marked } from "./vendor/marked.esm.js?v=20261229n";
-import * as core from "./core.js?v=20261229n";
-import { readBook } from "./pdftext.js?v=20261229n";
-import { findFigures } from "./figures.js?v=20261229n";
-import { buildPdf } from "./pdfbuild.js?v=20261229n";
-import { svgToPng } from "./mathsvg.js?v=20261229n";
-import * as tts from "./tts.js?v=20261229n";
-import * as web from "./drivesend.js?v=20261229n";
-import * as rev from "./review.js?v=20261229n";
-import { paintChain } from "./chain.js?v=20261229n";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261229n";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261230a";
+import { marked } from "./vendor/marked.esm.js?v=20261230a";
+import * as core from "./core.js?v=20261230a";
+import { readBook } from "./pdftext.js?v=20261230a";
+import { findFigures } from "./figures.js?v=20261230a";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20261230a";
+import { svgToPng } from "./mathsvg.js?v=20261230a";
+import * as tts from "./tts.js?v=20261230a";
+import * as web from "./drivesend.js?v=20261230a";
+import * as rev from "./review.js?v=20261230a";
+import { paintChain } from "./chain.js?v=20261230a";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261230a";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261229n";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261230a";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -204,7 +204,7 @@ async function queue() {
   return out.sort((a, b) => a.num - b.num || a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
 
-const live = {};             // stem -> {text, frac}: what a lane is doing right now
+const live = {}, moved = {};  // stem -> {text, frac}: what a lane is doing right now; and when that last changed
 
 // ----------------------------------------------------------------- modes --
 // Each book goes one of three ways (core.MODES). He picks it per book; until he does, the
@@ -271,6 +271,7 @@ async function suggestAhead() {
 const liveEls = {};
 let liveTimer = null;
 function setLive(stem, text, frac = null) {
+  moved[stem] = Date.now();
   const had = !!live[stem];
   if (text == null) delete live[stem]; else live[stem] = { text, frac };
   if (had !== (text != null) || !liveEls[stem]) return paintSoon();
@@ -301,7 +302,7 @@ function statusOf(b) {
     case "planned": return { text: "جاهز يدخل جيميناي", cls: "muted" };
     case "gemini": {
       const g = s.gem || {};
-      if (s.run && ["run", "attach", "queued", "needfiles", "free"].includes(g.state)) { const m = s.run.map.length, x = s.run.n || 0; return { text: s.run.kind === "check" ? `جيميناي يراجع المحتوى مع صفحات الكتاب: خلص ${x} من ${m} جزء` : s.run.kind === "sum" ? `يعيد الأجزاء الناقصة: خلص ${x} من ${m}` : "يعيد كتابة المعادلات اللي ما انرسمت", frac: x / m }; }
+      if (s.run && ["run", "attach", "queued", "needfiles", "free"].includes(g.state)) { const m = s.run.map.length, x = s.run.n || 0; return { text: s.run.kind === "check" ? `جيميناي يراجع المحتوى مع صفحات الكتاب: خلص ${x} من ${m} جزء` : s.run.kind === "sum" ? `يعيد الأجزاء الناقصة: خلص ${x} من ${m}` : s.run.kind === "settle" ? `جيميناي يكتب الأجزاء اللي ما ثبتت مراجعتها من جديد: خلص ${x} من ${m}` : "يعيد كتابة المعادلات اللي ما انرسمت", frac: x / m }; }
       const k = Math.max(1, Math.min(n, g.k || got + 1));
       if (g.state === "limit") return { text: "خلص حد جيميناي. يكمّل لحاله بعد ", until: g.until, frac: got / n };
       if (g.state === "retry") return { text: "جيميناي علّق، يعيد المحاولة بعد ", until: g.until, frac: got / n };
@@ -313,7 +314,7 @@ function statusOf(b) {
       if (g.state === "queued" && geminiAlive()) return { text: "دوره في جيميناي: يبدأ أول ما يفضى تبويب من الكتاب اللي قبله", cls: "muted", frac: 0 };
       return { text: geminiAlive() ? "يفتح محادثة جديدة في جيميناي…" : "ينتظر تبويب جيميناي (اضغط «افتح جيميناي» فوق).", frac: 0 };
     }
-    case "replies": return s.notBefore > Date.now() ? { text: "جيميناي ما كمّل، يعيد بعد ", until: s.notBefore } : { text: "يجهّز المراجعة والـPDF…", frac: 1 };
+    case "replies": return s.notBefore > Date.now() ? { text: "جيميناي ما كمّل، يعيد بعد ", until: s.notBefore } : { text: s.toBuild ? "خلص من جيميناي، ينتظر دوره في بناء الـPDF" : "يجهّز المراجعة…", frac: 1 };
     case "built": return { text: NO_AUDIO ? "الملخص جاهز" : "الملخص جاهز، ينتظر تحويل الصوت", cls: "muted" };
     case "done": return { text: "جاهز ✓" + (s.note ? ` (${s.note})` : ""), cls: "ok" };
     case "failed": if (s.failedAt === "hold") return { text: "وقف قبل الصوت والدرايف: " + s.note, cls: "bad" }; return { text: "ما زبط: " + (s.note || "خطأ") + ". تخطيته.", cls: "bad" };
@@ -336,15 +337,18 @@ async function chainNow() {
 }
 // 3.18: one page is enough to start the chain. While the factory runs, the helper opens Gemini or the
 // finder's page in the background when the work needs it and it isn't open.
-const tried = { gemini: 0, finder: 0 }; let noGem = 0, noFinder = 0, oneGem = 0;
+const tried = { gemini: 0, finder: 0 }; let noGem = 0, noFinder = 0, fewGem = 0, gemOpens = [];
+const wantTabs = () => (bridge && older(bridge, "3.8.0") ? 2 : 4);   // 3.30 (his ask, Dec 30): two tabs write, two compare with the book
 async function keepOpen() {
   if (!root || TEST || !factoryOn || !lanes || !web.linked()) return;
   const c = await chainNow(); if (!c) return;
   const wants = c.books.some((b) => !b.s || ["planned", "gemini"].includes(b.s.status));
   noGem = bridge && !gemPaused && wants && !geminiAlive() && !gemTabs ? noGem || Date.now() : 0;
-  oneGem = bridge && !gemPaused && wants && gemTabs === 1 ? oneGem || Date.now() : 0;   // 3.25: a tab that died leaves one working: after 3 minutes another takes its place
+  fewGem = bridge && !gemPaused && wants && gemTabs != null && gemTabs < wantTabs() ? fewGem || Date.now() : 0;   // 3.30: the tabs that are missing are opened one after another, no more than that many in half an hour
   noFinder = c.list && c.list.auto && !c.open && c.list.rows.some((r) => r.next) ? noFinder || Date.now() : 0;
-  for (const [k, since, gap] of [["gemini", noGem, 10], ["gemini", oneGem && oneGem + 2 * 60000, 30], ["finder", noFinder, 30]]) if (since && Date.now() - since > 90000 && Date.now() - tried[k] > gap * 60000) { tried[k] = Date.now(); web.openTab(k); }
+  gemOpens = gemOpens.filter((t) => Date.now() - t < 30 * 60000);
+  if (fewGem && Date.now() - fewGem > 60000 && Date.now() - tried.gemini > 75000 && gemOpens.length < wantTabs()) { tried.gemini = Date.now(); gemOpens.push(Date.now()); web.openTab("gemini"); }
+  if (noFinder && Date.now() - noFinder > 90000 && Date.now() - tried.finder > 30 * 60000) { tried.finder = Date.now(); web.openTab("finder"); }
   if (noGem || noFinder) paintSoon();
 }
 setInterval(() => { keepOpen().catch((e) => console.warn("keepOpen:", e)); }, 60000);
@@ -413,7 +417,7 @@ async function openSummary(stem) {
 }
 async function retry(stem) {
   const held = (await loadState(stem) || {}).failedAt === "hold";
-  await update(stem, (s) => { s.status = s.failedAt === "audio" ? "built" : ["build", "hold"].includes(s.failedAt) ? "replies" : "planned"; Object.assign(s, { note: "", gem: null, missTry: 0, mathTry: 0, checkTry: 0, notBefore: 0 }); if (s.check && !s.check.done) for (const c of Object.values(s.check.parts)) if (!c.ok) Object.assign(c, { round: 0, left: [], done: [] }); });
+  await update(stem, (s) => { s.status = s.failedAt === "audio" ? "built" : ["build", "hold"].includes(s.failedAt) ? "replies" : "planned"; Object.assign(s, { note: "", gem: null, missTry: 0, mathTry: 0, checkTry: 0, notBefore: 0 }); if (s.check && !s.check.done) for (const c of Object.values(s.check.parts)) if (!c.ok) Object.assign(c, { round: 0, left: [], done: [], settled: 0 }); s.toBuild = 0; });
   if (!held) await dropAudio();
   poke(); paintSoon();
 }
@@ -535,7 +539,7 @@ function paintBridge() {
   if (v) bridge = v;
   const st = $("bridgeState");
   $("openGemini").classList.toggle("hide", FAKE || !factoryOn || !bridge);   // always there while the factory runs: a closed tab can still look alive for a few minutes
-  $("openGemini").textContent = gemTabs === 1 ? "افتح تبويب جيميناي الثاني" : "افتح جيميناي";
+  $("openGemini").textContent = gemTabs ? "افتح تبويب جيميناي زيادة" : "افتح جيميناي";
   if (FAKE) { st.className = "ok"; st.textContent = "وضع التجربة: ردود جيميناي مصطنعة."; $("bridgeInstall").classList.add("hide"); return; }
   if (!bridge) {
     st.className = "muted";
@@ -546,7 +550,7 @@ function paintBridge() {
   } else {
     st.className = "ok";
     st.textContent = `الأداة متصلة ✓ (نسخة ${bridge}).` + (gemTabs != null
-      ? (gemTabs ? ` تبويبات جيميناي الشغالة: ${gemTabs} من 2 ✓` + (gemTabs < 2 ? " (افتح الثاني عشان يخلص أسرع)" : "") : " تبويب جيميناي مو مفتوح.")
+      ? (gemTabs ? ` تبويبات جيميناي الشغالة: ${gemTabs} من ${wantTabs()} ✓` + (gemTabs < wantTabs() ? " (الباقي أفتحه لحالي)" : wantTabs() === 4 ? ": 2 تلخّص و2 تطابق مع الكتاب" : "") : " تبويب جيميناي مو مفتوح.")
       : geminiAlive() ? " تبويب جيميناي مفتوح ✓" : " تبويب جيميناي مو مفتوح.");
     if (gemOld) { st.className = "bad"; st.textContent += ` ${gemOld === 1 ? "تبويب جيميناي واحد" : "تبويبين جيميناي"} على نسخة قديمة من الأداة: حدّثه (F5) عشان ياخذ الكتاب اللي بعده.`; }
   }
@@ -625,7 +629,7 @@ async function sendToGemini(stem) {
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const msgs = core.messages(stem, s.plan, s.total, s.files.length, core.cfgFor(s.mode), s.mode);   // always the current wording
   await update(stem, (x) => { Object.assign(x, { job: id, status: "gemini", got: {}, gem: { state: "queued", t: Date.now() }, note: "", msgs }); });
-  fire("bsum:send", { id, stem, parts: msgs, files, created: Date.now(), auto: true });
+  fire("bsum:send", { id, stem, parts: msgs, files, created: Date.now(), auto: true, kind: "write" });
 }
 
 const savedSig = new Map();
@@ -651,7 +655,7 @@ async function onProgress(p) {
     s.got = Object.fromEntries(Object.keys(old).map((k) => [k, { words: core.countWords(old[k]) }]));
     s.gem = { state: p.state, k: p.k, n: p.n, until: p.until || null, note: p.note || "", t: Date.now() };
     const all = Object.keys(s.got).length >= s.plan.length;
-    if ((p.state === "done" || collected) && Object.keys(s.got).length) { s.status = "replies"; s.note = all ? "" : "فيه أجزاء ناقصة"; }
+    if ((p.state === "done" || collected) && Object.keys(s.got).length) { s.status = "replies"; s.toBuild = 0; s.note = all ? "" : "فيه أجزاء ناقصة"; }
     else if (p.state === "failed") { s.status = "replies"; s.gemWhy = p.note || "جيميناي ما كمّل"; s.notBefore = Date.now() + 5 * 60000; }   // 3.23: the parts that are missing are asked for again
     else if (p.state === "stopped") { s.status = "failed"; s.failedAt = "gemini"; s.note = "انلغى في جيميناي"; }
   }).catch(() => null);
@@ -728,6 +732,12 @@ async function build(stem, anyway) {
   const dir = await workDir(stem);
   const draft = await readText(dir, DRAFT), text = draft || await readText(dir, REPLIES);
   if (!text || !text.trim()) throw new Error("ما فيه ردود محفوظة");
+  const named = (failed, parts) => { const flat = (t) => t.replace(/\s+/g, " ").trim(), seen = new Set(); return failed.filter((t) => !seen.has(flat(t)) && seen.add(flat(t))).map((t) => ({ k: (parts.find((p) => flat(p.clean || p.text || "").includes(flat(t))) || {}).index || 0, tex: t })); };
+  if (!anyway) {   // 3.30: an equation that won't draw is found before the long part. Before, the book was built whole to find it, up to 4 times
+    setLive(stem, "أبني الـPDF: أجرب المعادلات أول…", 0); await loadMath();
+    const p0 = core.splitReplies(text), failed = await badEquations(marked, p0.map((p) => core.cleanReply(p.text, stem + ".pdf")), async (t, d) => { try { const n = window.MathJax.tex2svg(t, { display: d }); return !!n.querySelector("svg") && !n.querySelector(BAD_MATH); } catch (e) { return false; } }, (i, n) => setLive(stem, `أبني الـPDF: أجرب المعادلات أول (${i} من ${n})`, 0));
+    if (failed.length) { setLive(stem, null); return named(failed, p0); }
+  }
   setLive(stem, "أبني الـPDF: أقرأ الكتاب…", 0);
   const pdf = await openPdf(await bookData(s.book || stem + ".pdf"));
   const book = await readBook(pdf, (i, n) => setLive(stem, "أبني الـPDF: أقرأ الكتاب…", i / n * 0.4));
@@ -744,7 +754,8 @@ async function build(stem, anyway) {
   for (const p of parts) if (p.clean) for (let q = p.start; q <= p.end; q++) if (!w.skip[q]) pages.add(q);
   const figures = await findFigures(pdf, book, [...pages].sort((a, b) => a - b), {
     canvas: (a, b) => el("canvas", { width: a, height: b }), png: pngOf,
-    onPage: (i, n) => setLive(stem, `أبني الـPDF: أدوّر على صور الكتاب (${i} من ${n} صفحة)`, 0.4 + 0.4 * i / n),
+    onPage: (i, n) => setLive(stem, `أبني الـPDF: أدوّر على صور الكتاب (${i} من ${n} صفحة)`, 0.4 + 0.25 * i / n),
+    onCut: (i, n) => setLive(stem, `أبني الـPDF: أقص صور الكتاب (${i} من ${n})`, 0.65 + 0.15 * i / n),
   });
   await pdf.destroy();
   setLive(stem, "أبني الـPDF: المعادلات والخطوط…", 0.82);
@@ -759,8 +770,7 @@ async function build(stem, anyway) {
     { title: stem + core.SHORT_SUFFIX, parts, figures, edges: core.edgeWords(book), overview, rtl, toc });
   if (report.mathFailed.length && !anyway) {
     setLive(stem, null);
-    const flat = (t) => t.replace(/\s+/g, " ").trim(), seen = new Set();
-    return report.mathFailed.filter((t) => !seen.has(flat(t)) && seen.add(flat(t))).map((t) => ({ k: (parts.find((p) => flat(p.clean || "").includes(flat(t))) || {}).index || 0, tex: t }));
+    return named(report.mathFailed, parts);
   }
   const name = stem + core.SHORT_SUFFIX + ".pdf";
   await write(await sub(root, FINAL), name, bytes);
@@ -778,7 +788,7 @@ async function build(stem, anyway) {
   ];
   await write(dir, REPORT, lines.join("\n") + "\n");
   await update(stem, (x) => {
-    Object.assign(x, { status: NO_AUDIO ? "done" : "built", built: Date.now(), note: missing.length ? `أجزاء ناقصة: ${missing.join("، ")}` : "",
+    Object.assign(x, { status: NO_AUDIO ? "done" : "built", toBuild: 0, built: Date.now(), note: missing.length ? `أجزاء ناقصة: ${missing.join("، ")}` : "",
       report: { pages: report.pages, figures: figures.length, placed: report.placed.length, math: report.mathOk, mathFailed: report.mathFailed.length } });
   });
   if (s.job) fire("bsum:forget", s.job);
@@ -806,14 +816,14 @@ async function startRun(stem, kind, ks, extra) {
     msgs = core.messages(stem, pls.map((p, i) => ({ ...p, index: i + 1 })), s.total, 1, core.cfgFor(s.mode), s.mode);
     files = rev.fileFor(stem, texts, pls);
   } else {
-    msgs = pls.map((p, i) => (kind === "check" ? rev.checkAsk(i + 1, stem, p.start + 1, p.end + 1, ((s.check && s.check.parts[p.index]) || {}).round || 0) : rev.mathAsk(i + 1, stem, p.start + 1, p.end + 1, extra[p.index])));
-    files = rev.fileFor(stem, texts, pls.map((p) => ({ ...p, add: kind === "check" ? rev.summaryBlock(got[p.index]) : "" })));
+    msgs = pls.map((p, i) => (kind === "settle" ? rev.settleAsk(i + 1, stem, p.start + 1, p.end + 1, s.check.parts[p.index].left || []) : kind === "check" ? rev.checkAsk(i + 1, stem, p.start + 1, p.end + 1, ((s.check && s.check.parts[p.index]) || {}).round || 0) : rev.mathAsk(i + 1, stem, p.start + 1, p.end + 1, extra[p.index])));
+    files = rev.fileFor(stem, texts, pls.map((p) => ({ ...p, add: kind === "math" ? "" : rev.summaryBlock(got[p.index]) })));
   }
   if (!files[0].text.trim()) throw new Error("ملفات نص الكتاب مو موجودة في «" + WORK + "»");
-  await update(stem, (x) => { Object.assign(x, { status: "gemini", note: "", run: { id, kind, map: pls.map((p) => p.index), n: 0, eqs: extra || null, t: Date.now() }, gem: { state: "queued", t: Date.now() } }); });
+  await update(stem, (x) => { Object.assign(x, { status: "gemini", note: "", toBuild: 0, run: { id, kind, map: pls.map((p) => p.index), n: 0, eqs: extra || null, t: Date.now() }, gem: { state: "queued", t: Date.now() } }); });
   if (FAKE) return void setTimeout(() => fakeAnswer(stem, id, kind, pls, msgs).catch(console.error), 50);
   // a new book's own check goes before other work in Gemini; an old summary's check waits its turn, but for the two he hears next
-  fire("bsum:send", { id, stem, parts: msgs, files, created: Date.now(), auto: true, front: !s.audit || numOf(stem) <= AUDIT_FIRST });
+  fire("bsum:send", { id, stem, parts: msgs, files, created: Date.now(), auto: true, front: !s.audit || numOf(stem) <= AUDIT_FIRST, kind: kind === "check" ? "check" : "write" });
 }
 /** News of a run from the Gemini tabs. */
 async function onRun(p) {
@@ -852,6 +862,14 @@ async function endRun(p, run) {
         log.push(`الجزء ${k}، صفحة ${e.p}، مرة ${c.round}${next == null ? (back ? " (رجع عن تصحيح قبله)" : " (ما قدرت أحطه)") : ""}\nكان: ${e.was}\nصار: ${e.now}\nالسبب: ${e.why}\n`);
       }
       c.found += r.errors.length; c.last = r.errors.length; c.bad = bad; got[k] = text;
+    } else if (run.kind === "settle") {
+      // 3.30: the whole part comes back written right; it is taken only when it is still the same summary
+      const c = s.check.parts[k], pl = s.plan.find((x) => x.index === k), one = splitByPart(t)[i], why = one ? rev.sameSummary(got[k] || "", one) : "الرد ناقص";
+      c.settled = why ? 2 : 1;
+      if (why) { log.push(`الجزء ${k}: كتبه جيميناي من جديد وما أخذته، ${why}\n`); continue; }
+      got[k] = `[[PART ${k} | PAGES ${pl.start + 1}-${pl.end + 1}]]\n\n${rev.bare(one)}\n\n` + (pl.finished ? `[[END PART ${k} | BOOK FINISHED]]` : `[[END PART ${k} | NEXT PAGE ${pl.end + 2}]]`);
+      log.push(`الجزء ${k}: كتبه جيميناي من جديد عشان هالنقاط ما ثبتت: ${(c.left || []).join("، ") || "كل مرة تلقى غلط جديد"}\n`);
+      Object.assign(c, { round: rev.ROUNDS - 1, left: [], bad: 0, ok: false, done: [] }); touched = true;
     } else {
       const ans = rev.readMath(t); await loadMath();
       for (const [n, tex] of (run.eqs[k] || []).entries()) {
@@ -872,13 +890,13 @@ const drawsMath = async (tex) => { try { const n = window.MathJax.tex2svg(tex, {
 /** This book stops here, before its audio and Drive; the others carry on. */
 async function hold(stem, at, why) {
   await cause(stem, at, why);
-  await update(stem, (s) => { Object.assign(s, { status: "failed", failedAt: "hold", note: why, run: null }); });
+  await update(stem, (s) => { Object.assign(s, { status: "failed", failedAt: "hold", note: why, run: null, toBuild: 0 }); });
   setLive(stem, null); tellHim(stem, why); poke(); paintSoon();
 }
-/** The replies are in: what this book still needs before its PDF. */
+/** The replies are in: what this book still needs before its PDF. Quick: it asks Gemini for something, or marks the book ready to build. */
 async function finishReplies(stem) {
-  const s = await loadState(stem), dir = await workDir(stem);
-  if (s.mode === "audio" || s.force || s.noCheck) return void await build(stem, true);
+  const s = await loadState(stem), dir = await workDir(stem), ready = () => update(stem, (x) => { x.toBuild = Date.now(); });
+  if (s.mode === "audio" || s.force || s.noCheck) return void await ready();
   const got = await repliesOf(dir), missing = s.plan.map((p) => p.index).filter((k) => !got[k] || !got[k].trim());
   if (missing.length) {
     const n = (s.missTry || 0) + 1, why = `ناقصه ${missing.length === 1 ? "الجزء" : "الأجزاء"} ${missing.join("، ")}` + (s.gemWhy ? ` (${s.gemWhy.slice(0, 120)})` : "");
@@ -894,7 +912,11 @@ async function finishReplies(stem) {
     const open = s.plan.map((p) => p.index).filter((k) => !c[k] || !c[k].ok);
     const again = open.filter((k) => !c[k] || c[k].round < rev.ROUNDS), over = open.filter((k) => !again.includes(k));
     // at the last look a stray small correction that went in is fine; one that could not be settled is not
-    const stuck = over.filter((k) => c[k].bad || c[k].last > 2 || c[k].left && c[k].left.length);
+    // 3.30: a part written again after its looks passes when everything its last look found went in
+    const stuck = over.filter((k) => c[k].bad || c[k].last > (c[k].settled === 1 ? 5 : 2) || c[k].left && c[k].left.length);
+    // 3.30 (his ask, Dec 30: what is hard for the tool goes to Gemini): such a part no longer stops the book at once. Gemini writes it again with its pages, once.
+    const hard = stuck.filter((k) => !c[k].settled);
+    if (hard.length && !(s.gemWhy && (s.checkTry || 0) >= TRIES)) { await update(stem, (x) => { x.checkTry = s.gemWhy ? (s.checkTry || 0) + 1 : 0; x.gemWhy = ""; }); return startRun(stem, "settle", hard); }
     if (stuck.length) return hold(stem, "المحتوى", `المراجعة ما ثبتت على الجزء ${stuck.join(" و")}: ${stuck.flatMap((k) => c[k].left).slice(0, 2).join("، ") || "كل مرة تلقى غلط جديد"}`);
     if (s.gemWhy && again.length && (s.checkTry || 0) >= TRIES) return hold(stem, "المراجعة", s.gemWhy);
     if (again.length) { await update(stem, (x) => { x.checkTry = s.gemWhy ? (s.checkTry || 0) + 1 : 0; x.gemWhy = ""; }); return startRun(stem, "check", again); }
@@ -905,6 +927,12 @@ async function finishReplies(stem) {
     if (s.audit && !sum("fixed")) { await update(stem, (x) => { Object.assign(x, { status: "done", audit: false }); }); return; }   // an old summary with nothing wrong stays as it is
   }
   if (s.audit) { const shelved = ((await kv("shelved").catch(() => null)) || []).filter((x) => x !== stem + core.SHORT_SUFFIX + ".vrbook"); await kv("shelved", shelved); const a = await kv("audio").catch(() => null); if (a && a.stem === stem) await dropAudio(); }
+  await ready();
+}
+/** The PDF itself. 3.30: in a lane of its own, so a big book being built never keeps Gemini waiting. */
+async function buildNow(stem) {
+  const s = await loadState(stem);
+  if (s.mode === "audio" || s.force || s.noCheck) return void await build(stem, true);
   const bad = await build(stem);
   if (!bad.length) return;
   const n = (s.mathTry || 0) + 1, by = {}; for (const b of bad) if (b.k) (by[b.k] = by[b.k] || []).push(b.tex);
@@ -975,7 +1003,7 @@ async function paintReviewed(books, all) {
 const titleNum = (stem) => (Number.isFinite(numOf(stem)) ? numOf(stem) + ". " : "") + titleOf(stem);
 
 // ---------------------------------------------------------------- audio --
-const audioMode = () => (tts.superMode() ? "super" : tts.gameMode() ? "game" : "normal");
+const audioMode = () => (tts.superMode() ? "super" : tts.lightMode() ? "light" + tts.lightPower() : tts.gameMode() ? "game" : "normal");
 let audioBusy = false;
 async function makeAudio(stem) {
   audioBusy = true;
@@ -1022,7 +1050,7 @@ async function makeAudio0(stem) {
 //     through the "Google Drive for desktop" folder on this computer;
 //  2. the audio onto the voice reader's shelf on this computer (same site,
 //     so the same IndexedDB "vr2" and localStorage "vr2.books" it uses).
-const DRIVE_TOP = "ملخص الكتب", LIB_MAX = 30, finished = (n) => / Short\.(pdf|vrbook)$/i.test(n);
+const DRIVE_TOP = "ملخص الكتب", finished = (n) => / Short\.(pdf|vrbook)$/i.test(n);
 let drive = null;
 async function driveStatus() {
   if (TEST) { drive = await sub(await navigator.storage.getDirectory(), "درايف-تجربة"); return "ok"; }
@@ -1159,7 +1187,7 @@ async function addToReader(name, file) {
   if (shelf().some((b) => b.fp === fp)) return "have";
   const title = name.replace(/\.vrbook$/i, "");
   const old = shelf().find((b) => b.title === title);   // a book summarized again: its new audio takes the old one's place
-  if (!old && shelf().length >= LIB_MAX) return "full";
+  if (!old) return "skip";   // 3.30 (his ask, Dec 30): the finished audio is in «الكتب النهائية» and in Drive, so the shelf on this computer gets no second copy of it. A book already there keeps its newest audio
   const id = "b" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   const db = await readerDb();
   try {
@@ -1191,8 +1219,7 @@ function libraryBackfill() {
     names.sort((a, b) => numOf(a) - numOf(b) || a.localeCompare(b, undefined, { numeric: true }));
     for (const name of names) {
       const r = await addToReader(name, await read(fin, name));
-      if (r === "full") { say(`رف القارئ الصوتي مليان (${LIB_MAX} كتاب)، ما أضفت «${name}». شيل كتاب من القارئ وأضيفه.`, true); break; }
-      done.add(name);
+      done.add(name); void r;
       await kv("shelved", [...done]);
     }
   })().finally(() => { shelving = null; });
@@ -1207,7 +1234,7 @@ const nap = (ms) => new Promise((r) => { const go = () => { clearTimeout(t); r()
 
 async function fail(stem, at, e) {
   console.error(e);
-  await update(stem, (s) => { s.status = "failed"; s.failedAt = at; s.note = (e && e.message) || String(e); });
+  await update(stem, (s) => { s.status = "failed"; s.toBuild = 0; s.failedAt = at; s.note = (e && e.message) || String(e); });
   setLive(stem, null);
 }
 
@@ -1215,37 +1242,56 @@ async function directNext(books) {
   const modes = (await kv("modes").catch(() => null)) || {}, sugg = (await kv("suggest").catch(() => null)) || {};
   return books.find((x) => !x.s && (modes[x.stem] || (sugg[x.stem] || {}).mode) === "audio") || null;
 }
-async function geminiLane() {
+// 3.30 (his report, Dec 30): one lane did it all in turn: it read the next book, handed work to Gemini, started the
+// checks and built the PDFs, so while book 47 was built (94 minutes) Gemini had nothing to do. Now each has its own
+// lane: planLane reads one book ahead, handLane only hands over and takes back (seconds), buildLane builds.
+const OUT = () => (FAKE || !bridge || older(bridge, "3.6.0") ? 1 : older(bridge, "3.8.0") ? 2 : 3);   // books being written at once; the third only gets what the first two leave
+const writing = (books) => books.filter((x) => x.s && x.s.status === "gemini" && !x.s.run).length;
+async function planLane() {
+  while (factoryOn) {
+    if (selfUpd) { await nap(5000); continue; }
+    const books = await queue().catch(() => []), ahead = books.filter((x) => x.s && x.s.status === "planned").length;
+    const b = (!ahead && books.find((x) => !x.s)) || await directNext(books);
+    if (!b) { await nap(30000); continue; }
+    try { await doing("plan", plan(b)); poke(); } catch (e) { await fail(b.stem, "plan", e); }
+  }
+}
+/** A step that shows no movement for 20 minutes is given up, so the books behind it go on. */
+function notStuck(stem, p) {
+  moved[stem] = Date.now(); let t = 0;
+  const watch = new Promise((_, no) => { t = setInterval2(() => { if (Date.now() - moved[stem] > 20 * 60000) no(new Error("بناء الـPDF وقف وما عاد يتحرك 20 دقيقة")); }, 30000); });
+  return Promise.race([p, watch]).finally(() => clearInterval2(t));
+}
+const setInterval2 = window.setInterval.bind(window), clearInterval2 = window.clearInterval.bind(window);
+async function buildLane() {
+  while (factoryOn) {
+    if (selfUpd) { await nap(5000); continue; }
+    const b = (await queue().catch(() => [])).find((x) => x.s && x.s.status === "replies" && x.s.toBuild);
+    if (!b) { await nap(30000); continue; }
+    try { await doing("pdf", notStuck(b.stem, buildNow(b.stem))); } catch (e) { await fail(b.stem, "build", e); }
+    poke();
+  }
+}
+/** Books that stopped only because a part's check would not settle, before 3.30 had Gemini write such a part again. */
+const unsettled = (x) => x.s && x.s.status === "failed" && x.s.failedAt === "hold" && /^المراجعة ما ثبتت/.test(x.s.note || "") && x.s.check && Object.values(x.s.check.parts).some((c) => !c.ok && c.round >= rev.ROUNDS && !c.settled);
+async function handLane() {
   while (factoryOn) {
     if (selfUpd) { await nap(5000); continue; }   // 3.9: nothing new starts while the page waits to update itself
     const books = await queue().catch(() => []);
-    // a book already in Gemini goes on first, so a book put back in the queue (or added with a lower number) waits its turn
-    // replies waiting to be built go first: building needs no Gemini, so it doesn't wait for a book in Gemini («أعد بناء الـPDF»)
-    // 3.3: with a Gemini tool of 3.6.0 or later, two books can be in Gemini at once: a tab with nothing
-    // left in the first book (its last part is in the other tab) starts the next one instead of waiting
-    const inGem = books.filter((x) => x.s && x.s.status === "gemini" && !x.s.audit).length;
-    const cap = !FAKE && bridge && !older(bridge, "3.6.0") ? 2 : 1;
     const old = await auditNext(books).catch((e) => { console.error(e); return null; });   // 3.23: old summaries are checked beside the new books, one at a time
     if (old) { await update(old.stem, (x) => { Object.assign(x, { audit: true, status: "replies", note: "" }); }); continue; }
-    const b = books.find((x) => x.s && x.s.status === "replies" && !(x.s.notBefore > Date.now()))
-      || (inGem < cap && books.find((x) => !x.s || x.s.status === "planned"))
-      || (inGem >= cap && await directNext(books))   // 3.18: a book that goes straight to audio needs no Gemini, so it doesn't wait for a place there
-      || books.find((x) => x.s && x.s.status === "gemini") || books.find((x) => !x.s || ["planned", "gemini"].includes(x.s.status));
-    if (!b) { await nap(30000); continue; }
-    const stem = b.stem;
-    const at = !b.s ? "plan" : b.s.status === "replies" ? "build" : "gemini";
+    const again = books.find(unsettled); if (again) { await update(again.stem, (x) => { Object.assign(x, { status: "replies", note: "", failedAt: null, notBefore: 0 }); }); continue; }
+    const b = books.find((x) => x.s && x.s.status === "replies" && !x.s.toBuild && !(x.s.notBefore > Date.now())) || (writing(books) < OUT() && books.find((x) => x.s && x.s.status === "planned"));
+    if (!b) { await nap(20000); continue; }   // the Gemini tabs report back
+    const stem = b.stem, s = b.s;
     try {
-      if (!b.s) { await doing("plan", plan(b)); continue; }
-      const s = b.s;
       if (s.status === "planned") {
-        if (FAKE) { await fakeRun(stem); continue; }
+        if (FAKE) { await fakeRun(stem); poke(); continue; }
         if (!bridge || older(bridge, US_VERSION)) { paintBridge(); await nap(15000); continue; }
-        await sendToGemini(stem);
-        continue;
-      }
-      if (s.status === "gemini") { await nap(20000); continue; }   // the Gemini tab reports back
-      if (s.status === "replies") await doing("pdf", finishReplies(stem));
-    } catch (e) { await fail(stem, at, e); }
+        await doing("hand", sendToGemini(stem));
+      } else await doing("hand", finishReplies(stem));
+      poke();
+    } catch (e) { await fail(stem, s.status === "planned" ? "gemini" : "build", e); }
   }
 }
 
@@ -1280,8 +1326,8 @@ function startLanes() {
 }
 function runLanes() {
   const done = () => { if (--lanes === 0) { laneEnd(); paintFactory(); } };
-  lanes = NO_AUDIO ? 1 : 2;
-  geminiLane().finally(done);
+  lanes = NO_AUDIO ? 3 : 4;
+  for (const l of [planLane, handLane, buildLane]) l().finally(done);
   if (!NO_AUDIO) audioLane().finally(done);
 }
 function paintFactory() {
@@ -1364,10 +1410,12 @@ $("diagBtn").onclick = async () => {
   document.body.append(a); a.click(); a.remove();
   say(`نزّلت سجل الصوت (${rows.length} سطر، آخر ${Math.round(rows.length / 6)} دقيقة تقريباً). أرسله لي في المحادثة.`);
 };
-const audioModes = () => { $("game").checked = tts.gameMode(); $("superCharge").checked = tts.superMode(); };
+const audioModes = () => { $("game").checked = tts.gameMode(); $("superCharge").checked = tts.superMode(); $("superGame").checked = tts.lightMode(); $("lightPower").value = tts.lightPower(); };
 audioModes();
 // a change takes effect at once: the audio in hand stops at the sentence it is on and goes on in the new mode
 $("game").onchange = () => { tts.setGameMode($("game").checked); audioModes(); };
+$("superGame").onchange = () => { tts.setLightMode($("superGame").checked); audioModes(); };
+$("lightPower").onchange = () => { tts.setLightPower($("lightPower").value); audioModes(); };
 $("superCharge").onchange = () => { tts.setSuperMode($("superCharge").checked); audioModes(); };
 
 // --------------------------------------------------------- clean start --

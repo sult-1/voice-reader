@@ -36,6 +36,27 @@ export function checkAsk(i, stem, a, z, looks = 0) {
     "If nothing is wrong, write only OK.",
     `Last line: [[END PART ${i} | CHECKED]]`].join("\n"));
 }
+// 3.30: a part whose looks never settle is written again whole by Gemini, once, with its pages and the open points.
+export const bare = body;
+export function settleAsk(i, stem, a, z, left) {
+  const x = askFor(i, a, z, [
+    `The attached file holds pages ${a}-${z} of "${stem}" (each begins with === PAGE n ===) and, after the line ##### SUMMARY #####, a summary of those pages. The reader will study from the summary alone. Several checks corrected it and still disagree.`,
+    ...(left.length ? ["Open points of the last check:", ...left.slice(0, 12).map((t) => "- " + String(t).replace(/^صفحة/, "page").slice(0, 300)), "Decide each one from the pages and from the science itself."] : []),
+    "Then go through the summary once more, statement by statement and equation by equation, and settle whatever is wrong: numbers, units, signs, indices, exponents, conditions, definitions, names, steps of a derivation. The page text comes from a PDF, so its own equations can be garbled: trust the science.",
+    "Write the whole summary out again. What is right stays word for word, in the same order: every heading, sentence, equation with its LaTeX, table and [FIGURE n] line. Only what is wrong changes. Shorten nothing, add no remark about the pages, the PDF or this check, and put no backticks around sentences.",
+    "", `First line of your reply: [[PART ${i} | PAGES ${a}-${z}]]`, "Then the summary.", `Last line: [[END PART ${i} | CHECKED]]`].join("\n"));
+  x.redo = `Your reply was cut. Write the whole summary again, first line [[PART ${i} | PAGES ${a}-${z}]], last line [[END PART ${i} | CHECKED]].`; return x;
+}
+/** Null when `now` is still the same summary as `was`, with small changes only; else what is off, in plain words. */
+export function sameSummary(was, now) {
+  const a = body(was), b = body(now), bag = (t) => { const m = new Map(); for (const w of t.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []) m.set(w, (m.get(w) || 0) + 1); return m; };
+  const n = (t, rx) => (t.match(rx) || []).length, A = bag(a), B = bag(b), size = (m) => [...m.values()].reduce((x, y) => x + y, 0);
+  let both = 0; for (const [w, c] of A) both += Math.min(c, B.get(w) || 0);
+  if (both < 0.85 * size(A) || size(B) > 1.25 * size(A)) return "لأنه غيّر أكثر من اللازم";
+  if (n(a, /^#{1,4}\s/gm) !== n(b, /^#{1,4}\s/gm)) return "لأن عناوينه تغيّرت";
+  if (n(b, /\[FIGURE/gi) < n(a, /\[FIGURE/gi)) return "لأن فيه صور طاحت";
+  return odd(b) !== odd(a) ? "لأن فيه معادلة ناقصة" : null;
+}
 /** Remarks that don't belong in a summary he listens to: such a part is looked at once more. */
 export const REMARK = /\bPDF\b|\bgarbled\b|\bmisprint|\btypo\b|\btypographic|\bmisnomer\b/i;
 /** {ok, errors:[{p, was, now, why}]}; null when the answer is neither. */
