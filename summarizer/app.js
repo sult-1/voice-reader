@@ -11,21 +11,21 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261230c";
-import { marked } from "./vendor/marked.esm.js?v=20261230c";
-import * as core from "./core.js?v=20261230c";
-import { readBook } from "./pdftext.js?v=20261230c";
-import { findFigures } from "./figures.js?v=20261230c";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20261230c";
-import { svgToPng } from "./mathsvg.js?v=20261230c";
-import * as tts from "./tts.js?v=20261230c";
-import * as web from "./drivesend.js?v=20261230c";
-import * as rev from "./review.js?v=20261230c";
-import { paintChain } from "./chain.js?v=20261230c";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261230c";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261230d";
+import { marked } from "./vendor/marked.esm.js?v=20261230d";
+import * as core from "./core.js?v=20261230d";
+import { readBook } from "./pdftext.js?v=20261230d";
+import { findFigures } from "./figures.js?v=20261230d";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20261230d";
+import { svgToPng } from "./mathsvg.js?v=20261230d";
+import * as tts from "./tts.js?v=20261230d";
+import * as web from "./drivesend.js?v=20261230d";
+import * as rev from "./review.js?v=20261230d";
+import { paintChain } from "./chain.js?v=20261230d";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261230d";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261230c";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261230d";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -337,19 +337,20 @@ async function chainNow() {
 }
 // 3.18: one page is enough to start the chain. While the factory runs, the helper opens Gemini or the
 // finder's page in the background when the work needs it and it isn't open.
-const tried = { gemini: 0, finder: 0 }; let noGem = 0, noFinder = 0, fewGem = 0, gemOpens = [];
+const tried = { gemini: 0, finder: 0 }; let noGem = 0, noFinder = 0, fewGem = 0, resting = false;
+document.addEventListener("bsum:resting", (e) => { const r = e.detail === "1"; if (r !== resting) { resting = r; paintSoon(); } });
 const wantTabs = () => (bridge && older(bridge, "3.8.0") ? 2 : 4);   // 3.30 (his ask, Dec 30): two tabs write, two compare with the book
 async function keepOpen() {
   if (!root || TEST || !factoryOn || !lanes || !web.linked()) return;
   const c = await chainNow(); if (!c) return;
   const wants = c.books.some((b) => !b.s || ["planned", "gemini"].includes(b.s.status));
   noGem = bridge && !gemPaused && wants && !geminiAlive() && !gemTabs ? noGem || Date.now() : 0;
-  fewGem = bridge && !gemPaused && wants && gemTabs != null && gemTabs < wantTabs() ? fewGem || Date.now() : 0;   // 3.30: the tabs that are missing are opened one after another, no more than that many in half an hour
+  fewGem = bridge && !gemPaused && wants && gemTabs != null && gemTabs < wantTabs() ? fewGem || Date.now() : 0;
   noFinder = c.list && c.list.auto && !c.open && c.list.rows.some((r) => r.next) ? noFinder || Date.now() : 0;
-  gemOpens = gemOpens.filter((t) => Date.now() - t < 30 * 60000);
-  if (fewGem && Date.now() - fewGem > 60000 && Date.now() - tried.gemini > 75000 && gemOpens.length < wantTabs()) { tried.gemini = Date.now(); gemOpens.push(Date.now()); web.openTab("gemini"); }
+  // 3.33: Gemini does not finish an upload in a tab nobody sees, so the page opens one only when none is left; the others are windows he opens with the button
+  if (noGem && !resting && Date.now() - noGem > 90000 && Date.now() - tried.gemini > 10 * 60000) { tried.gemini = Date.now(); web.openTab("gemini"); }
   if (noFinder && Date.now() - noFinder > 90000 && Date.now() - tried.finder > 30 * 60000) { tried.finder = Date.now(); web.openTab("finder"); }
-  if (noGem || noFinder) paintSoon();
+  if (noGem || noFinder || fewGem) paintSoon();
 }
 setInterval(() => { keepOpen().catch((e) => console.warn("keepOpen:", e)); }, 60000);
 let painting = null, paintAgain = false;
@@ -539,7 +540,8 @@ function paintBridge() {
   if (v) bridge = v;
   const st = $("bridgeState");
   $("openGemini").classList.toggle("hide", FAKE || !factoryOn || !bridge);   // always there while the factory runs: a closed tab can still look alive for a few minutes
-  $("openGemini").textContent = gemTabs ? "افتح تبويب جيميناي زيادة" : "افتح جيميناي";
+  $("openGemini").textContent = gemTabs ? `افتح نافذة جيميناي (${gemTabs} من ${wantTabs()})` : "افتح جيميناي";
+  if (gemTabs >= wantTabs()) $("openGemini").classList.add("hide");
   if (FAKE) { st.className = "ok"; st.textContent = "وضع التجربة: ردود جيميناي مصطنعة."; $("bridgeInstall").classList.add("hide"); return; }
   if (!bridge) {
     st.className = "muted";
@@ -550,7 +552,7 @@ function paintBridge() {
   } else {
     st.className = "ok";
     st.textContent = `الأداة متصلة ✓ (نسخة ${bridge}).` + (gemTabs != null
-      ? (gemTabs ? ` تبويبات جيميناي الشغالة: ${gemTabs} من ${wantTabs()} ✓` + (gemTabs < wantTabs() ? " (الباقي أفتحه لحالي)" : wantTabs() === 4 ? ": 2 تلخّص و2 تطابق مع الكتاب" : "") : " تبويب جيميناي مو مفتوح.")
+      ? (gemTabs ? ` تبويبات جيميناي الشغالة: ${gemTabs} من ${wantTabs()} ✓` + (gemTabs < wantTabs() ? " (افتح الباقي من الزر، كل وحدة نافذة)" : wantTabs() === 4 ? ": 2 تلخّص و2 تطابق مع الكتاب" : "") : " تبويب جيميناي مو مفتوح.")
       : geminiAlive() ? " تبويب جيميناي مفتوح ✓" : " تبويب جيميناي مو مفتوح.");
     if (gemOld) { st.className = "bad"; st.textContent += ` ${gemOld === 1 ? "تبويب جيميناي واحد" : "تبويبين جيميناي"} على نسخة قديمة من الأداة: حدّثه (F5) عشان ياخذ الكتاب اللي بعده.`; }
   }
@@ -983,8 +985,13 @@ function tellHim(stem, why, title = "كتاب وقف") { try { if (window.Notifi
 const TITLE = document.title;
 async function paintHeld(books) {
   const l = books.filter((b) => b.s && b.s.status === "failed"), box = $("held"), quiet = [["جيميناي", noGem], ["باحث الكتب", noFinder]].filter(([, t]) => t && Date.now() - t > 4 * 60000);   // 3.26: a page that went silent (closed, or put to sleep by Chrome) is said here; keepOpen opens it again
-  box.classList.toggle("hide", !l.length && !quiet.length); document.title = (l.length ? `⚠ ${l.length} وقف، ` : "") + TITLE;
+  const few = fewGem && !noGem && gemTabs && Date.now() - fewGem > 3 * 60000;
+  box.classList.toggle("hide", !l.length && !quiet.length && !few); document.title = (l.length ? `⚠ ${l.length} وقف، ` : "") + TITLE;
   box.replaceChildren(...(l.length ? [el("b", { textContent: l.length === 1 ? "كتاب واحد وقف ويحتاجك. الباقي ماشي." : `${l.length} كتب وقفت وتحتاجك. الباقي ماشي.` }), ...l.map((b) => el("div", { textContent: `${b.stem}: ${b.s.note || "خطأ"}` }))] : []), ...quiet.map(([k, t]) => el("div", { textContent: `صفحة ${k} ساكتة من ${Math.round((Date.now() - t) / 60000)} دقيقة. أفتح لك وحدة جديدة لحالي، ولو ما فتحت افتحها أنت.` })));
+  if (few) {   // 3.33
+    const x = el("button", { textContent: "افتح نافذة جيميناي" }); x.onclick = openGemini;
+    box.append(el("div", { textContent: `جيميناي شغال في ${gemTabs} من ${wantTabs()} نوافذ.` + (resting ? " فيه نافذة مغطية ما يقدر يرفع فيها الملفات: خلّ حافتها ظاهرة وترجع تشتغل، أو افتح وحدة جديدة." : " افتح الباقي من هنا، وخلّ حافة كل نافذة ظاهرة.") }), x);
+  }
   if (l.length && window.Notification && Notification.permission === "default") { const x = el("button", { textContent: "نبهني من المتصفح لو وقف كتاب" }); x.onclick = () => Notification.requestPermission().then(() => paintSoon()); box.append(x); }
   const all = (await kv("checkStats").catch(() => null)) || {}; await paintReviewed(books, all).catch((e) => console.warn(e));
   const st = Object.values(all), sum = (f) => st.reduce((a, x) => a + (x[f] || 0), 0), cs = (await kv("causes").catch(() => null)) || [];

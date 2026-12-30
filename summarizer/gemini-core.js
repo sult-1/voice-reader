@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.8.5";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
+  const VERSION = "3.8.6";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -188,7 +188,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     };
     // Gemini tabs still on a version before 3.6.0 (they don't see the book list): the page asks him to refresh them
     const oldTabs = () => ["a", "b", "c", "d"].filter((x) => { const o = jget("owner_" + x, null); if (!o || Date.now() - o.t >= 75000) return false; const v = String(o.v || "0").split(".").map(Number); return (v[0] || 0) * 1e6 + (v[1] || 0) * 1e3 + (v[2] || 0) < 3006000; }).length;
-    const beat = () => { const t = +GM_getValue("gem_beat", 0); sendEvt("bsum:beat", String(t ? Date.now() - t : 1e12)); sendEvt("bsum:lanes", String(tabsNow())); sendEvt("bsum:oldtabs", String(oldTabs())); sendEvt("bsum:freezes", freezes()); };
+    const beat = () => { const t = +GM_getValue("gem_beat", 0); sendEvt("bsum:beat", String(t ? Date.now() - t : 1e12)); sendEvt("bsum:lanes", String(tabsNow())); sendEvt("bsum:oldtabs", String(oldTabs())); sendEvt("bsum:resting", Date.now() - +GM_getValue("resting", 0) < 90000 ? "1" : "0"); sendEvt("bsum:freezes", freezes()); };
     GM_addValueChangeListener("gem_beat", beat);
     setInterval(beat, 5000);
     // The pulse: a Gemini tab in the background or behind other windows gets its
@@ -278,7 +278,9 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   const DEBUG = (() => { try { if (/bsum[-_]check/.test(location.href)) sessionStorage.setItem("bsum_debug", "1"); return sessionStorage.getItem("bsum_debug") === "1" || sessionStorage.getItem("bf_tab") === "1"; } catch (e) { return false; } })();
   const sick = () => +(sessionStorage.getItem("bsum_sick") || 0) > Date.now() && isHidden();
   function heartbeat() {
-    if (DEBUG || sick()) return;
+    if (DEBUG) return;
+    if (sick()) { GM_setValue("resting", Date.now()); return; }
+    if (sessionStorage.getItem("bsum_sick")) sessionStorage.removeItem("bsum_sick");
     if (SLOT) tellShown();
     if (SLOT) {
       const o = ownerOf(SLOT);
@@ -1529,9 +1531,9 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   async function reopen(s, why) {
     const b = sendButton(), bad = (+sessionStorage.getItem("bsum_bad") || 0) + 1; trail(why + ": " + (b ? sendLook(b) : "no button") + " · up " + performance.getEntriesByType("resource").filter((r) => /upload/i.test(r.name)).slice(-3).map((r) => Math.round((performance.now() - r.startTime) / 1000) + "s" + (r.responseEnd ? "" : "!")).join(","));
     sessionStorage.setItem("bsum_bad", String(bad));
-    // twice in a row in a tab nobody looks at: the others take its parts, and it rests half an hour or till he looks at it
-    if (bad >= 2 && isHidden()) {
-      sessionStorage.setItem("bsum_sick", String(Date.now() + 30 * 60000)); sessionStorage.setItem("bsum_bad", "0");
+    // in a tab nobody looks at Gemini sends the file up and never takes note of it (seen Dec 30, whatever the tab is told): the others take its parts, and it rests till it is seen
+    if (isHidden()) {
+      sessionStorage.setItem("bsum_sick", String(Date.now() + 9e10)); sessionStorage.setItem("bsum_bad", "0");
       s.state = "gone"; note("هالتبويب ورا الشاشة وما قدر يرفع الملف. الباقي أخذوا شغله"); GM_setValue(laneKey(SLOT), JSON.stringify(s)); GM_deleteValue("owner_" + SLOT); SLOT = null; st = null; return paint();
     }
     sessionStorage.setItem("bsum_rl", String(Date.now()));
