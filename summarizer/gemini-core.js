@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.8.3";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
+  const VERSION = "3.8.4";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -57,6 +57,9 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     return id;
   }
   const seenFrames = { own: 0, late: 0 };
+  // what Chrome itself says, whatever the page is told below
+  const hidGet = (Object.getOwnPropertyDescriptor(Document.prototype, "hidden") || {}).get;
+  const isHidden = () => { try { return hidGet ? hidGet.call(document) : document.hidden; } catch (e) { return document.hidden; } };
   // 3.7.14 (Dec 29): in a tab nobody looks at, Chrome gives no animation frames and lets a chain of timers move one step
   // a minute. Gemini sends a message through a chain of about ten «setTimeout 0», so the press on Send led nowhere until
   // the tab was shown. In such a tab only, its short waits and frames go through page messages, which are not slowed.
@@ -65,7 +68,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     const held = new Map(), frames = new Map(), line = [], ch = new MessageChannel();
     let hid = 1e9, asked = 0;
     // shown = Chrome says so and a frame asked for a second ago came (a tab can call itself visible and get none)
-    const watched = () => { if (document.hidden) return false; const now = Date.now(); if (!asked) { asked = now; raf(() => { asked = 0; }); } return now - asked < 1000; };
+    const watched = () => { if (isHidden()) return false; const now = Date.now(); if (!asked) { asked = now; raf(() => { asked = 0; }); } return now - asked < 1000; };
     ch.port1.onmessage = () => { const f = line.shift(); if (f) f(); };
     const bucket = (max) => { let left = max, since = 0; return (fn) => { const now = Date.now(); if (now - since > 1000) { since = now; left = max; } if (left-- > 0) { line.push(fn); ch.port2.postMessage(0); } else setTimeout(fn, 50); }; };
     const soon = bucket(400), frameSoon = bucket(30);   // a loop on the page can't keep the processor busy
@@ -84,10 +87,25 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       return id;
     };
     W.cancelAnimationFrame = (id) => { const o = frames.get(id); if (o) { caf(o.n); frames.delete(id); } else caf(id); };
+    // 3.8.4 (Dec 30): the same for work the page keeps for an idle moment, which never comes in such a tab
+    if (W.requestIdleCallback) {
+      const ric = W.requestIdleCallback.bind(W), cic = W.cancelIdleCallback.bind(W), idles = new Map();
+      W.requestIdleCallback = (cb, o) => { if (watched()) return ric(cb, o); const id = ++hid; idles.set(id, 1); setTimeout(() => { if (!idles.delete(id)) return; const t = performance.now(); cb({ didTimeout: false, timeRemaining: () => Math.max(0, 30 - (performance.now() - t)) }); }, 30); return id; };
+      W.cancelIdleCallback = (id) => { if (!idles.delete(id)) cic(id); };
+    }
     // asked for while the tab was shown, and then it was not
     const late = () => { const now = Date.now(); for (const o of [...frames.values()]) if (now - o.at > 120) try { o.go(); } catch (e) { console.error(e); } setTimeout(late, 60); };
     NATIVE_T(late, 0);
   } catch (e) { /* the tab works when it is shown */ }
+  let toldShown = false;
+  /** 3.8.4: Gemini puts off starting an upload in a tab nobody looks at. In a tab the factory works in, and only there, the page is told it is shown. */
+  function tellShown() {
+    if (toldShown || !isHidden()) return; toldShown = true;
+    try {
+      const D = W.document; Object.defineProperty(D, "hidden", { configurable: true, get: () => false }); Object.defineProperty(D, "visibilityState", { configurable: true, get: () => "visible" });
+      D.dispatchEvent(new (W.Event || Event)("visibilitychange", { bubbles: true }));
+    } catch (e) { /* as it was */ }
+  }
   /** Run every wait whose time has come (a pulse from the factory page calls this). */
   function fireDue() { const now = Date.now(); for (const f of [...due.values()]) if (f.at <= now) f.run(); }
   function setInterval(fn, ms) {
@@ -244,8 +262,10 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   function claim() { if (!SLOT) return; GM_setValue("owner_" + SLOT, JSON.stringify({ tab: TAB, t: Date.now(), lk: lockSince ? 1 : 0, since: lockSince, v: VERSION })); GM_setValue("gem_beat", Date.now()); }
   // A check tab (sessionStorage bsum_debug=1) never takes a lane: it only lets the steps be tried by hand.
   const DEBUG = (() => { try { if (/bsum[-_]check/.test(location.href)) sessionStorage.setItem("bsum_debug", "1"); return sessionStorage.getItem("bsum_debug") === "1" || sessionStorage.getItem("bf_tab") === "1"; } catch (e) { return false; } })();
+  const sick = () => +(sessionStorage.getItem("bsum_sick") || 0) > Date.now() && isHidden();
   function heartbeat() {
-    if (DEBUG) return;
+    if (DEBUG || sick()) return;
+    if (SLOT) tellShown();
     if (SLOT) {
       const o = ownerOf(SLOT);
       if (!o || o.tab === TAB || staleOwner(o)) return claim();
@@ -1015,7 +1035,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     } else if (location.hostname === "gemini.google.com") {
       // no longtask reports: a clock that should tick every half second, counted only while the tab shows
       let last = performance.now();
-      const beat = () => { const now = performance.now(), gap = (now - last - 500) / 1000; last = now; if (!document.hidden && gap >= FZ_MIN) onFreeze(gap); NATIVE_T(beat, 500); };
+      const beat = () => { const now = performance.now(), gap = (now - last - 500) / 1000; last = now; if (!isHidden() && gap >= FZ_MIN) onFreeze(gap); NATIVE_T(beat, 500); };
       NATIVE_T(beat, 500);
       document.addEventListener("visibilitychange", () => { last = performance.now(); });
     }
@@ -1437,7 +1457,9 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   /** My run is for a book the factory moved on from, or the other tab stopped it. */
   function dropOld() {
     if (!st || !active(st)) return;
-    if (bookGone(st.id) || otherRuns(st.id).some((o) => ["failed", "stopped"].includes(o.state))) { st.state = "stopped"; note("وقفت: الكتاب انتهى في تبويب ثاني أو المصنع انتقل للي بعده"); save(st); }
+    // 3.8.4: the page took this job back (it sends what is missing again): the tab lets go of it quietly. Saying «stopped» here read as a cancel by him
+    if (bookGone(st.id)) { st.state = "gone"; msg = "الكتاب رجع للمصنع، أنتظر اللي بعده"; GM_setValue(laneKey(SLOT), JSON.stringify(st)); return; }
+    if (otherRuns(st.id).some((o) => ["failed", "stopped"].includes(o.state))) { st.state = "stopped"; note("وقفت: الكتاب انتهى في تبويب ثاني أو المصنع انتقل للي بعده"); save(st); }
   }
   async function attachAgain(force) {
     if (attaching) return;
@@ -1491,7 +1513,13 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
 
   /** Nothing was sent in this chat yet: the page opened again is an empty box, and the file goes up once more. */
   async function reopen(s, why) {
-    const b = sendButton(); trail(why + ": " + (b ? sendLook(b) : "no button"));
+    const b = sendButton(), bad = (+sessionStorage.getItem("bsum_bad") || 0) + 1; trail(why + ": " + (b ? sendLook(b) : "no button") + " · up " + performance.getEntriesByType("resource").filter((r) => /upload/i.test(r.name)).slice(-3).map((r) => Math.round((performance.now() - r.startTime) / 1000) + "s" + (r.responseEnd ? "" : "!")).join(","));
+    sessionStorage.setItem("bsum_bad", String(bad));
+    // twice in a row in a tab nobody looks at: the others take its parts, and it rests half an hour or till he looks at it
+    if (bad >= 2 && isHidden()) {
+      sessionStorage.setItem("bsum_sick", String(Date.now() + 30 * 60000)); sessionStorage.setItem("bsum_bad", "0");
+      s.state = "gone"; note("هالتبويب ورا الشاشة وما قدر يرفع الملف. الباقي أخذوا شغله"); GM_setValue(laneKey(SLOT), JSON.stringify(s)); GM_deleteValue("owner_" + SLOT); SLOT = null; st = null; return paint();
+    }
     sessionStorage.setItem("bsum_rl", String(Date.now()));
     Object.assign(s, { state: "attach", attachTries: 0, attachedIn: null, busy: 0, busySince: null, upSince: null });
     note(why + "، أفتح الصفحة من جديد وأرفع الملف"); save(s); location.reload(); await sleep(60000);
@@ -1542,6 +1570,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         if (s.busy < 300 && Date.now() - s.busySince < 50 * 60000) { note("أنتظر الملفات تخلص رفع"); return save(s); }
       }
       if (sent === true) {
+        sessionStorage.setItem("bsum_bad", "0");
         if (!s.started) Object.assign(s, { tempMiss: 0, started: true, mark: keyOf(msg).slice(0, 60), chat: realChat(location.pathname) ? location.pathname : "temp" });
         Object.assign(s, { phase: "wait", before, sentAt: Date.now(), idle: 0, quiet: 0, fileTried: false, failSend: 0, failSince: null, attachTries: 0, busy: 0, busySince: null });
         note((s.redo ? "أرسلت طلب إعادة الجزء " : "أرسلت الجزء ") + s.k);
@@ -1802,7 +1831,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     try {
       const l = jget("trail", []) || [], b = sendButton(), f = (st && st.files) || [];
       const send = b ? (b.disabled || b.getAttribute("aria-disabled") === "true" ? "-" : "+") : "x";
-      l.push([new Date().toTimeString().slice(0, 8), SLOT, String(t).slice(0, 900), "f" + attachedCount(f) + "/" + f.length + " up" + (uploading() ? 1 : 0) + " s" + send + " t" + (tempState() ? 1 : 0) + " " + document.visibilityState[0] + " fr" + seenFrames.own + "/" + seenFrames.late + " q" + $$("user-query").length]);
+      l.push([new Date().toTimeString().slice(0, 8), SLOT, String(t).slice(0, 900), "f" + attachedCount(f) + "/" + f.length + " up" + (uploading() ? 1 : 0) + " s" + send + " t" + (tempState() ? 1 : 0) + " " + (isHidden() ? "h" : "v") + (toldShown ? "+" : "") + " fr" + seenFrames.own + "/" + seenFrames.late + " q" + $$("user-query").length]);
       GM_setValue("trail", JSON.stringify(l.slice(-60)));
     } catch (e) { /* only a log */ }
   }
@@ -1829,6 +1858,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     body.replaceChildren();
     line("مصنع الكتب · " + VERSION + (SLOT ? " · تبويب " + laneNo(SLOT) + (role() === "write" ? " (يلخّص)" : " (يطابق)") : "") + (BSUM_LOAD && BSUM_LOAD.mode === "require" ? " (نسخة احتياط)" : ""), "font-weight:bold");
     if (DEBUG) { line("تبويب فحص: ما ياخذ أي كتاب.", "margin-top:4px;opacity:.9"); return; }
+    if (sick()) { line("هالتبويب ورا الشاشة وما قدر يرفع ملفات، فأخذوا الباقي شغله. إذا فتحته قدامك يرجع يشتغل، أو سكّره.", "margin-top:4px;opacity:.9"); return; }
     if (!SLOT) { line("فيه 4 تبويبات جيميناي شغالة، وهذا الزايد ما يشتغل. تقدر تسكّره.", "margin-top:4px;opacity:.9"); return; }
     if (st && st.stem) {
       const done = Object.keys(allGot(st.id)).length;

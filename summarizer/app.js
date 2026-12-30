@@ -11,21 +11,21 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261230b";
-import { marked } from "./vendor/marked.esm.js?v=20261230b";
-import * as core from "./core.js?v=20261230b";
-import { readBook } from "./pdftext.js?v=20261230b";
-import { findFigures } from "./figures.js?v=20261230b";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20261230b";
-import { svgToPng } from "./mathsvg.js?v=20261230b";
-import * as tts from "./tts.js?v=20261230b";
-import * as web from "./drivesend.js?v=20261230b";
-import * as rev from "./review.js?v=20261230b";
-import { paintChain } from "./chain.js?v=20261230b";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261230b";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261230c";
+import { marked } from "./vendor/marked.esm.js?v=20261230c";
+import * as core from "./core.js?v=20261230c";
+import { readBook } from "./pdftext.js?v=20261230c";
+import { findFigures } from "./figures.js?v=20261230c";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20261230c";
+import { svgToPng } from "./mathsvg.js?v=20261230c";
+import * as tts from "./tts.js?v=20261230c";
+import * as web from "./drivesend.js?v=20261230c";
+import * as rev from "./review.js?v=20261230c";
+import { paintChain } from "./chain.js?v=20261230c";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261230c";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261230b";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261230c";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -417,7 +417,7 @@ async function openSummary(stem) {
 }
 async function retry(stem) {
   const held = (await loadState(stem) || {}).failedAt === "hold";
-  await update(stem, (s) => { s.status = s.failedAt === "audio" ? "built" : ["build", "hold"].includes(s.failedAt) ? "replies" : "planned"; Object.assign(s, { note: "", gem: null, missTry: 0, mathTry: 0, checkTry: 0, notBefore: 0 }); if (s.check && !s.check.done) for (const c of Object.values(s.check.parts)) if (!c.ok) Object.assign(c, { round: 0, left: [], done: [], settled: 0 }); s.toBuild = 0; });
+  await update(stem, (s) => { s.status = s.failedAt === "audio" ? "built" : ["build", "hold"].includes(s.failedAt) || (s.failedAt === "gemini" && Object.keys(s.got || {}).length) ? "replies" : "planned"; Object.assign(s, { note: "", gem: null, missTry: 0, mathTry: 0, checkTry: 0, notBefore: 0 }); if (s.check && !s.check.done) for (const c of Object.values(s.check.parts)) if (!c.ok) Object.assign(c, { round: 0, left: [], done: [], settled: 0 }); s.toBuild = 0; });
   if (!held) await dropAudio();
   poke(); paintSoon();
 }
@@ -617,7 +617,8 @@ setInterval(paintBridge, 15000);
 /** Open a Gemini tab. Needs a click, so it only runs from a button. Up to two
  *  tabs work on a book together; each takes the next parts nobody has. */
 function openGemini() {
-  window.open(GEMINI, "_blank");
+  // 3.32: a window of its own (he keeps them side by side with an edge showing): Chrome slows a tab nobody sees
+  const n = gemTabs || 0; window.open(GEMINI, "_blank", `popup,width=560,height=720,left=${60 + n * 90},top=${40 + n * 50}`);
 }
 $("openGemini").onclick = openGemini;
 
