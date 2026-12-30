@@ -95,7 +95,7 @@ async function shelfFor(title) {
 }
 
 // -------------------------------------------------------------- gemini --
-const known = () => S.list + "\n" + S.nope.map((x) => x.t).join("\n");   // what he turned down is never proposed again
+const known = () => S.list + "\n" + [...S.nope.map((x) => x.t), ...(S.log || []).map((e) => e.wasLine || "")].join("\n");   // what he turned down is never proposed again
 // Numbers matter to him: a replacement takes the number of the book it replaces, a joined book its own
 // number, and only a book without one takes the next number after the last in his list.
 const entries = () => S.list.split("\n").map((l, i) => { const m = /^\s*(\d{1,4})\s*[.\-)]\s*(.+)$/.exec(l); return m && { i, n: +m[1], t: m[2].split(/\s+[—–]\s+/)[0].trim(), l }; }).filter(Boolean);
@@ -202,7 +202,7 @@ async function askGemini(text) {
   return null;
 }
 const score = (b) => (b.j ? b.j.d * 0.8 + b.j.c * 0.6 : 0) + (b.f.year >= GOOD_YEAR ? 4 : 0) + ({ grad: 3, advanced: 2 }[b.lv] || 0) + (b.f.pages >= 250 ? 2 : 0) + Math.min(2, (b.f.how || []).length) + (b.f.unread ? -3 : 0) + Math.max(0, (b.f.year || 0) - 2020) * 0.2;
-const pool = (id) => R().books.filter((b) => b.s === id && b.state === "ok" && !b.off).sort((a, b) => score(b) - score(a));
+const pool = (id) => R().books.filter((b) => b.s === id && b.state === "ok" && !b.off && !(b.f && b.f.unread && !b.no)).sort((a, b) => score(b) - score(a));
 const enough = (g) => g.need - pool(g.id).length;
 /** What is still open from an earlier search stays on the screen beside the new one; what he took is only kept for copying. */
 function carry(store, groups, mode) {
@@ -271,7 +271,7 @@ async function go(mode, lines, other) {
     for (const batch of batches) {
       for (let round = 1; round <= all && !stopped; round++, step++) {
         const short = batch.filter((g) => enough(g) > 0); if (!short.length) { step += all - round; break; } const near = round > ROUNDS; short.forEach((g) => { g.near = near; });
-        if (near && round === ROUNDS + 1) for (const b of store.books) if (b.side && short.some((g) => g.id === b.s)) Object.assign(b, { state: "ok", why: "", near: true });
+        if (near && round === ROUNDS + 1) for (const b of store.books) if (b.side && short.some((g) => g.id === b.s)) Object.assign(b, b.f.unread ? { state: "hand", why: "مجاني، بس موقعه ما يعطي الملف للأداة", near: true } : { state: "ok", why: "", near: true });
         const names = short.map((g) => g.ar).join("، "), tag = `المجموعة ${batches.indexOf(batch) + 1} من ${batches.length}`;
         onNote = (t) => { if (running) say(`${tag}: ${t} (${names})`); };
         say(`${tag}: ${near ? "أدوّر موضوع قريب بنفس العمق أو أعلى" : mode === "alt" ? "أدوّر بديل مجاني" : "أسأل جيميناي"} (${names})`);
@@ -305,7 +305,7 @@ async function go(mode, lines, other) {
     say(stopped ? "وقفت. اللي تأكدت منه تحت." : n >= want ? `خلصت: ${n} كتاب مجاني متأكد منها.` : mode === "alt" ? `خلصت: ${n} من ${want} لها كتاب. الباقي ما لقيت له بديل بعمقه، ورقمه ياخذه أول كتاب جديد.` : `خلصت: لقيت ${n} من ${want}. الباقي ما لقيت له كتاب مجاني يجتاز التأكد.`);
   } catch (e) { if (!stopped) say("وقف الشغل: " + e.message + (S.auto && Number.isFinite(autoAt) ? ". أعيد المحاولة لحالي بعد نص ساعة." : ". ابدأ البحث مرة ثانية.")); }
   running = false; postMessage({ bf: "stop" }, location.origin); setBar(null);
-  store.run.end = Date.now();
+  store.run.end = Date.now(); store.run.stopped = stopped;
   if (!stopped) {   // 5.5 (his word, Dec 29): the page has full authority: it takes what passed its rules, says what it did and why, and he can change it
     if (mode === "alt") for (const g of groups) if (g.swap && S.sought[g.n] && !S.sought[g.n].ok) log({ n: g.n, b: g.ar.split(/\s+[—–]\s+/)[0], why: "ما لقيت له ملف مجاني كامل، ولا بديل بعمقه في موضوعه أو قريب منه. رقمه ياخذه أول كتاب جديد." });
     try { await take(null, true); } catch (e) { console.warn(e); }
@@ -445,10 +445,11 @@ function logPick(b, n, g, others, him) {
 const flag = (t, n) => { for (const st of [S, S.alt]) for (const b of st.books || []) { if (b.no === n) delete b.no; if (t && b.t === t) { b.no = n; b.off = false; } } };
 const setLine = (n, line) => { const L = S.list.split("\n"), e = entries().filter((x) => x.n === n).pop(); if (e && line) { L[e.i] = line; S.list = L.join("\n"); $("list").value = S.list; paintList(); } };
 /** He prefers the other one that was found. */
-async function useOther(e) {
+function swapIn(e, why, him) {
   const b = e.alt; flag("", e.n); delete S.sought[e.n]; intoList([{ b, n: e.n }]); flag(b.t, e.n); delete S.lib[e.n];
-  log({ ...e, t: Date.now(), b: b.t, why: `أخذت الثاني مثل ما تبي، بدل «${short1(e.book.t)}».`, him: true, book: b, alt: e.book }); save(); paint(); await share(); refill().catch(() => {});
+  log({ ...e, t: Date.now(), b: b.t, why, him: !!him, book: b, alt: him ? e.book : null });
 }
+async function useOther(e) { swapIn(e, `أخذت الثاني مثل ما تبي، بدل «${short1(e.book.t)}».`, true); save(); paint(); await share(); refill().catch(() => {}); }
 /** He does not want it: it is never proposed again, and another one is looked for under the same number. */
 async function bringOther(e) {
   S.nope.push({ n: e.n, t: `${e.book.t} — ${(e.book.a || []).slice(0, 2).join(", ")}` }); flag("", e.n); for (const st of [S, S.alt]) for (const b of st.books || []) if (b.t === e.book.t) b.off = true;
@@ -463,8 +464,8 @@ async function putBack(e) {
   flag("", e.n); setLine(e.n, e.wasLine); S.src[e.n] = e.wasSrc || {}; delete S.lib[e.n]; S.sought[e.n] = { t: Date.now(), ok: false }; S.keep[e.n] = 1;
   log({ n: e.n, b: e.wasLine.replace(/^\s*\d+\s*[.\-)]\s*/, "").split(/\s+[—–]\s+/)[0], why: "رجّعت الأصلي مثل ما تبي، وملفه تجيبه أنت.", him: true }); save(); paint(); await share();
 }
-const asks = (rows) => rows.filter((r) => r.hold || r.prop || (r.st === "work" && r.why) || (r.st === "miss" && !r.next && (S.keep[r.n] || (S.sought[r.n] && S.sought[r.n].ok === false))));
-const askText = (r) => (r.prop ? "لقيت له بديل قبل توقّف البحث. شفه في «لستة كتب» واعتمده لو ناسبك." : r.hold ? `${r.why}. أنزّله كذا؟` : r.st === "work" ? `${r.why}. أكمّله كذا؟` : S.keep[r.n] ? `تبيه هو نفسه: نزّله من صفحته وحطه في «${F.WORK}»، وأنا أكمّل.` : "ما لقيت ملفه كامل، ولا بديل بعمقه. تجيبه أنت، أو أجيب بداله كتاب بموضوع ثاني، أو أأجّله؟");
+const asks = (rows) => rows.filter((r) => r.hold || r.prop || (r.st === "work" && r.why) || (r.st === "miss" && !r.next && (S.keep[r.n] || !!S.sought[r.n])));
+const askText = (r) => (r.prop ? "لقيت له بديل قبل توقّف البحث. شفه في «لستة كتب» واعتمده لو ناسبك." : r.hold ? `${r.why}. أنزّله كذا؟` : r.st === "work" ? `${r.why}. أكمّله كذا؟` : S.keep[r.n] ? `تبيه هو نفسه: نزّله من صفحته وحطه في «${F.WORK}»، وأنا أكمّل.` : `${/مجاني من صفحته|ما يعطي الملف/.test(r.why || "") ? "مجاني، بس موقعه ما يعطي ملفه إلا لشخص. افتح صفحته ونزّله وحطه في «" + F.WORK + "»" : "ما لقيت ملفه كامل، ولا بديل بعمقه. تجيبه أنت"}، أو أجيب بداله كتاب بموضوع ثاني، أو أأجّله؟`);
 function paintTop() {
   const rows = [...stand.values()], Q1 = asks(rows), L = S.log || [], newest = new Map(); for (const e of L) if (!newest.has(e.n)) newest.set(e.n, e);
   $("askPanel").classList.toggle("hide", !Q1.length); $("askN").textContent = `(${Q1.length})`; $("askL").replaceChildren(...Q1.map((r) => rowCard({ ...r, why: "", next: false }, askText(r))));
@@ -484,9 +485,15 @@ function paintTop() {
 }
 /** Choices made before this place existed are written down once. */
 function firstLog() {
-  if (S.log) return; S.log = []; const A = S.alt || {}; if (!A.run) return;
+  if (S.logv === 2) return; S.logv = 2; S.log = []; const A = S.alt || {}, mine = { mode: "alt", him: true };
+  const old = [[76, "Advanced Macroeconomics: An Easy Guide — Filipe Campante, Federico Sturzenegger, Andrés Velasco", /^Economic Dynamics/, "عمقه 8 من 10 والأصلي 6. فضّلته على «Economic Networks» لأنه أشمل: 424 صفحة مقابل 295."], [56, "Classical and Bayesian Statistical Approaches in Infectious Disease Data Analysis — Khan, Baldi, Chiaruttini, Gregori", /^Nonparametric/, "عمقه 7 من 10 والأصلي 6."], [54, "Prevention and Treatment of Atherosclerosis — Arnold von Eckardstein, Christoph J. Binder", /^High Density/, "عمقه 8 من 10 مثل الأصلي، وموضوعه قريب منه."], [52, "Quantitative Ecology: A New Unified Approach — Clarence Lehman, Shelby Loberg, Adam Clark", /^Sensitivity/, "عمقه 9 من 10 والأصلي 7. فضّلته على «Modeling and Analysis of Complex Systems» لأنه أعمق وأقرب للموضوع."], [46, "The Narrow Corridor — Daron Acemoglu, James A. Robinson", /^The Development/, "عمقه 8 من 10 والأصلي 6."], [45, "End Times — Peter Turchin", /^Cultural Evolution/, "فضّلته على «Unequal Democracies» لأن مستواه أعلى، وطريقته أقرب لطريقة Turchin: نماذج رياضية للمجتمعات."], [13, "التاريخ الحضاري للأندلس", /^Rain or Shine/, "بموضوع مختلف مثل ما طلبت: فيزياء التربة، وعمقه 7 من 10."]];
+  for (const [n, was, rx, why] of old) { const e = entries().filter((x) => x.n === n).pop(); if (!e || !rx.test(e.t)) continue; const w = was.split(" — ")[0];
+    log({ ...mine, n, b: e.t, why: (n === 13 ? "" : `«${w}» ما قدرت أجيب ملفه كامل، وهذا مجاني. `) + why, other: n === 13, sci: S.fields[n], book: { t: e.t, a: authorsOf(e.l) }, wasLine: `${n}. ${was}` }); S.log[0].t = Date.UTC(2026, 11, 29, 16, 5); }
+  S.log.sort((a, b) => a.n - b.n);
+  for (const n of [52, 54]) if ((S.lib[n] || {}).st === "miss" && S.log.some((e) => e.n === n)) { if (n === 52) { S.lib[n].again = 1; delete S.sought[n]; } }
+  if (!A.run) return;
   for (const g of [...A.run.groups].sort((x, y) => (y.n || 0) - (x.n || 0))) {
-    const b = A.books.find((x) => x.s === g.id && x.no); if (!b) continue; if (g.id.startsWith("other")) Object.assign(g, { other: true, sci: b.sci || g.sci || "" });
+    const b = A.books.find((x) => x.s === g.id && x.no); if (!b || S.log.some((e) => e.n === b.no)) continue; if (g.id.startsWith("other")) Object.assign(g, { other: true, sci: b.sci || g.sci || "" });
     const rest = A.books.filter((x) => x !== b && x.s === g.id && x.state === "ok" && !x.no); rest.forEach((x) => { x.off = false; }); const keepTab = runMode; runMode = "alt"; logPick(b, b.no, g, rest, true); runMode = keepTab; S.log[0].t = A.run.end || A.run.t; S.log[0].wasSrc = null;
   }
   if (S.src[59] && (S.src[59].files || []).length === 12) log({ n: 59, b: (entries().find((e) => e.n === 59) || {}).t, why: "يكمل بدون الفصل 0، لأن موقعه ما يعطي ملف المقدمة. باقي فصوله كاملة، وينزل متأخر لأنه كبير.", him: true });
@@ -533,15 +540,15 @@ const authorsOf = (l) => (l.split(/\s+[—–]\s+/)[1] || "").split(/\s*[,،]\s*
 const books = () => { const m = new Map(); for (const e of entries()) if (!m.has(e.n)) m.set(e.n, { n: e.n, t: e.t, a: authorsOf(e.l) }); return [...m.values()].sort((x, y) => x.n - y.n); };
 const AHEAD = 5, LOW = 2;   // books come a few at a time so his disk doesn't fill: up to five wait for the factory, and more come when two are left
 /** Is a replacement for this number waiting for his word? */
-const offered = (n) => { const A = S.alt || {}, g = A.run && A.run.groups.find((x) => x.n === n); return !!g && !A.books.some((b) => b.s === g.id && b.no) && A.books.some((b) => b.s === g.id && b.state === "ok" && !b.off && !b.no); };
+const offered = (n) => { const A = S.alt || {}, g = A.run && A.run.groups.find((x) => x.n === n); return !!g && !A.books.some((b) => b.s === g.id && b.no) && A.books.some((b) => b.s === g.id && b.state === "ok" && !b.off && !b.no && !b.f.unread); };
 /** Where each numbered book stands now, read from the folders themselves. */
 async function account() {
   const s = await F.scan(), by = (l) => { const m = new Map(); for (const f of l) if (f.n && !m.has(f.n)) m.set(f.n, f); return m; }, R1 = by(s.files.ready), W1 = by(s.files.work);
   const rows = books().map((e) => {
     const l = S.lib[e.n] || {}, src = S.src[e.n] || {}, done = s.done && s.done.has(e.n), f = R1.get(e.n) || W1.get(e.n);
-    const mark = S.mark[e.n], st = done || mark === "done" ? "done" : R1.has(e.n) ? "ready" : W1.has(e.n) ? "work" : mark === "later" ? "later" : "miss", tried = l.st === "miss" && !!l.why;
-    const why = st === "work" ? l.why || "ينتظر الفحص" : st !== "miss" ? "" : tried ? l.why + (src.page && /موقعه|ملفه ميت|يفتح صفحة/.test(l.why) ? `. نزّله من صفحته وحطه في «${F.WORK}»` : "") : src.none || src.hold || (src.files || src.web ? "ينزل لما يجي دوره" : "ما دوّرت ملفه للحين");
-    return { ...e, st, file: f, pages: l.pages, why, page: src.page || (src.files && src.files.length === 1 ? src.files[0].u : ""), none: !!src.none, hold: st === "miss" && !!src.hold, tried, mine: !done && mark === "done", gap: (st === "miss" && (tried || !!src.none)) || (st === "work" && !!l.why), prop: offered(e.n), next: st === "miss" && !tried && !src.none && !src.hold };
+    const mark = S.mark[e.n], st = done || mark === "done" ? "done" : R1.has(e.n) ? "ready" : W1.has(e.n) ? "work" : mark === "later" ? "later" : "miss", soft = l.st === "miss" && !!l.why && l.again > 0 && l.again < 4, tried = l.st === "miss" && !!l.why && !soft;   // soft: its site stumbled, asked again in some hours
+    const why = st === "work" ? l.why || "ينتظر الفحص" : st !== "miss" ? "" : tried ? l.why + (src.page && /موقعه|ملفه ميت|يفتح صفحة/.test(l.why) ? `. نزّله من صفحته وحطه في «${F.WORK}»` : "") : src.none || src.hold || (src.files || src.web ? soft ? "موقعه تعطل، وأعيد المحاولة لحالي بعد كم ساعة" : "ينزل لما يجي دوره" : "ما دوّرت ملفه للحين");
+    return { ...e, st, file: f, pages: l.pages, why, page: src.page || (src.files && src.files.length === 1 ? src.files[0].u : ""), none: !!src.none, hold: st === "miss" && !!src.hold, tried, mine: !done && mark === "done", gap: (st === "miss" && (tried || !!src.none)) || (st === "work" && !!l.why), prop: offered(e.n), next: st === "miss" && !tried && !src.none && !src.hold, cool: soft && Date.now() - (l.at || 0) < 3 * 36e5 };
   });
   if (s.st === "ok") stand = new Map(rows.map((r) => [r.n, r]));
   return { ...s, rows, stray: s.files.work.filter((f) => !f.n) };
@@ -627,7 +634,7 @@ async function collect({ only, force, retry, quiet } = {}) {
     const list = books(), known = Object.entries(S.lib).map(([n, l]) => ({ n: +n, ...l }));
     for (const r of await F.sort(w, list, known, { pdfjs: await reader(), say: step, stop })) if (r.n) { S.lib[r.n] = { ...r, at: Date.now() }; if (r.st === "ready") put++; }
     save(); const a = await paintFiles(), waiting = a.rows.filter((r) => r.st === "ready").length, src = (n) => S.src[n] || {}, late = (n) => src(n).last || (src(n).web ? 1 : 0);
-    const todo = a.rows.filter((r) => r.st === "miss" && (only ? only.includes(r.n) : !r.hold && !r.none && (!r.tried || retry))).sort((x, y) => late(x.n) - late(y.n) || x.n - y.n);   // the largest files, the giants and whole sites come last
+    const todo = a.rows.filter((r) => r.st === "miss" && (only ? only.includes(r.n) : !r.hold && !r.none && (!r.tried || retry) && (!r.cool || retry))).sort((x, y) => late(x.n) - late(y.n) || x.n - y.n);   // the largest files, the giants and whole sites come last
     const room = only ? todo.length : Math.max(0, AHEAD - waiting); total = Math.min(room, todo.length);
     for (const e of todo) {
       if (stopped || got >= room) break; tag = `${e.n}. ${e.t}: `; let r = null;
@@ -635,7 +642,10 @@ async function collect({ only, force, retry, quiet } = {}) {
         let s = src(e.n); if (!(s.files || s.web)) { step("أدوّر ملفه", 0); s = await Promise.race([halted.then(() => null), findSource(e)]); if (stopped) break; if (s.files) S.src[e.n] = s; }
         r = s.files || s.web ? await F.bring(e, s, w, { get, pdfjs: await reader(), say: step, stop, force }) : { st: "miss", why: s.why };
       } catch (x) { r = { st: "miss", why: x.message }; if (/مساحة|أكتب في المجلد/.test(x.message)) throw x; }
-      if (!r) break; S.lib[e.n] = { ...r, at: Date.now() };
+      if (!r) break; const l0 = S.lib[e.n] || {}; if (r.st === "miss" && /خطأ 5\d\d|ما رد|طوّل/.test(r.why || "")) r.again = (l0.again || 0) + 1;
+      // the file of a book it chose does not come: the second one it found takes the number, before a whole new search
+      const pick1 = (S.log || []).find((x) => x.n === e.n); if (r.st === "miss" && !(r.again < 4) && pick1 && pick1.alt && pick1.book && pick1.book.t === e.t) { swapIn(pick1, `ملف «${short1(e.t)}» ما نزل (${r.why})، فأخذت الثاني اللي لقيته له.`); save(); continue; }
+      S.lib[e.n] = { ...r, at: Date.now() };
       if (r.st === "work") { const f = (await F.scan()).files.work.find((x) => x.name === r.name); if (f) S.lib[e.n].size = f.size; }
       if (r.st === "ready") { got++; done++; } save(); await paintFiles();
     }
@@ -650,7 +660,8 @@ let autoAt = 0;   // when the page may look for missing replacements by itself a
 /** His limit: of the numbers still to be done, 3 of every 10 may be without a book. */
 const limitOf = (a) => Math.max(3, Math.floor(SHARE * a.rows.filter((r) => r.st !== "done" && r.st !== "later").length));
 const lack = (a) => a.rows.filter((r) => r.gap && !r.prop && !S.keep[r.n]);
-const linesOf = (l) => l.map((r) => `${r.n}. ${r.t}${r.a.length ? " — " + r.a.join(", ") : ""}`).join("\n");
+const first1 = (n) => { const e = [...(S.log || [])].reverse().find((x) => x.n === n && x.wasLine && x.mode === "alt" && !x.other); return e && e.wasLine; };
+const linesOf = (l) => l.map((r) => first1(r.n) || `${r.n}. ${r.t}${r.a.length ? " — " + r.a.join(", ") : ""}`).join("\n");
 $("goGaps").onclick = async () => { const l = lack(await account()); for (const r of l) delete S.sought[r.n]; if (!l.length) return; tab("alt"); go("alt", linesOf(l)); };
 /** A number whose book he dropped: one new book from the field he has the least of, under the same number. */
 async function another(r) {
@@ -664,7 +675,7 @@ async function refill() {
   if (!S.auto || !link || !S.allow2) return;
   if (Date.now() > autoAt) { const l = lack(a).filter((r) => !S.sought[r.n]); if (l.length) { autoAt = Date.now() + 1800000; return void await go("alt", linesOf(l)); } }   // a number without a book gets its replacement looked for at once
   if (await recheck()) return;
-  if (a.st === "ok" && a.rows.some((r) => r.next) && a.rows.filter((r) => r.st === "ready").length <= LOW) collect({ quiet: true }); }
+  if (a.st === "ok" && a.rows.some((r) => r.next && !r.cool) && a.rows.filter((r) => r.st === "ready").length <= LOW) collect({ quiet: true }); }
 setInterval(() => refill().catch(() => {}), 240000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refill().catch(() => {}); });
 // a page's address he pastes himself: its chapters or its file become that book's source
