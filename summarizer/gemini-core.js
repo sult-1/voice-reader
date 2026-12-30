@@ -1072,6 +1072,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (working || attaching || going || resetting) return false;
     if (!st || !active(st)) return true;
     if (["attach", "needfiles", "needtemp", "limit", "retry"].includes(st.state)) return !st.started;
+    if (st.state === "run") return !st.started && st.phase === "send" && Date.now() - (st.upSince || st.busySince || Date.now()) > 60000;   // 3.8.2: waiting on an upload, nothing sent yet
     return false;
   }
   function selfUpdate() {
