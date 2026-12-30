@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=6.2";
-import * as S from "./sources.js?v=6.2";
+import * as C from "./calc.js?v=6.3";
+import * as S from "./sources.js?v=6.3";
 
-const VERSION = "6.2", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "6.3", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -111,7 +111,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=6.2")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=6.3")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -728,7 +728,7 @@ function eventCard() {
     el("div", { className: "muted", textContent: ev.id.startsWith("deliv") ? "كالشي يتوقع حوالي 500 ألف (26 ديسمبر): سياق بس، ما يقرر. لو الرقم طلع بين الإجماع وكالشي وقفل السهم طالع، الصفقة قائمة." : "الإجماع يقرر، والإغلاق هو الفلتر: رقم يشوفه السوق ضعيف يقفل نازل وما فيه صفقة." }),
     el("div", { className: "row3 grid" },
       card("الموعد", ev.react, ev.when + (ev.conf ? "" : " · تسلا ما أكدت")),
-      card("الإجماع اللي نقيس عليه", cons.v != null ? (ev.unit === "$" ? n2(cons.v) : n2(cons.v, 0) + " " + ev.unit) : "—", `${cons.src || ""} · ${cons.d || ""}${tes ? "" : (ev.id.startsWith("deliv") ? " · إجماع تسلا الرسمي ينزل 28-31 ديسمبر ويحل محله" : " · إجماع تسلا ينزل قبل النتائج بحوالي 3 أيام")}`),
+      card("الإجماع اللي نقيس عليه", cons.v != null ? (ev.unit === "$" ? n2(cons.v) : n2(cons.v, cons.v % 1 ? 1 : 0) + " " + ev.unit) : "—", `${cons.src || ""} · ${cons.d || ""}${tes ? "" : (ev.id.startsWith("deliv") ? " · إجماع تسلا الرسمي ينزل 28-31 ديسمبر ويحل محله" : " · إجماع تسلا ينزل قبل النتائج بحوالي 3 أيام")}`),
       card("فاق الإجماع؟", yes(beat), act != null ? `الفعلي ${ev.unit === "$" ? n2(act) : n2(act, 0)}` : "ينعرف يوم الخبر", { tone: beat ? "up" : beat === false ? "down" : "" }),
       card("قفل طالع يوم ردة الفعل؟", yes(up), `إغلاق ${ev.react} مقابل اليوم اللي قبله`, { tone: up ? "up" : up === false ? "down" : "" }),
       card("الشراء والبيع", nbd(`${buy} · ${sell}`), `شراء ${nbd(buy)} من 5:45 لين 6:15 مساء الرياض، بيع ${nbd(sell)} من 7:30 لين 11 مساء الرياض (الجلسة العاشرة) · بس لو الاثنين نعم`, { tone: go ? "up" : "" })),
