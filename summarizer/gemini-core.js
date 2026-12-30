@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.8.4";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
+  const VERSION = "3.8.5";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -105,6 +105,20 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       const D = W.document; Object.defineProperty(D, "hidden", { configurable: true, get: () => false }); Object.defineProperty(D, "visibilityState", { configurable: true, get: () => "visible" });
       D.dispatchEvent(new (W.Event || Event)("visibilitychange", { bubbles: true }));
     } catch (e) { /* as it was */ }
+    awake();
+  }
+  // 3.8.5: after five minutes out of sight Chrome runs a page's own waits once a minute, also those Gemini took hold of before this tool
+  // came in. A page with an open connection is spared (Chrome's own rule), so the tab keeps one to itself: nothing leaves the computer.
+  let line2 = null;
+  async function awake() {
+    if (line2) return;
+    try {
+      const P = W.RTCPeerConnection || RTCPeerConnection, a = new P(), b = new P(), ch = a.createDataChannel("bsum"); line2 = { a, b, ch, open: 0 };
+      a.onicecandidate = (e) => { if (e.candidate) b.addIceCandidate(e.candidate).catch(() => {}); }; b.onicecandidate = (e) => { if (e.candidate) a.addIceCandidate(e.candidate).catch(() => {}); };
+      ch.onopen = () => { line2.open = 1; };
+      await a.setLocalDescription(await a.createOffer()); await b.setRemoteDescription(a.localDescription);
+      await b.setLocalDescription(await b.createAnswer()); await a.setRemoteDescription(b.localDescription);
+    } catch (e) { line2 = { open: 0, err: String(e).slice(0, 60) }; }
   }
   /** Run every wait whose time has come (a pulse from the factory page calls this). */
   function fireDue() { const now = Date.now(); for (const f of [...due.values()]) if (f.at <= now) f.run(); }
@@ -1831,7 +1845,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     try {
       const l = jget("trail", []) || [], b = sendButton(), f = (st && st.files) || [];
       const send = b ? (b.disabled || b.getAttribute("aria-disabled") === "true" ? "-" : "+") : "x";
-      l.push([new Date().toTimeString().slice(0, 8), SLOT, String(t).slice(0, 900), "f" + attachedCount(f) + "/" + f.length + " up" + (uploading() ? 1 : 0) + " s" + send + " t" + (tempState() ? 1 : 0) + " " + (isHidden() ? "h" : "v") + (toldShown ? "+" : "") + " fr" + seenFrames.own + "/" + seenFrames.late + " q" + $$("user-query").length]);
+      l.push([new Date().toTimeString().slice(0, 8), SLOT, String(t).slice(0, 900), "f" + attachedCount(f) + "/" + f.length + " up" + (uploading() ? 1 : 0) + " s" + send + " t" + (tempState() ? 1 : 0) + " " + (isHidden() ? "h" : "v") + (toldShown ? "+" : "") + (line2 ? (line2.open ? "w" : "x") : "") + " fr" + seenFrames.own + "/" + seenFrames.late + " q" + $$("user-query").length]);
       GM_setValue("trail", JSON.stringify(l.slice(-60)));
     } catch (e) { /* only a log */ }
   }
