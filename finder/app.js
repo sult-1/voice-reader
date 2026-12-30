@@ -247,7 +247,7 @@ async function go(mode, lines, other) {
   showWork(true);
   if (!groups.length) return say(mode === "alt" ? "اكتب كتاب واحد على الأقل." : "اختر علم واحد على الأقل.");
   if (!(await allowedNow())) return;
-  running = true; fresh();
+  running = true; fresh(); let failed = false;   // a search that broke off found nothing out: it is done again, not written down as an answer
   runMode = mode;
   S.next = C.lastNumber(S.list) + 1; $("next").value = S.next;
   const store = R(), kept = carry(store, groups, mode); store.copied = false; // a new run starts clean; what he copied is in his list text already
@@ -303,11 +303,11 @@ async function go(mode, lines, other) {
     if (mode === "alt" && !stopped) for (const g of groups) if (g.swap) S.sought[g.n] = { t: Date.now(), ok: pool(g.id).length > 0 };
     const n = groups.reduce((a, g) => a + Math.min(g.need, pool(g.id).length), 0), want = groups.reduce((a, g) => a + g.need, 0);
     say(stopped ? "وقفت. اللي تأكدت منه تحت." : n >= want ? `خلصت: ${n} كتاب مجاني متأكد منها.` : mode === "alt" ? `خلصت: ${n} من ${want} لها كتاب. الباقي ما لقيت له بديل بعمقه، ورقمه ياخذه أول كتاب جديد.` : `خلصت: لقيت ${n} من ${want}. الباقي ما لقيت له كتاب مجاني يجتاز التأكد.`);
-  } catch (e) { if (!stopped) say("وقف الشغل: " + e.message + (S.auto && Number.isFinite(autoAt) ? ". أعيد المحاولة لحالي بعد نص ساعة." : ". ابدأ البحث مرة ثانية.")); }
+  } catch (e) { failed = true; for (const g of groups) if (g.n) delete S.sought[g.n]; if (!stopped) say("وقف الشغل: " + e.message + (S.auto && Number.isFinite(autoAt) ? ". أعيد المحاولة لحالي بعد نص ساعة." : ". ابدأ البحث مرة ثانية.")); }
   running = false; postMessage({ bf: "stop" }, location.origin); setBar(null);
   store.run.end = Date.now(); store.run.stopped = stopped;
   if (!stopped) {   // 5.5 (his word, Dec 29): the page has full authority: it takes what passed its rules, says what it did and why, and he can change it
-    if (mode === "alt") for (const g of groups) if (g.swap && S.sought[g.n] && !S.sought[g.n].ok) log({ n: g.n, b: g.ar.split(/\s+[—–]\s+/)[0], why: "ما لقيت له ملف مجاني كامل، ولا بديل بعمقه في موضوعه أو قريب منه. رقمه ياخذه أول كتاب جديد." });
+    if (mode === "alt" && !failed) for (const g of groups) if (g.swap && S.sought[g.n] && !S.sought[g.n].ok) log({ n: g.n, b: g.ar.split(/\s+[—–]\s+/)[0], why: "ما لقيت له ملف مجاني كامل، ولا بديل بعمقه في موضوعه أو قريب منه. رقمه ياخذه أول كتاب جديد." });
     try { await take(null, true); } catch (e) { console.warn(e); }
   }
   runMode = null; save(); paint(); lock(); if (S.tab !== "new" && S.tab !== "alt") paintFiles(); share().catch(() => {});
@@ -471,7 +471,7 @@ function paintTop() {
   $("askPanel").classList.toggle("hide", !Q1.length); $("askN").textContent = `(${Q1.length})`; $("askL").replaceChildren(...Q1.map((r) => rowCard({ ...r, why: "", next: false }, askText(r))));
   const one = (e) => {
     const d = el("div", "book"), w = el("div", "row"), r = stand.get(e.n), was = short1(e.wasLine ? e.wasLine.replace(/^\s*\d+\s*[.\-)]\s*/, "").split(/\s+[—–]\s+/)[0] : "");
-    d.append(el("b", "", e.n + ". "), el("b", "en", short1(e.b)), " ", el("span", "facts", new Date(e.t).toLocaleString("ar-u-nu-latn-ca-gregory", { day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit" }) + (e.him ? "، بطلبك" : "")), el("div", "", e.why));
+    d.append(el("b", "", e.n + ". "), el("b", "en", short1(e.b)), " ", el("span", "facts", new Date(e.t).toLocaleString("ar-u-nu-latn-ca-gregory", { day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit" }) + (e.him ? "، بطلبك" : e.ok ? "، بموافقتك" : "")), el("div", "", e.why));
     if (e.book && newest.get(e.n) === e && r && !other) {
       if (r.st !== "miss") d.append(el("div", "facts", WHERE(r)));
       else { const b = (t, f) => { const x = el("button", "", t); x.disabled = running || !link || !S.allow2; x.onclick = () => f(e).catch((err) => say(err.message)); w.append(x); };
@@ -485,7 +485,7 @@ function paintTop() {
 }
 /** Choices made before this place existed are written down once. */
 function firstLog() {
-  if (S.logv === 2) return; S.logv = 2; S.log = []; const A = S.alt || {}, mine = { mode: "alt", him: true };
+  if (S.logv === 2) return; S.logv = 2; S.log = []; const A = S.alt || {}, mine = { mode: "alt", ok: true };
   const old = [[76, "Advanced Macroeconomics: An Easy Guide — Filipe Campante, Federico Sturzenegger, Andrés Velasco", /^Economic Dynamics/, "عمقه 8 من 10 والأصلي 6. فضّلته على «Economic Networks» لأنه أشمل: 424 صفحة مقابل 295."], [56, "Classical and Bayesian Statistical Approaches in Infectious Disease Data Analysis — Khan, Baldi, Chiaruttini, Gregori", /^Nonparametric/, "عمقه 7 من 10 والأصلي 6."], [54, "Prevention and Treatment of Atherosclerosis — Arnold von Eckardstein, Christoph J. Binder", /^High Density/, "عمقه 8 من 10 مثل الأصلي، وموضوعه قريب منه."], [52, "Quantitative Ecology: A New Unified Approach — Clarence Lehman, Shelby Loberg, Adam Clark", /^Sensitivity/, "عمقه 9 من 10 والأصلي 7. فضّلته على «Modeling and Analysis of Complex Systems» لأنه أعمق وأقرب للموضوع."], [46, "The Narrow Corridor — Daron Acemoglu, James A. Robinson", /^The Development/, "عمقه 8 من 10 والأصلي 6."], [45, "End Times — Peter Turchin", /^Cultural Evolution/, "فضّلته على «Unequal Democracies» لأن مستواه أعلى، وطريقته أقرب لطريقة Turchin: نماذج رياضية للمجتمعات."], [13, "التاريخ الحضاري للأندلس", /^Rain or Shine/, "بموضوع مختلف مثل ما طلبت: فيزياء التربة، وعمقه 7 من 10."]];
   for (const [n, was, rx, why] of old) { const e = entries().filter((x) => x.n === n).pop(); if (!e || !rx.test(e.t)) continue; const w = was.split(" — ")[0];
     log({ ...mine, n, b: e.t, why: (n === 13 ? "" : `«${w}» ما قدرت أجيب ملفه كامل، وهذا مجاني. `) + why, other: n === 13, sci: S.fields[n], book: { t: e.t, a: authorsOf(e.l) }, wasLine: `${n}. ${was}` }); S.log[0].t = Date.UTC(2026, 11, 29, 16, 5); }
