@@ -8,11 +8,12 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const F = await import("./shelf.js" + Q);
-export const VERSION = "5.4", NEED_CORE = "1.1";
+export const VERSION = "5.5", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
-const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", src: {}, lib: {}, mark: {}, sought: {}, fields: {}, open: {}, auto: false, tab: "new", books: [], run: null, alt: { books: [], run: null } }, JSON.parse(localStorage.getItem(KEY) || "{}"));
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* full */ } };
+const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", src: {}, lib: {}, mark: {}, sought: {}, fields: {}, open: {}, nope: [], keep: {}, auto: false, tab: "new", books: [], run: null, alt: { books: [], run: null } }, JSON.parse(localStorage.getItem(KEY) || "{}"));
+let other = false;   // 5.5: another finder page is open and does the work: this one only shows, and never writes over its notes
+const save = () => { if (other) return; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* full */ } };
 const vnum = (v) => String(v || 0).split(".").reduce((a, x, i) => a + +x * [1e6, 1e3, 1][i], 0);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MIN_PAGES = 150, GOOD_YEAR = 2018, ROUNDS = 3, NEAR = 2, SHARE = 0.3;   // NEAR: more rounds one step aside from the subject; SHARE: his limit (Dec 29), 3 open numbers of every 10 are fine, more than that and new books wait
@@ -94,7 +95,7 @@ async function shelfFor(title) {
 }
 
 // -------------------------------------------------------------- gemini --
-const known = () => S.list;
+const known = () => S.list + "\n" + S.nope.map((x) => x.t).join("\n");   // what he turned down is never proposed again
 // Numbers matter to him: a replacement takes the number of the book it replaces, a joined book its own
 // number, and only a book without one takes the next number after the last in his list.
 const entries = () => S.list.split("\n").map((l, i) => { const m = /^\s*(\d{1,4})\s*[.\-)]\s*(.+)$/.exec(l); return m && { i, n: +m[1], t: m[2].split(/\s+[—–]\s+/)[0].trim(), l }; }).filter(Boolean);
@@ -187,7 +188,7 @@ function parse(text, group) {
 
 const say = (t) => { $("status").textContent = t; $("work").classList.toggle("hide", !t); };
 const showWork = (on) => $("work").classList.toggle("hide", !on);
-const lock = () => { const off = running || !link || !S.allow2; for (const id of ["goNew", "goAlt", "goFiles", "goLinks"]) $(id).disabled = off; $("stop").classList.toggle("hide", !running); for (const t of document.querySelectorAll("[data-tab]")) t.disabled = running; if (running) showWork(true); };
+const lock = () => { const off = running || !link || !S.allow2 || other; for (const id of ["goNew", "goAlt", "goFiles", "goLinks"]) $(id).disabled = off; $("stop").classList.toggle("hide", !running); for (const t of document.querySelectorAll("[data-tab]")) t.disabled = running; if (running) showWork(true); };
 const setBar = (x) => { $("bar").classList.toggle("hide", x == null); if (x != null) $("bar").firstElementChild.style.width = Math.round(x * 100) + "%"; };
 async function askGemini(text) {
   for (let i = 0; i < 4 && !stopped; i++) {
@@ -222,25 +223,26 @@ async function recheck() {
     const group = (b) => store.run.groups.find((x) => x.id === b.s), full = (g) => store.books.some((b) => b.s === g.id && (b.no || (b.state === "ok" && !b.off)));
     for (const b of store.books) if (b.state === "maybe") { const g = group(b); if (!g || (g.n && full(g)) || (b.tries || 0) >= 3) { b.state = "no"; b.why = !g || (g.n && full(g)) ? "رقمه أخذ كتاب ثاني" : "ما قدرت أتأكد منه بعد 3 محاولات. " + (b.why || ""); changed = true; } }
     const l = store.books.filter((b) => b.state === "maybe" && !(b.tryAt > Date.now())).slice(0, 3); if (!l.length) { if (changed) { save(); paint(); } continue; }
-    running = true; fresh(); runMode = mode; lock();
+    running = true; fresh(); runMode = mode; lock(); const passed = [];
     try {
       for (const b of l) {
         if (stopped) break; say(`أعيد التأكد من «${b.t}»`); const g = { ...group(b), fails: [] }; let r;
         try { r = await Promise.race([sleep(240000).then(() => null), halted.then(() => null), C.checkBook(b, { get, json, openPdf }, terms([g]))]); } catch (e) { r = null; }
         if (stopped) break; b.tries = (b.tries || 0) + 1; b.tryAt = Date.now() + 3 * 36e5; if (!r || r.state === "maybe") continue;
         Object.assign(b, r); if (b.state === "ok" && b.f.unread) { b.state = "hand"; b.why = "مجاني، بس موقعه ما يعطي الملف للأداة"; }
-        if (b.state === "ok" || b.state === "hand") { const was = b.state; b.j = null; await judge([b], [{ ...g, en: g.en || (SCIENCES.find((x) => x.id === g.id) || {}).en || g.ar }]); if (!b.j && b.state === was) { b.state = "maybe"; b.tries--; } }   // Gemini did not answer: not shown without its word on the depth
+        if (b.state === "ok" || b.state === "hand") { const was = b.state; b.j = null; await judge([b], [{ ...g, en: g.en || (SCIENCES.find((x) => x.id === g.id) || {}).en || g.ar }]); if (!b.j && b.state === was) { b.state = "maybe"; b.tries--; } if (b.state === "ok") passed.push(b); }   // Gemini did not answer: not shown without its word on the depth
       }
       say("");
     } catch (e) { say(""); }
-    running = false; postMessage({ bf: "stop" }, location.origin); runMode = null; save(); paint(); lock(); return true;
+    running = false; postMessage({ bf: "stop" }, location.origin); for (const b of passed) await take((z) => z === b, true).catch((e) => console.warn(e));
+    runMode = null; save(); paint(); lock(); return true;
   }
   return false;
 }
 async function go(mode, lines, other) {
   if (running) return;
   const groups = other ? [other] : mode === "alt"
-    ? numbered((lines || S.swaps).split("\n").map(splitNum).filter((o) => o.x)).map(({ n, x }) => ({ n, id: "swap" + C.norm(x).replace(/ /g, "").slice(0, 30), ar: x, en: "", need: 1, swap: x, fails: [], from: n && entries().some((e) => e.n === n) ? "list" : "" }))
+    ? numbered((lines || S.swaps).split("\n").map(splitNum).filter((o) => o.x)).map(({ n, x }) => ({ n, id: "swap" + C.norm(x).replace(/ /g, "").slice(0, 30), ar: x, en: "", need: 1, swap: x, fails: S.nope.filter((y) => y.n === n).map((y) => ({ t: y.t, why: "the reader did not want it" })), from: n && entries().some((e) => e.n === n) ? "list" : "" }))
     : SCIENCES.filter((s) => S.sci.includes(s.id)).map((s) => ({ ...s, need: S.per, fails: [] }));
   showWork(true);
   if (!groups.length) return say(mode === "alt" ? "اكتب كتاب واحد على الأقل." : "اختر علم واحد على الأقل.");
@@ -249,7 +251,7 @@ async function go(mode, lines, other) {
   runMode = mode;
   S.next = C.lastNumber(S.list) + 1; $("next").value = S.next;
   const store = R(), kept = carry(store, groups, mode); store.copied = false; // a new run starts clean; what he copied is in his list text already
-  store.run = { t: Date.now(), groups: groups.map((g) => ({ id: g.id, ar: g.ar, need: g.need, n: g.n || null, swap: g.swap || null, from: g.from || "", was: g.was || "" })).concat(kept), asked: 0, proposed: 0 };
+  store.run = { t: Date.now(), groups: groups.map((g) => ({ id: g.id, ar: g.ar, need: g.need, n: g.n || null, swap: g.swap || null, from: g.from || "", was: g.was || "", sci: g.sci || "", other: !!g.other })).concat(kept), asked: 0, proposed: 0 };
   save(); paint(); lock(); setBar(0.02);
   try {
     await classify(); if (stopped) throw new Error("stop");
@@ -300,10 +302,15 @@ async function go(mode, lines, other) {
     }
     if (mode === "alt" && !stopped) for (const g of groups) if (g.swap) S.sought[g.n] = { t: Date.now(), ok: pool(g.id).length > 0 };
     const n = groups.reduce((a, g) => a + Math.min(g.need, pool(g.id).length), 0), want = groups.reduce((a, g) => a + g.need, 0);
-    say(stopped ? "وقفت. اللي تأكدت منه تحت." : n >= want ? `خلصت: ${n} كتاب مجاني متأكد منها.` : mode === "alt" ? `خلصت: ${n} من ${want} لها كتاب. الباقي ما لقيت له بديل بعمقه، ورقمه ياخذه أول كتاب جديد تعتمده.` : `خلصت: لقيت ${n} من ${want}. الباقي ما لقيت له كتاب مجاني يجتاز التأكد.`);
+    say(stopped ? "وقفت. اللي تأكدت منه تحت." : n >= want ? `خلصت: ${n} كتاب مجاني متأكد منها.` : mode === "alt" ? `خلصت: ${n} من ${want} لها كتاب. الباقي ما لقيت له بديل بعمقه، ورقمه ياخذه أول كتاب جديد.` : `خلصت: لقيت ${n} من ${want}. الباقي ما لقيت له كتاب مجاني يجتاز التأكد.`);
   } catch (e) { if (!stopped) say("وقف الشغل: " + e.message + (S.auto && Number.isFinite(autoAt) ? ". أعيد المحاولة لحالي بعد نص ساعة." : ". ابدأ البحث مرة ثانية.")); }
   running = false; postMessage({ bf: "stop" }, location.origin); setBar(null);
-  store.run.end = Date.now(); runMode = null; save(); paint(); lock(); if (S.tab !== "new" && S.tab !== "alt") paintFiles(); share().catch(() => {});
+  store.run.end = Date.now();
+  if (!stopped) {   // 5.5 (his word, Dec 29): the page has full authority: it takes what passed its rules, says what it did and why, and he can change it
+    if (mode === "alt") for (const g of groups) if (g.swap && S.sought[g.n] && !S.sought[g.n].ok) log({ n: g.n, b: g.ar.split(/\s+[—–]\s+/)[0], why: "ما لقيت له ملف مجاني كامل، ولا بديل بعمقه في موضوعه أو قريب منه. رقمه ياخذه أول كتاب جديد." });
+    try { await take(null, true); } catch (e) { console.warn(e); }
+  }
+  runMode = null; save(); paint(); lock(); if (S.tab !== "new" && S.tab !== "alt") paintFiles(); share().catch(() => {});
 }
 const WHY = (r) => { const w = r.why || ""; return /لستتك/.test(w) ? "already on the list" : /قديم/.test(w) ? "too old: " + w.replace(/\D/g, "") : /صفحة بس|عينة|ناقص/.test(w) ? "free file is not the complete book" : /ما فيها نسخة PDF/.test(w) ? "no free PDF on its page" : /ما انفتحت|شغال|ما يوصل|مو نفس/.test(w) ? "address wrong or does not open" : /متاجر/.test(w) ? "shop or unofficial address" : "could not be confirmed as a legal complete free PDF"; };
 
@@ -313,7 +320,7 @@ const LV = { grad: "دراسات عليا", advanced: "بكالوريوس متق
 // 5.4: a number takes one book; what else was found for it is only a second choice
 const chosen = () => { const out = []; if (!R().run) return out; for (const g of R().run.groups) { const p = pool(g.id).sort((a, b) => (b.no ? 1 : 0) - (a.no ? 1 : 0)), had = p.filter((b) => b.no).length, k = g.n ? 1 : Math.max(g.need, had); out.push({ g, list: p.slice(0, k), more: g.n && had ? [] : p.slice(k) }); } return out; };
 // a number once taken stays with its book: `no` is set when he takes the result (or copies it)
-const empty1 = () => Object.entries(S.sought).filter(([n, x]) => x && x.ok === false && !S.mark[n]).map(([n]) => +n).sort((a, b) => a - b);
+const empty1 = () => Object.entries(S.sought).filter(([n, x]) => x && x.ok === false && !S.mark[n] && !S.keep[n]).map(([n]) => +n).sort((a, b) => a - b);
 const oldName = (n) => (entries().find((e) => e.n === n) || {}).t || "";
 /** Hands out numbers for new books: first the ones whose book was never found, then the next after the last. */
 function giver() { const free = empty1().filter((n) => ![...S.books, ...((S.alt || {}).books || [])].some((b) => b.no === n)); let n = firstFree(); return () => (free.length ? free.shift() : n++); }
@@ -355,14 +362,14 @@ function paint() {
     for (const b of wait1) { b.num = g.n || give(); fresh1++; box.append(card(b, b.num)); }
     if (more.length) { const x = el("details"); x.append(el("summary", "", `خيار ثاني (${more.length})`)); more.forEach((b) => x.append(card(b))); box.append(fold(x, "more" + g.id, false)); }
   }
-  if (fresh1) box.prepend(el("div", "warn", `${fresh1} تنتظر موافقتك:`)); else if (!running) box.append(el("div", "ok", "ما فيه شي ينتظر موافقتك."));
-  if (mine.length) { const x = el("details"); x.append(el("summary", "", `اعتمدتها (${mine.length})`), ...mine.sort((a, b) => a.no - b.no).map((b) => card(b, b.no))); box.append(fold(x, "mine", true)); }
-  if (none.length) { const x = el("details"); x.append(el("summary", "", `ما لقيت لها كتاب (${none.length})`), ...none.map((g) => el("div", "facts", (g.n ? g.n + ". " : "") + g.ar + (g.n ? "، ورقمه ياخذه أول كتاب جديد تعتمده" : "")))); box.append(fold(x, "none", false)); }
+  if (fresh1) box.prepend(el("div", "warn", `${fresh1} تنتظر موافقتك:`)); else if (!running) box.append(el("div", "muted", "اللي يعدي الشروط أحطه في لستتك لحالي، والسبب فوق في «وش سويت وليش»."));
+  if (mine.length) { const x = el("details"); x.append(el("summary", "", `دخلت لستتك (${mine.length})`), ...mine.sort((a, b) => a.no - b.no).map((b) => card(b, b.no))); box.append(fold(x, "mine", true)); }
+  if (none.length) { const x = el("details"); x.append(el("summary", "", `ما لقيت لها كتاب (${none.length})`), ...none.map((g) => el("div", "facts", (g.n ? g.n + ". " : "") + g.ar + (g.n ? "، ورقمه ياخذه أول كتاب جديد" : "")))); box.append(fold(x, "none", false)); }
   const M = R().books.filter((b) => b.state === "maybe"), H = R().books.filter((b) => b.state === "hand" && !ch.some((c) => c.g.id === b.s && c.g.n && c.list.length));   // a number that has its book needs nothing from him
   $("tally").textContent = M.length && !running ? `أعيد التأكد من ${M.length} لحالي` : "";
   $("handN").textContent = `(${H.length})`; $("hands").replaceChildren(...H.map((b) => card(b, (ch.find((c) => c.g.id === b.s && c.g.n && !c.list.length) || { g: {} }).g.n))); $("handBox").classList.toggle("hide", !H.length);
   $("take").disabled = searching() || !fresh1; $("take").classList.toggle("hide", !fresh1); $("take").textContent = `اعتمدها كلها، وتدخل المصنع لحالها (${fresh1})`;
-  $("copy").disabled = searching();
+  $("copy").disabled = searching(); paintTop();
 }
 function paintLink() { $("linkPanel").classList.toggle("hide", !!link); $("allowPanel").classList.toggle("hide", !link || !!S.allow2); lock(); if (link && vnum(link) < vnum(NEED_CORE)) say("حدّث الصفحة عشان تجي نسخة الوصلة الجديدة."); }
 function paintList() { const by = new Map(); for (const e of new Map(entries().map((x) => [x.n, x])).values()) { const k = fieldOf(e.n) || "?"; by.set(k, [...(by.get(k) || []), e]); }
@@ -408,12 +415,81 @@ function paintAside() {
   $("asideN").textContent = n.length ? `${n.length} من كتبك المعتمدة ما انكتبت في مستند اللستة: ${n.join("، ")}. هي في لستتك هنا وملفاتها تنزل عادي، والنسخ بس عشان المستند.` : "";
 }
 /** His one press: the books on the screen take their numbers for good and join the line, and their files start coming. */
-async function take(only) {
+async function take(only, self) {
   if (searching()) return; const w = build((b) => !b.no && (!only || only(b)), !!only), o = w.used; if (!o.length) return;
   for (const { b, n } of o) { delete S.sought[n]; delete S.mark[n]; if (SCIENCES.some((x) => x.id === b.s)) S.fields[n] = b.s; else if (b.sci) S.fields[n] = b.sci; }
+  for (const { b, n } of o) { const g = R().run.groups.find((x) => x.id === b.s) || {}; logPick(b, n, g, R().books.filter((x) => x !== b && x.s === b.s && g.n && x.state === "ok" && !x.off && !x.no), !self); }
   intoList(o); S.aside = [...(S.aside || []), { html: w.html, text: w.text, n: o.map((x) => x.n) }]; S.auto = true; save(); paint(); paintAside();
-  $("copied").textContent = `اعتمدت ${o.length}: ${o.map((x) => x.n).join("، ")}. ملفاتها تنزل لحالها بالدور، وتشوفها في «الملفات».`;
-  await share(); await refill();
+  $("copied").textContent = `اعتمدت ${o.length}: ${o.map((x) => x.n).join("، ")}. ملفاتها تنزل لحالها بالدور، وتشوفها في «الملفات».`; if (self) $("copied").textContent = "";
+  await share(); if (!self) await refill();
+}
+
+// ------------------------------------------------------------ what it did --
+// 5.5: one place, newest first: the number, what was done, why, and a way to change it while its file is not down yet.
+function log(e) { S.log = [{ t: Date.now(), ...e }, ...(S.log || [])].slice(0, 120); }
+const short1 = (t) => C.mainTitle(t || "") || t;
+const LVN = { grad: 3, advanced: 2, undergrad: 1 };
+function better(a, b) {
+  const j = a.j || {}, k = b.j || {}, f = a.f || {}, h = b.f || {};
+  return j.d > k.d ? `أعمق: ${j.d} من 10 مقابل ${k.d}` : j.c > k.c ? "أقرب لصلب الموضوع" : (LVN[a.lv] || 0) > (LVN[b.lv] || 0) ? "مستواه أعلى: " + LV[a.lv] : f.pages > h.pages ? `أشمل: ${f.pages} صفحة مقابل ${h.pages}` : f.year > h.year ? `أحدث: ${f.year} مقابل ${h.year}` : "أنسب بشكل عام";
+}
+function whyOf(b, g, others) {
+  const was = short1(g.other ? g.was : g.swap ? g.swap.split(/\s+[—–]\s+/)[0] : ""), ar = (id) => (SCIENCES.find((x) => x.id === id) || {}).ar || "", deep = b.j ? `، وعمقه ${b.j.d} من 10${b.j.o ? ` والأصلي ${b.j.o}` : ""}` : "";
+  const s = b.own ? "كتابك نفسه، لقيت له ملف مجاني كامل." : g.other ? `بدل «${was}»، بموضوع مختلف: ${ar(b.sci || g.sci) || "مجال ثاني"}${deep}.` : g.swap ? `«${was}» ما قدرت أجيب ملفه كامل، وهذا مجاني و${b.near ? "موضوعه قريب منه" : "بنفس موضوعه"}${deep}.` : `كتاب جديد في ${g.ar || ar(b.s)}${deep}.`;
+  return s + (others && others.length ? ` اخترته على «${short1(others[0].t)}» لأنه ${better(b, others[0])}.` : "");
+}
+function logPick(b, n, g, others, him) {
+  const line = (entries().filter((e) => e.n === n).pop() || {}).l || "";
+  log({ n, b: b.t, why: whyOf(b, g, others), him, mode: runMode || S.tab, sci: b.sci || g.sci || (g.swap ? "" : b.s), other: !!g.other, own: !!b.own, book: { ...b, no: undefined }, alt: others[0] ? { ...others[0], off: undefined } : null, wasLine: g.swap ? `${n}. ${g.swap}` : line, wasSrc: S.src[n] || null });
+}
+const flag = (t, n) => { for (const st of [S, S.alt]) for (const b of st.books || []) { if (b.no === n) delete b.no; if (t && b.t === t) { b.no = n; b.off = false; } } };
+const setLine = (n, line) => { const L = S.list.split("\n"), e = entries().filter((x) => x.n === n).pop(); if (e && line) { L[e.i] = line; S.list = L.join("\n"); $("list").value = S.list; paintList(); } };
+/** He prefers the other one that was found. */
+async function useOther(e) {
+  const b = e.alt; flag("", e.n); delete S.sought[e.n]; intoList([{ b, n: e.n }]); flag(b.t, e.n); delete S.lib[e.n];
+  log({ ...e, t: Date.now(), b: b.t, why: `أخذت الثاني مثل ما تبي، بدل «${short1(e.book.t)}».`, him: true, book: b, alt: e.book }); save(); paint(); await share(); refill().catch(() => {});
+}
+/** He does not want it: it is never proposed again, and another one is looked for under the same number. */
+async function bringOther(e) {
+  S.nope.push({ n: e.n, t: `${e.book.t} — ${(e.book.a || []).slice(0, 2).join(", ")}` }); flag("", e.n); for (const st of [S, S.alt]) for (const b of st.books || []) if (b.t === e.book.t) b.off = true;
+  setLine(e.n, e.wasLine); S.src[e.n] = e.wasSrc || {}; if (S.src[e.n].files && e.mode !== "alt") S.src[e.n] = {}; delete S.lib[e.n]; S.sought[e.n] = { t: Date.now(), ok: false };
+  log({ n: e.n, b: e.book.t, why: "شلته لأنك ما تبيه، وأدوّر غيره بنفس الرقم.", him: true }); save(); paint();
+  const x = SCIENCES.find((y) => y.id === e.sci), was = e.wasLine.replace(/^\s*\d+\s*[.\-)]\s*/, "");
+  if (e.other || e.mode !== "alt") { if (!x) return another({ n: e.n, t: short1(was.split(/\s+[—–]\s+/)[0]) }); tab("alt"); return go("alt", null, { ...x, id: "other" + e.n, sci: x.id, other: true, ar: `${x.ar}، بدل «${short1(e.book.t)}»`, n: e.n, need: 1, fails: [{ t: e.book.t, why: "the reader did not want it" }], was: e.book.t }); }
+  tab("alt"); return go("alt", `${e.n}. ${was}`);
+}
+/** The first book goes back on its number, and he fetches its file himself. */
+async function putBack(e) {
+  flag("", e.n); setLine(e.n, e.wasLine); S.src[e.n] = e.wasSrc || {}; delete S.lib[e.n]; S.sought[e.n] = { t: Date.now(), ok: false }; S.keep[e.n] = 1;
+  log({ n: e.n, b: e.wasLine.replace(/^\s*\d+\s*[.\-)]\s*/, "").split(/\s+[—–]\s+/)[0], why: "رجّعت الأصلي مثل ما تبي، وملفه تجيبه أنت.", him: true }); save(); paint(); await share();
+}
+const asks = (rows) => rows.filter((r) => r.hold || r.prop || (r.st === "work" && r.why) || (r.st === "miss" && !r.next && (S.keep[r.n] || (S.sought[r.n] && S.sought[r.n].ok === false))));
+const askText = (r) => (r.prop ? "لقيت له بديل قبل توقّف البحث. شفه في «لستة كتب» واعتمده لو ناسبك." : r.hold ? `${r.why}. أنزّله كذا؟` : r.st === "work" ? `${r.why}. أكمّله كذا؟` : S.keep[r.n] ? `تبيه هو نفسه: نزّله من صفحته وحطه في «${F.WORK}»، وأنا أكمّل.` : "ما لقيت ملفه كامل، ولا بديل بعمقه. تجيبه أنت، أو أجيب بداله كتاب بموضوع ثاني، أو أأجّله؟");
+function paintTop() {
+  const rows = [...stand.values()], Q1 = asks(rows), L = S.log || [], newest = new Map(); for (const e of L) if (!newest.has(e.n)) newest.set(e.n, e);
+  $("askPanel").classList.toggle("hide", !Q1.length); $("askN").textContent = `(${Q1.length})`; $("askL").replaceChildren(...Q1.map((r) => rowCard({ ...r, why: "", next: false }, askText(r))));
+  const one = (e) => {
+    const d = el("div", "book"), w = el("div", "row"), r = stand.get(e.n), was = short1(e.wasLine ? e.wasLine.replace(/^\s*\d+\s*[.\-)]\s*/, "").split(/\s+[—–]\s+/)[0] : "");
+    d.append(el("b", "", e.n + ". "), el("b", "en", short1(e.b)), " ", el("span", "facts", new Date(e.t).toLocaleString("ar-u-nu-latn-ca-gregory", { day: "numeric", month: "numeric", hour: "numeric", minute: "2-digit" }) + (e.him ? "، بطلبك" : "")), el("div", "", e.why));
+    if (e.book && newest.get(e.n) === e && r && !other) {
+      if (r.st !== "miss") d.append(el("div", "facts", WHERE(r)));
+      else { const b = (t, f) => { const x = el("button", "", t); x.disabled = running || !link || !S.allow2; x.onclick = () => f(e).catch((err) => say(err.message)); w.append(x); };
+        if (e.alt) b(`خذ «${short1(e.alt.t)}» بداله`, useOther); b("هات غيره", bringOther); if (e.mode === "alt" && !e.other && !e.own && was) b("رجّع الأصلي وأجيبه أنا", putBack); }
+    }
+    if (w.childNodes.length) d.append(w); return d;
+  };
+  $("didPanel").classList.toggle("hide", !L.length); $("didN").textContent = L.length ? `(${L.length})` : ""; const nodes = L.slice(0, 5).map(one);
+  if (L.length > 5) { const x = el("details"); x.append(el("summary", "", `الأقدم (${L.length - 5})`), ...L.slice(5).map(one)); nodes.push(fold(x, "didOld", false)); }
+  $("didL").replaceChildren(...nodes);
+}
+/** Choices made before this place existed are written down once. */
+function firstLog() {
+  if (S.log) return; S.log = []; const A = S.alt || {}; if (!A.run) return;
+  for (const g of [...A.run.groups].sort((x, y) => (y.n || 0) - (x.n || 0))) {
+    const b = A.books.find((x) => x.s === g.id && x.no); if (!b) continue; if (g.id.startsWith("other")) Object.assign(g, { other: true, sci: b.sci || g.sci || "" });
+    const rest = A.books.filter((x) => x !== b && x.s === g.id && x.state === "ok" && !x.no); rest.forEach((x) => { x.off = false; }); const keepTab = runMode; runMode = "alt"; logPick(b, b.no, g, rest, true); runMode = keepTab; S.log[0].t = A.run.end || A.run.t; S.log[0].wasSrc = null;
+  }
+  if (S.src[59] && (S.src[59].files || []).length === 12) log({ n: 59, b: (entries().find((e) => e.n === 59) || {}).t, why: "يكمل بدون الفصل 0، لأن موقعه ما يعطي ملف المقدمة. باقي فصوله كاملة، وينزل متأخر لأنه كبير.", him: true });
 }
 async function copy() {
   const A = S.aside || []; if (!A.length) return; const html = A.map((x) => x.html).join(""), text = A.map((x) => x.text).join("\n");
@@ -479,7 +555,10 @@ async function share(a) {
 }
 // one finder page does the work by itself; a second one open leaves it alone. The factory's page sees this lock and knows the finder is open.
 let holder = false;
-try { navigator.locks.request("bf-page", () => { holder = true; refill().catch(() => {}); return new Promise(() => {}); }); } catch (e) { holder = true; }
+try {
+  await navigator.locks.request("bf-page", { ifAvailable: true }, (l) => { other = !l; });
+  if (other) navigator.locks.request("bf-page", () => { location.reload(); return new Promise(() => {}); });   // the other one closed: this one starts afresh from its notes
+  else navigator.locks.request("bf-page", () => { holder = true; refill().catch(() => {}); return new Promise(() => {}); }); } catch (e) { holder = true; }
 /** A file he put in «تحت الشغل» himself joins by itself: checked, numbered, moved to «الكتب». No site is asked. */
 async function sweep(a) {
   const said = Object.values(S.lib), fresh1 = a.files.work.filter((f) => !said.some((l) => l.st === "work" && l.name === f.name && l.size === f.size) && !odd.has(f.name + f.size)); if (!fresh1.length) return false;
@@ -494,6 +573,14 @@ async function sweep(a) {
 }
 const odd = new Map(), sizes = new Map();
 const mb = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + " قيقا" : Math.max(1, Math.round(n / 1e6)) + " ميقا");
+/** One book of the list with its buttons; `ask` is the question it stands with at the top of the page. */
+const rowCard = (r, ask) => { const d = el("details", "book"), w = el("div", "row"), top = el("summary"); top.append(el("b", "", r.n + ". "), el("b", "en", r.t)); if (r.st === "done") top.append(" ", el("span", "facts ok", r.mine ? "خلصته أنت ✓" : "تلخص ✓")); d.append(top); if (typeof ask === "string") { d.open = true; d.append(el("div", "", ask)); } else fold(d, "f" + r.n, r.st !== "done" && r.st !== "later"); if (r.why) d.append(el("div", "facts " + (r.next ? "" : r.tried ? "bad" : "warn"), r.why)); else if (r.file) d.append(el("div", "facts", [r.pages && r.pages + " صفحة", mb(r.file.size)].filter(Boolean).join("، ")));
+  if (r.st === "miss" && r.page && !r.next) { const x = el("a", "", "صفحة الكتاب"); x.href = r.page; x.target = "_blank"; x.rel = "noopener noreferrer"; w.append(x); }
+  if (r.hold) { const x = el("button", "", "أبيه كذا، نزّله"); x.disabled = running || !link || !S.allow2; x.onclick = () => collect({ only: [r.n], force: true }); w.append(x); }
+  if (r.st === "work") { const x = el("button", "", "تمام كذا، انقله للكتب"); x.disabled = running; x.onclick = async () => { x.disabled = true; try { await F.accept(await F.where(true, true), r.file); S.lib[r.n] = { ...(S.lib[r.n] || {}), st: "ready", why: "" }; save(); } catch (e) { say("ما انتقل: " + e.message); } paintFiles(); }; w.append(x); }
+  
+  if ((r.st === "miss" && !r.next) || r.st === "later") { const y = el("button", "", "خلصته"), z = el("button", "", r.st === "later" ? "رجّعه" : "أجّله"); y.onclick = () => { S.mark[r.n] = "done"; save(); paintFiles().then(share); }; z.onclick = () => { if (r.st === "later") delete S.mark[r.n]; else S.mark[r.n] = "later"; save(); paintFiles().then(share); }; w.append(y, z); if (!r.prop) { const o = el("button", "", "هات بداله كتاب بموضوع ثاني"); o.disabled = running || !link || !S.allow2; o.onclick = () => another(r); w.append(o); } }
+  if (w.childNodes.length) d.append(w); return d; };
 let painted = 0;
 async function paintFiles() {
   const turn = ++painted, a = await account(); if (turn !== painted) return a; const gaps = a.rows.filter((r) => r.gap), later = a.rows.filter((r) => r.st === "later"); const st = a.st, box = (id, n) => $(id).classList.toggle("hide", !n);
@@ -501,21 +588,15 @@ async function paintFiles() {
   $("where").textContent = st === "ok" ? `مجلد «${F.TOP}» على الكمبيوتر ✓ الكتاب الكامل ينحفظ في «${F.READY}» اللي ياخذ منه المصنع، والناقص في «${F.WORK}».` : st === "ask" ? "كروم يبي إذنك لمجلد المصنع مرة ثانية. اختر «السماح في كل زيارة»." : st === "gone" ? "مجلد المصنع ما ألقاه على الكمبيوتر." : "افتح المصنع في نفس المتصفح واختر مجلده أول.";
   $("dir").classList.toggle("hide", st !== "ask");
   const L = (k) => a.rows.filter((r) => r.st === k), ready = L("ready"), fin = L("done"), work = L("work"), miss = L("miss"), next = miss.filter((r) => r.next), need = miss.filter((r) => !r.next);
-  $("count").textContent = st !== "ok" ? "" : `${fin.length} من ${a.rows.length} تلخصت، و${ready.length} جاهزة تنتظر المصنع، و${next.length} تنزل لحالها بالدور، و${need.length + work.length} تحتاج منك شي.`;
-  $("gapSaid").textContent = st !== "ok" ? "" : !gaps.length ? `ما فيه أرقام معلقة. الحد 3 من كل 10.` : `أرقام بدون كتاب: ${gaps.length}. الحد 3 من كل 10، يعني ${limitOf(a)} الحين. ${gaps.filter((r) => r.prop).length} منها لها بديل ينتظر موافقتك.` + (gaps.length > limitOf(a) ? " الكتب الجديدة تنتظر لين تنزل تحت الحد." : "");
+  $("count").textContent = st !== "ok" ? "" : `${fin.length} من ${a.rows.length} تلخصت، و${ready.length} جاهزة تنتظر المصنع، و${next.length} تنزل لحالها بالدور، و${asks(a.rows).length} تحتاج منك شي.`;
+  $("gapSaid").textContent = st !== "ok" ? "" : !gaps.length ? `ما فيه أرقام معلقة. الحد 3 من كل 10.` : `أرقام بدون كتاب: ${gaps.length}. الحد 3 من كل 10، يعني ${limitOf(a)} الحين. ${lack(a).filter((r) => !S.sought[r.n]).length} منها أدوّر لها الحين.` + (gaps.length > limitOf(a) ? " الكتب الجديدة تنتظر لين تنزل تحت الحد." : "");
   $("gapSaid").className = gaps.length > limitOf(a) ? "warn" : "muted"; $("goGaps").classList.toggle("hide", !gaps.some((r) => !r.prop)); $("goGaps").disabled = running || !link || !S.allow2; $("seeGaps").classList.toggle("hide", !gaps.some((r) => r.prop));
+  const Q1 = new Set(asks(a.rows).map((r) => r.n)), row = rowCard; paintTop();
   $("laterN").textContent = `(${later.length})`; box("laterBox", later.length);
   $("goFiles").textContent = S.auto && !running ? "وقّف الجمع" : "اجمع الكتب"; $("autoSaid").textContent = S.auto && !running ? `الجمع شغال: كل ما بقى ${LOW} ينتظرون المصنع أنزّل غيرهم، لين ${AHEAD}. خل هالصفحة مفتوحة.` : "";
-  const row = (r) => { const d = el("details", "book"), w = el("div", "row"), top = el("summary"); top.append(el("b", "", r.n + ". "), el("b", "en", r.t)); if (r.st === "done") top.append(" ", el("span", "facts ok", r.mine ? "خلصته أنت ✓" : "تلخص ✓")); d.append(top); fold(d, "f" + r.n, r.st !== "done" && r.st !== "later"); if (r.why) d.append(el("div", "facts " + (r.next ? "" : r.tried ? "bad" : "warn"), r.why)); else if (r.file) d.append(el("div", "facts", [r.pages && r.pages + " صفحة", mb(r.file.size)].filter(Boolean).join("، ")));
-    if (r.st === "miss" && r.page && !r.next) { const x = el("a", "", "صفحة الكتاب"); x.href = r.page; x.target = "_blank"; x.rel = "noopener noreferrer"; w.append(x); }
-    if (r.hold) { const x = el("button", "", "أبيه كذا، نزّله"); x.disabled = running || !link || !S.allow2; x.onclick = () => collect({ only: [r.n], force: true }); w.append(x); }
-    if (r.st === "work") { const x = el("button", "", "تمام كذا، انقله للكتب"); x.disabled = running; x.onclick = async () => { x.disabled = true; try { await F.accept(await F.where(true, true), r.file); S.lib[r.n] = { ...(S.lib[r.n] || {}), st: "ready", why: "" }; save(); } catch (e) { say("ما انتقل: " + e.message); } paintFiles(); }; w.append(x); }
-    if (r.prop) d.append(el("div", "facts ok", "له بديل ينتظر موافقتك في «لستة كتب»."));
-    if ((r.st === "miss" && !r.next) || r.st === "later") { const y = el("button", "", "خلصته"), z = el("button", "", r.st === "later" ? "رجّعه" : "أجّله"); y.onclick = () => { S.mark[r.n] = "done"; save(); paintFiles().then(share); }; z.onclick = () => { if (r.st === "later") delete S.mark[r.n]; else S.mark[r.n] = "later"; save(); paintFiles().then(share); }; w.append(y, z); if (!r.prop) { const o = el("button", "", "هات بداله كتاب بموضوع ثاني"); o.disabled = running || !link || !S.allow2; o.onclick = () => another(r); w.append(o); } }
-    if (w.childNodes.length) d.append(w); return d; };
   $("laterL").replaceChildren(...later.map(row));
-  $("missN").textContent = `(${need.length})`; $("missL").replaceChildren(...need.map(row)); box("missBox", need.length);
-  $("workN").textContent = `(${work.length + a.stray.length})`; $("workL").replaceChildren(...work.map(row), ...a.stray.map((f) => { const d = el("div", "book"); d.append(el("b", "", f.name), el("div", "facts warn", (Object.values(S.lib).find((l) => l.name === f.name) || {}).why || "ينفحص لما تضغط «اجمع». لو عرفت رقمه اكتبه في أول اسمه")); return d; })); box("workBox", work.length + a.stray.length);
+  const look = need.filter((r) => !Q1.has(r.n)), chk = work.filter((r) => !Q1.has(r.n)); $("missN").textContent = `(${look.length})`; $("missL").replaceChildren(...look.map(row)); box("missBox", look.length);
+  $("workN").textContent = `(${chk.length + a.stray.length})`; $("workL").replaceChildren(...chk.map(row), ...a.stray.map((f) => { const d = el("div", "book"); d.append(el("b", "", f.name), el("div", "facts warn", (Object.values(S.lib).find((l) => l.name === f.name) || {}).why || "ينفحص لما تضغط «اجمع». لو عرفت رقمه اكتبه في أول اسمه")); return d; })); box("workBox", chk.length + a.stray.length);
   $("readyN").textContent = `(${ready.length})`; $("readyL").replaceChildren(...ready.map(row)); box("readyBox", ready.length);
   $("nextN").textContent = `(${next.length})`; $("nextL").replaceChildren(...next.map(row)); box("nextBox", next.length);
   $("facN").textContent = `(${fin.length})`; $("facL").replaceChildren(...fin.map(row)); box("facBox", fin.length);
@@ -568,7 +649,7 @@ $("goFiles").onclick = () => { if (S.auto && !running) { S.auto = false; save();
 let autoAt = 0;   // when the page may look for missing replacements by itself again; «وقّف» holds it until he asks
 /** His limit: of the numbers still to be done, 3 of every 10 may be without a book. */
 const limitOf = (a) => Math.max(3, Math.floor(SHARE * a.rows.filter((r) => r.st !== "done" && r.st !== "later").length));
-const lack = (a) => a.rows.filter((r) => r.gap && !r.prop);
+const lack = (a) => a.rows.filter((r) => r.gap && !r.prop && !S.keep[r.n]);
 const linesOf = (l) => l.map((r) => `${r.n}. ${r.t}${r.a.length ? " — " + r.a.join(", ") : ""}`).join("\n");
 $("goGaps").onclick = async () => { const l = lack(await account()); for (const r of l) delete S.sought[r.n]; if (!l.length) return; tab("alt"); go("alt", linesOf(l)); };
 /** A number whose book he dropped: one new book from the field he has the least of, under the same number. */
@@ -616,10 +697,14 @@ let sent = false;
 $("install").onclick = () => { sent = true; open("https://raw.githubusercontent.com/sult-1/voice-reader/main/finder/finder.user.js", "_blank"); };
 document.addEventListener("visibilitychange", () => { if (!document.hidden && sent && !link) location.reload(); });
 addEventListener("beforeunload", (e) => { if (running) e.preventDefault(); });
+try { firstLog(); save(); } catch (e) { console.warn(e); S.log = S.log || []; }
 tab(["new", "alt", "files", "mine"].includes(S.tab) ? S.tab : "files"); paintAside();
+$("otherSaid").classList.toggle("hide", !other); account().then(() => paintTop()).catch(() => {});
+// 5.5: a new version is loaded by the page itself, between jobs
+setInterval(async () => { if (running || other) return; try { const m = /id="ver">[^<\d]*([\d.]+)</.exec(await (await fetch("index.html?t=" + Date.now(), { cache: "no-store" })).text()); if (m && vnum(m[1]) > vnum(VERSION) && !running) location.reload(); } catch (e) { /* later */ } }, 600000);
 if (R().run && !R().run.end) say("البحث وقف قبل يكمل. اللي تأكدت منه تحت.");
 for (const d of document.querySelectorAll("details[id]")) fold(d, d.id, d.id === "askBox" ? !S.alt.run : d.open);
 window.bfOK = true;
 for (let i = 0; i < 12 && !link; i++) { postMessage({ bf: "ping" }, location.origin); await sleep(i < 4 ? 250 : 700); }
 paintLink(); refill().catch(() => {});
-if (/[?&]test\b/.test(location.search)) window.__bf = { refill, sweep, share, take, chosen, paint, S, C, J, F, account, collect, findSource, books, reader, get, json, openPdf, candidates, prompt, parse, judge, go, build, recheck, intoList, SCIENCES };
+if (/[?&]test\b/.test(location.search)) window.__bf = { refill, sweep, share, take, chosen, paint, S, C, J, F, account, collect, findSource, books, reader, get, json, openPdf, candidates, prompt, parse, judge, go, build, recheck, intoList, useOther, bringOther, putBack, paintTop, stands: () => stand, state: () => ({ other, holder, running }), SCIENCES };
