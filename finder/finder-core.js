@@ -7,7 +7,7 @@
 // It never runs in the factory's Gemini tabs or his own, and shares no storage with the factory.
 var bookFinderCore = function (GM) {
   "use strict";
-  const V = "1.9";
+  const V = "1.10";
   const GEMINI = "https://gemini.google.com/app#bsum-check-bookfinder";   // "bsum-check" keeps the factory's tool from taking this tab for its books
   const jget = (k) => { try { return JSON.parse(GM.get(k, "null")); } catch (e) { return null; } };
   const jset = (k, v) => GM.set(k, JSON.stringify(v));
@@ -157,7 +157,8 @@ var bookFinderCore = function (GM) {
     await until(() => items().length, 6000);
     const off = (i) => i.disabled || i.getAttribute("aria-disabled") === "true" || /limit reached|resets? at|unavailable|upgrade/i.test(words(i));
     const list = items();
-    if (!list.length) { shut(); return "ما لقيت Neon ولا Helium في القائمة"; }
+    // with the limit reached Gemini takes both names out of the list and only says when it resets (1.10, Dec 30)
+    if (!list.length) { const l = pageSays(/\bresets?\b.{0,24}\d{1,2}:\d{2}/i) || pageSays(LIMIT); shut(); return l ? "LIMIT " + l : "ما لقيت Neon ولا Helium في القائمة"; }
     const pick = list.find((i) => /neon/i.test(words(i)) && !off(i)) || list.find((i) => !off(i));
     if (!pick) { const said = list.map(words).join(" | "); shut(); return "LIMIT " + said; }
     pick.click();
