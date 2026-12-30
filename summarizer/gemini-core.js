@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.8.1";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
+  const VERSION = "3.8.2";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -1488,6 +1488,13 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     return save(s);
   }
 
+  /** Nothing was sent in this chat yet: the page opened again is an empty box, and the file goes up once more. */
+  async function reopen(s, why) {
+    const b = sendButton(); trail(why + ": " + (b ? sendLook(b) : "no button"));
+    sessionStorage.setItem("bsum_rl", String(Date.now()));
+    Object.assign(s, { state: "attach", attachTries: 0, attachedIn: null, busy: 0, busySince: null, upSince: null });
+    note(why + "، أفتح الصفحة من جديد وأرفع الملف"); save(s); location.reload(); await sleep(60000);
+  }
   async function step() {
     const s = st;
     const part = s.parts[s.k - 1];
@@ -1504,7 +1511,15 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         const n = s.files.length, c = attachedCount(s.files);
         const lost = s.attachedIn !== LOAD || c > n || (s.countWith >= n ? c < n : boxSize() < (s.boxWith || 0) - 2);
         if (lost) { note("الملفات مو موجودة في مربع الكتابة. أرفقها من جديد"); save(s); return attachAgain(); }
-        if (uploading()) { note("أنتظر الملفات تخلص رفع"); return save(s); }
+        // 3.8.2: in a tab nobody looks at, the turning circle of a finished upload can stay for good. After a minute and a
+        // half the send button decides (it is off while a file is really going up); after four minutes the page is opened again.
+        if (uploading()) {
+          s.upSince = s.upSince || Date.now(); const min = (Date.now() - s.upSince) / 60000;
+          if (min > 4 && Date.now() - (+sessionStorage.getItem("bsum_rl") || 0) > 90000) return reopen(s, "الرفع طوّل");
+          const b = sendButton();
+          if (min < 1.5 || !b || b.disabled || b.getAttribute("aria-disabled") === "true") { note("أنتظر الملفات تخلص رفع"); return save(s); }
+          trail("upload circle stays: " + sendLook(b));
+        } else s.upSince = null;
         if (!tempReady(s)) {
           // temporary mode went off before the first message (say picking the model reset it): a fresh chat, a few times
           s.tempMiss = (s.tempMiss || 0) + 1;
@@ -1522,6 +1537,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       const sent = await typeAndSend(msg);
       if (sent === "busy") {
         s.busy = (s.busy || 0) + 1; s.busySince = s.busySince || Date.now();
+        if (!s.started && Date.now() - s.busySince > 4 * 60000 && Date.now() - (+sessionStorage.getItem("bsum_rl") || 0) > 90000) return reopen(s, "زر الإرسال مطفي");
         if (s.busy < 300 && Date.now() - s.busySince < 50 * 60000) { note("أنتظر الملفات تخلص رفع"); return save(s); }
       }
       if (sent === true) {
