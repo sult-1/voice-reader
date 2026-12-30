@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.8.2";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
+  const VERSION = "3.8.3";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -1698,7 +1698,10 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   /** This lane moves on to another book: its replies of the last one stay where the other tab can count them. */
   function leaveBook(s) {
     if (!s || !s.id || !Object.keys(s.got || {}).length) return;
-    GM_setValue("arch_" + SLOT + "_" + s.id, JSON.stringify({ id: s.id, stem: s.stem, lane: SLOT, parts: s.parts, got: s.got, state: "done", note: "" }));
+    // 3.8.3: a tab now goes back and forth between books, so what it left behind the last time is kept too (it was written over, and those parts were asked for again)
+    const key = "arch_" + SLOT + "_" + s.id, got = Object.assign({}, (jget(key, null) || {}).got);
+    for (const [k, v] of Object.entries(s.got)) if (!got[k] || (v.ok && !got[k].ok) || (!!v.ok === !!got[k].ok && v.words >= got[k].words)) got[k] = v;
+    GM_setValue(key, JSON.stringify({ id: s.id, stem: s.stem, lane: SLOT, parts: s.parts, got, state: "done", note: "" }));
   }
   const overlap = (l, a, z) => !!l.from && l.from <= z && (l.to || l.parts.length) >= a;
   let going = false;
