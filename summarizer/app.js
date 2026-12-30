@@ -11,21 +11,21 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261230d";
-import { marked } from "./vendor/marked.esm.js?v=20261230d";
-import * as core from "./core.js?v=20261230d";
-import { readBook } from "./pdftext.js?v=20261230d";
-import { findFigures } from "./figures.js?v=20261230d";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20261230d";
-import { svgToPng } from "./mathsvg.js?v=20261230d";
-import * as tts from "./tts.js?v=20261230d";
-import * as web from "./drivesend.js?v=20261230d";
-import * as rev from "./review.js?v=20261230d";
-import { paintChain } from "./chain.js?v=20261230d";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261230d";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261230e";
+import { marked } from "./vendor/marked.esm.js?v=20261230e";
+import * as core from "./core.js?v=20261230e";
+import { readBook } from "./pdftext.js?v=20261230e";
+import { findFigures } from "./figures.js?v=20261230e";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20261230e";
+import { svgToPng } from "./mathsvg.js?v=20261230e";
+import * as tts from "./tts.js?v=20261230e";
+import * as web from "./drivesend.js?v=20261230e";
+import * as rev from "./review.js?v=20261230e";
+import { paintChain } from "./chain.js?v=20261230e";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261230e";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261230d";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261230e";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -419,7 +419,8 @@ async function openSummary(stem) {
 async function retry(stem) {
   const held = (await loadState(stem) || {}).failedAt === "hold";
   await update(stem, (s) => { s.status = s.failedAt === "audio" ? "built" : ["build", "hold"].includes(s.failedAt) || (s.failedAt === "gemini" && Object.keys(s.got || {}).length) ? "replies" : "planned"; Object.assign(s, { note: "", gem: null, missTry: 0, mathTry: 0, checkTry: 0, notBefore: 0 }); if (s.check && !s.check.done) for (const c of Object.values(s.check.parts)) if (!c.ok) Object.assign(c, { round: 0, left: [], done: [], settled: 0 }); s.toBuild = 0; });
-  if (!held) await dropAudio();
+  const a = await kv("audio").catch(() => null);
+  if (!held && a && a.stem === stem) await dropAudio();   // 3.34: only this book's own half-made audio (it used to wipe whatever book was being read)
   poke(); paintSoon();
 }
 
@@ -1032,7 +1033,9 @@ const audioMode = () => (tts.superMode() ? "super" : tts.lightMode() ? "light" +
 let audioBusy = false;
 async function makeAudio(stem) {
   audioBusy = true;
-  try { return await makeAudio0(stem); } finally { audioBusy = false; }
+  try {
+    return await makeAudio0(stem).catch(async (e) => { if (!/^audio piece \d+ missing/.test((e && e.message) || "")) throw e; await dropAudio(); return makeAudio0(stem); });   // 3.34: a piece that is gone means this audio starts over, not that the book stops
+  } finally { audioBusy = false; }
 }
 async function makeAudio0(stem) {
   const short = stem + core.SHORT_SUFFIX;
