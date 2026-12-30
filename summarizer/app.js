@@ -11,21 +11,21 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261230a";
-import { marked } from "./vendor/marked.esm.js?v=20261230a";
-import * as core from "./core.js?v=20261230a";
-import { readBook } from "./pdftext.js?v=20261230a";
-import { findFigures } from "./figures.js?v=20261230a";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20261230a";
-import { svgToPng } from "./mathsvg.js?v=20261230a";
-import * as tts from "./tts.js?v=20261230a";
-import * as web from "./drivesend.js?v=20261230a";
-import * as rev from "./review.js?v=20261230a";
-import { paintChain } from "./chain.js?v=20261230a";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261230a";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261230b";
+import { marked } from "./vendor/marked.esm.js?v=20261230b";
+import * as core from "./core.js?v=20261230b";
+import { readBook } from "./pdftext.js?v=20261230b";
+import { findFigures } from "./figures.js?v=20261230b";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20261230b";
+import { svgToPng } from "./mathsvg.js?v=20261230b";
+import * as tts from "./tts.js?v=20261230b";
+import * as web from "./drivesend.js?v=20261230b";
+import * as rev from "./review.js?v=20261230b";
+import { paintChain } from "./chain.js?v=20261230b";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261230b";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261230a";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261230b";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -662,6 +662,23 @@ async function onProgress(p) {
   if (!kept) savedSig.delete(p.stem);   // the book's file could not be written now: the same news is taken again at the next pull
   poke(); paintSoon();
 }
+
+// 3.31 (book 58, Dec 30): a job can be lost on the way to the Gemini tabs (their list was full), and its book then waited
+// for good. A job they know nothing of, twice in a row, is asked for again: the missing parts, the check or the equations.
+const lostOnce = new Set();
+document.addEventListener("bsum:known", async (e) => {
+  let ids; try { ids = new Set(JSON.parse(e.detail)); } catch (x) { return; }
+  if (!root || TEST || !lanes) return;
+  for (const b of await queue().catch(() => [])) {
+    const s = b.s; if (!s || s.status !== "gemini") continue;
+    const id = s.run ? s.run.id : s.job, since = s.run ? s.run.t : (s.gem || {}).t || 0;
+    if (!id || ids.has(id) || Date.now() - since < 3 * 60000) { lostOnce.delete(id); continue; }
+    if (!lostOnce.has(id)) { lostOnce.add(id); continue; }
+    lostOnce.delete(id); await cause(b.stem, "طلبه ضاع قبل يوصل جيميناي", "أرسله من جديد");
+    await update(b.stem, (x) => { if (x.status !== "gemini" || (x.run ? x.run.id : x.job) !== id) return false; Object.assign(x, { status: "replies", run: null, toBuild: 0, notBefore: 0 }); });
+    poke(); paintSoon();
+  }
+});
 
 /** Each part's raw reply, from its [[PART ...]] line to the next one; a later copy wins. */
 function splitByPart(text) {

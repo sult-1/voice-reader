@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.8.0";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
+  const VERSION = "3.8.1";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -120,6 +120,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       GM_deleteValue("book"); GM_deleteValue("job");
     };
     migrateBooks(); pruneBooks();
+    for (const k of GM_listValues()) if (k.startsWith("prog_")) { const p = jget(k, null); if (!p || Date.now() - (p.t || 0) > 4 * 864e5 && !jget("books", []).some((x) => x.id === k.slice(5))) GM_deleteValue(k); }   // news of books finished days ago
     // 3.7.0: the factory page looks at the site every few minutes and says which version of this
     // tool is there; the Gemini tabs update themselves to it at a safe moment
     const sayVer = (v) => { if (/^\d+\.\d+(\.\d+)?$/.test(String(v)) && vnum(v) > vnum(GM_getValue("core_ver", "0"))) GM_setValue("core_ver", String(v)); };
@@ -140,7 +141,9 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       GM_setValue("parts_upd", e.detail);
       try { const u = JSON.parse(e.detail), l = jget("books", []), b = l.find((x) => x.id === u.id); if (b && Array.isArray(u.parts) && u.parts.length === b.parts.length) { b.parts = u.parts; GM_setValue("books", JSON.stringify(l)); } } catch (err) { /* bad update */ }
     });
-    document.addEventListener("bsum:pull", () => { for (const k of GM_listValues()) if (k.startsWith("prog_")) push(k.slice(5)); sendEvt("bsum:paused", +GM_getValue("gem_pause", 0) > 0 ? "1" : "0"); sendEvt("bsum:trail", GM_getValue("trail", "[]")); });
+    document.addEventListener("bsum:pull", () => { for (const k of GM_listValues()) if (k.startsWith("prog_")) push(k.slice(5)); sendEvt("bsum:paused", +GM_getValue("gem_pause", 0) > 0 ? "1" : "0"); sendEvt("bsum:trail", GM_getValue("trail", "[]"));
+      // 3.8.1: every job this side still knows, so the page can tell one that got lost and send it again
+      sendEvt("bsum:known", [...jget("books", []).map((x) => x.id), ...GM_listValues().filter((k) => k.startsWith("prog_")).map((k) => k.slice(5))]); });
     document.addEventListener("bsum:forget", (e) => { GM_deleteValue("prog_" + e.detail); dropBook(e.detail); });
     GM_addValueChangeListener("last", (name, old, val) => { if (val) { push(String(val).split("|")[0]); pruneBooks(); } });
     // how many Gemini tabs work now (3.8.0: up to four, each in its own chats)
