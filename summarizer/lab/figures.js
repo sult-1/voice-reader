@@ -431,7 +431,12 @@ export async function rescue(needs, found, book, env) {
       l.sort((a, b) => W(b) * H(b) - W(a) * H(a)); const r = labels(p, chain(p, l, l[0], [])); out.push({ id: `p${n.page}-1`, page: n.page, rect: r, y: r.y0, caption: "", again: true }); n.state = "again"; continue;
     }
     const key = n.id || tight(n.label); if (all().some((f) => sameFig(key, f.id))) { n.state = "ok"; continue; }
-    let at = spots(n, book); if (!at.length) at = inLine(n, book); if (!at.length) at = inChapter(n, book); if (!at.length) { n.state = n.said || n.label ? "none" : "missing"; continue; }
+    let at = spots(n, book); if (!at.length) at = inLine(n, book); if (!at.length) at = inChapter(n, book); if (!at.length) {
+      n.state = n.said || n.label ? "none" : "missing"; if (n.state === "none" || !n.id) continue;
+      // its caption can't be read (letters inside the picture): the part's page that names it and holds pictures
+      const num = new RegExp("(?:^|[^\\d.])" + n.id.replace(/(\d)[A-Ha-h]$/, "$1").replace(/\./g, "\\s?[.–-]\\s?") + "(?!\\d|[.–-]\\d)"), on = []; for (let q = n.lo - 1; q < Math.min(n.hi, book.boxes.length); q++) { const h = book.boxes[q].filter((b) => num.test(b.text)); if (h.length) on.push({ q, v: Math.min(...h.map((b) => b.text.search(num) + b.text.length / 100)) }); }
+      for (const { q } of on.sort((a, b) => a.v - b.v).slice(0, 4)) if ((await pics(q)).length) { n.state = "page"; n.at = q + 1; out.push({ id: n.id.replace(/(\d)[A-Ha-h]$/, "$1"), page: q + 1, rect: wholePage(q), y: 0, caption: `Figure ${n.id}`, again: true }); break; }
+      continue; }
     let best = null, ink = false; const head = new RegExp("^\\s*" + FWORD + "\\s*\\d");
     for (const s of at.slice(0, 3)) {
       const { p, rect: c } = s, [, ph] = book.sizes[p], cs = caps(p).filter((x) => !inter(x, c)), l = await pics(p), put = (q, r, how) => { best = { s, p: q, r: labels(q, r, q === p ? c : null), how }; };
