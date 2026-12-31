@@ -11,23 +11,23 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231p";
-import { marked } from "./vendor/marked.esm.js?v=20261231p";
-import * as core from "./core.js?v=20261231p";
-import { readBook } from "./pdftext.js?v=20261231p";
-import { findFigures } from "./figures.js?v=20261231p";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231p";
-import { svgToPng } from "./mathsvg.js?v=20261231p";
-import * as tts from "./tts.js?v=20261231p";
-import * as web from "./drivesend.js?v=20261231p";
-import * as rev from "./review.js?v=20261231p";
-import * as rep from "./repdf.js?v=20261231p";
-import { paintChain } from "./chain.js?v=20261231p";
-import * as ticks from "./ticks.js?v=20261231p";   // «قريته»: his own green tick
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231p";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231q";
+import { marked } from "./vendor/marked.esm.js?v=20261231q";
+import * as core from "./core.js?v=20261231q";
+import { readBook } from "./pdftext.js?v=20261231q";
+import { findFigures } from "./figures.js?v=20261231q";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231q";
+import { svgToPng } from "./mathsvg.js?v=20261231q";
+import * as tts from "./tts.js?v=20261231q";
+import * as web from "./drivesend.js?v=20261231q";
+import * as rev from "./review.js?v=20261231q";
+import * as rep from "./repdf.js?v=20261231q";
+import { paintChain } from "./chain.js?v=20261231q";
+import * as ticks from "./ticks.js?v=20261231q";   // «قريته»: his own green tick
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231q";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231p";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231q";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -161,7 +161,7 @@ async function paintFolder() {
     await paintDrive();
     chainNow().catch((e) => console.warn("chain:", e));
     upgradeRunning().catch(console.error);
-    libraryBackfill().then(syncDrive).catch((e) => console.error(e));
+    syncDrive().catch((e) => console.error(e));
   }
   return s;
 }
@@ -438,8 +438,6 @@ async function redoBook(stem) {
   await kv("redo", [...redo]);
   await dropAudio(stem);
   await locked(async () => { try { await (await sub(root, WORK)).removeEntry(stem, { recursive: true }); } catch (e) { /* no work files */ } });
-  const shelved = ((await kv("shelved").catch(() => null)) || []).filter((x) => x !== stem + core.SHORT_SUFFIX + ".vrbook");
-  await kv("shelved", shelved);   // the new audio goes on the reader's shelf in place of the old one
   say(`«${stem}» رجع للطابور، والمصنع يلخصه من جديد بدوره.`);
   poke(); paintSoon();
 }
@@ -459,8 +457,6 @@ async function rebuildPdf(stem) {
   if (!confirm(`أعيد بناء ملخص «${stem}» من ردود جيميناي المحفوظة، بدون ما أرسل شيء لجيميناي؟
 بعدها أحوّل صوته من جديد. الملخص الجديد ياخذ مكان القديم لما يخلص بناؤه، والصوت القديم يبقى لين يخلص الجديد.`)) return;
   await dropAudio(stem);
-  const shelved = ((await kv("shelved").catch(() => null)) || []).filter((x) => x !== stem + core.SHORT_SUFFIX + ".vrbook");
-  await kv("shelved", shelved);   // the new audio goes on the reader's shelf in place of the old one
   await update(stem, (x) => { x.status = "replies"; x.note = ""; x.failedAt = null; x.noCheck = true; });   // nothing goes to Gemini for this one
   say(`«${stem}»: أبني الملخص من جديد من ردوده المحفوظة، وبعده الصوت.`);
   poke(); paintSoon();
@@ -841,7 +837,7 @@ async function build(stem, anyway, only) {
   if (only) {   // 3.46: the PDF alone; its finished audio stays and only learns where the new pages start
     setLive(stem, "ملف الـPDF بس: أطابق صفحاته مع الصوت الموجود…", 0.97);
     const fin = await sub(root, FINAL), vn = stem + core.SHORT_SUFFIX + ".vrbook", vf = await read(fin, vn), head = await rep.readHead(vf), doc = await openPdf(bytes.slice());
-    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20261231p")); await doc.destroy();
+    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20261231q")); await doc.destroy();
     const said = `كلام الصوت في الملف الجديد ${(m.share * 100).toFixed(1)}%، والجمل تنلقى في صفحاتها ${(f.share * 100).toFixed(1)}% من ${f.all}`;
     if (m.share < 0.97 || f.share < 0.93) throw new Error("الملف الجديد ما يمشي مع صوته، فخليت القديم. " + said + (f.bad.length ? ` [${f.bad.slice(0, 12).join(" ")}]` : ""));
     await write(fin, name, bytes); await write(fin, vn, await rep.withPages(vf, m.pages));
@@ -1027,7 +1023,7 @@ async function finishReplies(stem) {
     if (s.audit && numOf(stem) <= AUDIT_FIRST) tellHim(stem, sum("fixed") ? `راجعته كله وصلّحت ${sum("fixed")}. أجهّز نسخته المصححة، والتفاصيل في صفحة المصنع.` : "راجعته كله وما فيه غلط. ملفاته مثل ما هي.", "كتاب خلصت مراجعته");
     if (s.audit && !sum("fixed")) { await update(stem, (x) => { Object.assign(x, { status: "done", audit: false }); }); return; }   // an old summary with nothing wrong stays as it is
   }
-  if (s.audit) { const shelved = ((await kv("shelved").catch(() => null)) || []).filter((x) => x !== stem + core.SHORT_SUFFIX + ".vrbook"); await kv("shelved", shelved); await dropAudio(stem); }
+  if (s.audit) await dropAudio(stem);
   await ready();
 }
 /** The PDF itself. 3.30: in a lane of its own, so a big book being built never keeps Gemini waiting. */
@@ -1166,15 +1162,12 @@ async function makeAudio0(stem) {
   await dropAudio(stem);
   await update(stem, (s) => { s.status = "done"; s.audioMB = +(blob.size / 1048576).toFixed(1); });
   setLive(stem, null);
-  libraryBackfill().then(syncDrive).catch((e) => console.error(e));
+  syncDrive().catch((e) => console.error(e));
 }
 
 // ------------------------------------------------------------ delivery --
-// Finished books go two places, names untouched:
-//  1. a copy in Google Drive: <picked folder>/«ملخص الكتب»/«الكتب النهائية»/,
-//     through the "Google Drive for desktop" folder on this computer;
-//  2. the audio onto the voice reader's shelf on this computer (same site,
-//     so the same IndexedDB "vr2" and localStorage "vr2.books" it uses).
+// Finished books go to one place more, names untouched: a copy in Google Drive,
+// <picked folder>/«ملخص الكتب»/«الكتب النهائية»/.
 const DRIVE_TOP = "ملخص الكتب", finished = (n) => / Short\.(pdf|vrbook)$/i.test(n);
 let drive = null;
 async function driveStatus() {
@@ -1293,64 +1286,8 @@ async function copyToDriveNow() {
 setInterval(() => { if (root) syncDrive(); }, 2 * 60000);
 web.find(() => { paintDrive(); if (root) syncDrive(); });
 
-function readerDb() {
-  return new Promise((res, rej) => {
-    const r = indexedDB.open("vr2", 1);
-    r.onupgradeneeded = () => r.result.createObjectStore("b");
-    r.onsuccess = () => res(r.result);
-    r.onerror = () => rej(r.error);
-  });
-}
-const shelf = () => { try { return JSON.parse(localStorage.getItem("vr2.books") || "[]"); } catch (e) { return []; } };
-/** Puts one .vrbook on the voice reader's shelf, titled by its file name. */
-async function addToReader(name, file) {
-  const h = new Uint8Array(await file.slice(0, 8).arrayBuffer());
-  if (!(h[0] === 86 && h[1] === 82 && h[2] === 66 && h[3] === 49)) return "bad";
-  const n = new DataView(h.buffer).getUint32(4, true);
-  const j = JSON.parse(await file.slice(8, 8 + n).text());
-  const fp = j.text.length + ":" + j.pairs.length + ":" + j.title;
-  if (shelf().some((b) => b.fp === fp)) return "have";
-  const title = name.replace(/\.vrbook$/i, "");
-  const old = shelf().find((b) => b.title === title);   // a book summarized again: its new audio takes the old one's place
-  if (!old) return "skip";   // 3.30 (his ask, Dec 30): the finished audio is in «الكتب النهائية» and in Drive, so the shelf on this computer gets no second copy of it. A book already there keeps its newest audio
-  const id = "b" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-  const db = await readerDb();
-  try {
-    await new Promise((res, rej) => {
-      const t = db.transaction("b", "readwrite");
-      t.objectStore("b").put({ text: j.text, pages: j.pages, pairs: j.pairs, audio: new Blob([file.slice(8 + n)], { type: "audio/mpeg" }) }, id);
-      t.oncomplete = res; t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
-    });
-  } finally { db.close(); }
-  let books = shelf();                         // read again right before writing: the reader may have saved meanwhile
-  if (old) {
-    books = books.filter((b) => b.id !== old.id);
-    const db2 = await readerDb();
-    try { await new Promise((res) => { const t = db2.transaction("b", "readwrite"); t.objectStore("b").delete(old.id); t.oncomplete = res; t.onerror = res; t.onabort = res; }); } finally { db2.close(); }
-  }
-  books.push({ id, title, fp, len: j.text.length, pos: 0, rate: 1, dur: (file.size - 8 - n) * 8 / ((j.kbps || 32) * 1000), updated: Date.now() });
-  localStorage.setItem("vr2.books", JSON.stringify(books));
-  return "added";
-}
-/** Adds every finished audio that never went on the shelf. A book he removed
- *  from the shelf himself is not added again. */
-let shelving = null;
-function libraryBackfill() {
-  if (!shelving) shelving = (async () => {
-    if (!root || NO_AUDIO) return;
-    const fin = await sub(root, FINAL), done = new Set((await kv("shelved").catch(() => null)) || []);
-    const names = [];
-    for await (const [name, h] of fin.entries()) if (h.kind === "file" && /\.vrbook$/i.test(name) && !done.has(name)) names.push(name);
-    names.sort((a, b) => numOf(a) - numOf(b) || a.localeCompare(b, undefined, { numeric: true }));
-    for (const name of names) {
-      const r = await addToReader(name, await read(fin, name));
-      done.add(name); void r;
-      await kv("shelved", [...done]);
-    }
-  })().finally(() => { shelving = null; });
-  return shelving;
-}
-if (TEST) window.__bsumDeliver = { addToReader, syncDrive, libraryBackfill };
+// 3.51 (his ask, Dec 31): nothing goes on the voice reader's shelf on this computer any more; he opens there only what he picks himself.
+if (TEST) window.__bsumDeliver = { syncDrive };
 
 // -------------------------------------------------------------- factory --
 let factoryOn = false, lanes = 0, waiters = [];
