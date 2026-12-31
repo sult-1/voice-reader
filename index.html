@@ -288,7 +288,7 @@ async function swapBook(prev,f,j,n,fp,title){
   await iput(id,nrec);
   const orec=await iget(prev.id).catch(()=>null),c=carryPlace(orec,prev.pos||0,nrec);
   if(c.pos==null)c.pos=Math.round((prev.len?(prev.pos||0)/prev.len:0)*j.text.length),c.found=false;
-  const nb={...prev,id,title,fp,len:j.text.length,pos:c.pos,dur:(f.size-8-n)*8/((j.kbps||32)*1000),updated:Date.now()};
+  const nb={...prev,id,title:prev.title,fp,len:j.text.length,pos:c.pos,dur:(f.size-8-n)*8/((j.kbps||32)*1000),updated:Date.now()};
   const k=books.indexOf(prev);books[k<0?books.length:k]=nb;
   if(book&&book.id===prev.id){book=null;rec=null}
   persist();await idel(prev.id).catch(()=>{});

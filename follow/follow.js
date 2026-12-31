@@ -159,8 +159,8 @@ async function readAudio(f) {
   if (oid && !M[id]) {
     const o = M[oid], k = await pdfGet(oid).catch(() => null), c = carryPlace(k?.rec, o.pos || 0, nrec);
     if (c.pos == null) { c.pos = Math.round((o.len ? (o.pos || 0) / o.len : 0) * j.text.length); c.found = false; }
-    M[id] = { title, pos: c.pos, rate: o.rate || 1, len: j.text.length, dur: o.dur, at: Date.now() }; writeJson("vrf.mine", M);
-    return { id, title, rec: nrec, replaces: oid, note: placeNote(c.found) };
+    M[id] = { title: o.title || title, pos: c.pos, rate: o.rate || 1, len: j.text.length, dur: o.dur, at: Date.now() }; writeJson("vrf.mine", M);
+    return { id, title: o.title || title, rec: nrec, replaces: oid, note: placeNote(c.found) };
   }
   return { id, title, rec: nrec };
 }
@@ -171,12 +171,12 @@ async function swapShelf(prev, title, fp, bytes, kbps, nrec) {
   await tx("vr2", "b", "readwrite", (s) => s.put(nrec, id));
   const orec = await recGet(prev.id).catch(() => null), c = carryPlace(orec, placeOf(prev), nrec);
   if (c.pos == null) { c.pos = Math.round((prev.len ? placeOf(prev) / prev.len : 0) * nrec.text.length); c.found = false; }
-  const B = shelf(), k = B.findIndex((b) => b.id === prev.id), nb = { ...prev, id, title, fp, len: nrec.text.length, pos: c.pos, dur: bytes * 8 / ((kbps || 32) * 1000), updated: Date.now() };
+  const B = shelf(), k = B.findIndex((b) => b.id === prev.id), nb = { ...prev, id, title: prev.title, fp, len: nrec.text.length, pos: c.pos, dur: bytes * 8 / ((kbps || 32) * 1000), updated: Date.now() };
   if (k >= 0) B[k] = nb; else B.push(nb);
   writeJson("vr2.books", B);
   const o = own(); delete o[prev.id]; writeJson("vrf.pos", o);
   await tx("vr2", "b", "readwrite", (s) => s.delete(prev.id)).catch(() => {}); await pdfDel(prev.id).catch(() => {});
-  return { id, title, rec: nrec, note: placeNote(c.found) };
+  return { id, title: prev.title, rec: nrec, note: placeNote(c.found) };
 }
 /** The book this PDF belongs to: the audio just picked, the row pressed, or one on the shelf. */
 async function match(f, target) {
