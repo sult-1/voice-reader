@@ -986,6 +986,11 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     return $$("button", box).filter((b) => !inHistory(b) && !b.contains(ed) && REMOVE.test(label(b) + " " + iconOf(b)) &&
       (!!b.closest(CHIP) || /file|ملف|\.txt/i.test(label(b)) || iconOf(b) === "close" || iconOf(b) === "cancel"));
   }
+  // 3.8.8 (Dec 31, his ask: work while minimized): in a window nobody looks at the file goes up and is attached, only Gemini never draws it (seen in the
+  // lab: a tab that was never shown sent its message and Gemini read the secret word out of the file). There the finished upload itself counts.
+  let ghost = null; const ups = [];
+  try { new PerformanceObserver((l) => { for (const e of l.getEntries()) if (/ProcessFile/i.test(e.name)) ups.push({ t: e.startTime, ok: !e.responseStatus || e.responseStatus < 400 }); }).observe({ type: "resource", buffered: true }); } catch (e) { /* the box is looked at, as before */ }
+  const ghostCount = () => (ghost && isHidden() && document.querySelector(".with-file-preview") && ups.filter((u) => u.ok && u.t >= ghost.at).length >= ghost.n ? ghost.n : 0);
   /** How many files sit in the input box now. */
   function attachedCount(names) {
     const box = composer();
@@ -1009,13 +1014,13 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (tags) return tags;
     // innermost chip-like elements that hold something (an empty wrapper is not a file)
     const chips = $$(CHIP, box).filter((c) => !inHistory(c) && !(ed && c.contains(ed)) && !c.querySelector(CHIP) && ((c.textContent || "").trim() || c.querySelector("button, img"))).length;
-    return Math.max(chips, removeButtons().length);
+    return Math.max(chips, removeButtons().length) || ghostCount();
   }
   /** Size of the input box: it grows when a file lands even if we can't count it. */
   const boxSize = () => { const b = composer(); return b ? b.querySelectorAll("*").length : 0; };
   /** Files still uploading in the box. */
   const uploading = () => {
-    const b = composer();
+    const b = composer(); if (ghostCount()) return false;
     return !!b && $$("mat-progress-spinner, mat-progress-bar, [role=progressbar], [class*='progress' i], [class*='spinner' i], [class*='uploading' i]", b)
       .some((e) => !inHistory(e) && (typeof e.getClientRects !== "function" || e.getClientRects().length !== 0));
   };
@@ -1036,7 +1041,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       const c = attachedCount(names);
       same = c === last && !uploading() ? same + 1 : 0;
       last = c;
-      if (same >= 3 && (c >= want || spent > 15000 || Date.now() - t0 > 15000)) return c;
+      if (same >= 3 && (c >= want || !(ghost && isHidden()) && (spent > 15000 || Date.now() - t0 > 15000))) return c;
       await w.nap(1000); spent += 1000;
     }
     return attachedCount(names);
@@ -1055,6 +1060,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         const ins = $$("input[type=file]").filter((i) => !inHistory(i));
         const inp = ins.find((i) => /\.txt\b/i.test(i.getAttribute("accept") || "")) || ins.find((i) => !/^\s*image\/\*,\s*video\/\*\s*$/i.test(i.getAttribute("accept") || "")) || ins[0];
         if (!inp) return false;
+        ghost = { at: performance.now(), n };
         inp.files = dt().files;
         inp.dispatchEvent(new Event("change", { bubbles: true }));
         return true;
@@ -1077,7 +1083,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       const size = boxSize();
       try { if (!(await way())) continue; } catch (e) { continue; }
       let moved = false;
-      for (const w = waiter(10000, 3); !w.over && !moved;) { await w.nap(1000); moved = attachedCount(names) > 0 || boxSize() > size + 2 || uploading(); }
+      for (const w = waiter(10000, 3); !w.over && !moved;) { await w.nap(1000); moved = attachedCount(names) > 0 || boxSize() > size + 2 || uploading() || isHidden() && !!document.querySelector(".with-file-preview"); }
       attachSaid.push(`${ways.indexOf(way) + 1}${moved ? "+" : "-"} ${size}>${boxSize()}`);
       if (!moved) continue;   // this way did nothing: try the next one
       // this way worked: never add files on top of it
@@ -1594,8 +1600,8 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     const b = sendButton(), bad = (+sessionStorage.getItem("bsum_bad") || 0) + 1; trail(why + ": " + (b ? sendLook(b) : "no button") + " · up " + performance.getEntriesByType("resource").filter((r) => /upload/i.test(r.name)).slice(-3).map((r) => Math.round((performance.now() - r.startTime) / 1000) + "s" + (r.responseEnd ? "" : "!")).join(","));
     sessionStorage.setItem("bsum_bad", String(bad));
     // in a tab nobody looks at Gemini sends the file up and never takes note of it (seen Dec 30, whatever the tab is told): the others take its parts, and it rests till it is seen
-    if (isHidden()) {
-      sessionStorage.setItem("bsum_sick", String(Date.now() + 9e10)); sessionStorage.setItem("bsum_bad", "0");
+    if (isHidden() && bad > 3) {   // 3.8.8: a minimized window works too, so it tries like the others first, and rests 20 minutes, not till it is seen
+      sessionStorage.setItem("bsum_sick", String(Date.now() + 20 * 60000)); sessionStorage.setItem("bsum_bad", "0");
       s.state = "gone"; note("هالتبويب ورا الشاشة وما قدر يرفع الملف. الباقي أخذوا شغله"); GM_setValue(laneKey(SLOT), JSON.stringify(s)); GM_deleteValue("owner_" + SLOT); SLOT = null; st = null; return paint();
     }
     sessionStorage.setItem("bsum_rl", String(Date.now()));
@@ -1648,7 +1654,12 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         if (s.busy < 300 && Date.now() - s.busySince < 50 * 60000) { note("أنتظر الملفات تخلص رفع"); return save(s); }
       }
       if (sent === true) {
-        sessionStorage.setItem("bsum_bad", "0");
+        sessionStorage.setItem("bsum_bad", "0"); ghost = null;
+        if (!s.started && isHidden() && s.files.length) {   // the message that went must show its file
+          let there = false; for (const w = waiter(6000); !w.over && !there;) { there = $$("user-query [data-test-id='uploaded-file'], user-query user-query-file-preview").length > 0; if (!there) await w.nap(500); }
+          trail("sent while minimized, file " + (there ? "went with it" : "missing"));
+          if (!there && (s.noFile = (s.noFile || 0) + 1) < 4) { note("الرسالة راحت بدون ملفها، أعيدها في محادثة جديدة"); save(s); return attachAgain(true); }
+        }
         if (!s.started) Object.assign(s, { tempMiss: 0, started: true, mark: keyOf(msg).slice(0, 60), chat: realChat(location.pathname) ? location.pathname : "temp" });
         Object.assign(s, { phase: "wait", before, sentAt: Date.now(), idle: 0, quiet: 0, fileTried: false, failSend: 0, failSince: null, attachTries: 0, busy: 0, busySince: null });
         note((s.redo ? "أرسلت طلب إعادة الجزء " : "أرسلت الجزء ") + s.k);
@@ -2189,6 +2200,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       buttons: async () => $$("button, [role=button]").filter((b) => !b.closest("#bsum-panel")).map((b) => (label(b).trim() || iconOf(b) || (b.innerText || "").trim()).slice(0, 28) + (b.getBoundingClientRect().width ? "" : "(0)")).join(" | "),
       anims: async () => document.getAnimations().map((a) => a.constructor.name + ":" + (a.animationName || a.transitionProperty || a.id) + ":" + a.playState + ":" + (a.pending ? "p" : "") + ":" + (a.effect && a.effect.target ? a.effect.target.tagName.toLowerCase() + "." + String(a.effect.target.className && a.effect.target.className.baseVal != null ? a.effect.target.className.baseVal : a.effect.target.className).slice(0, 40) : "") + ":" + (a.effect ? a.effect.getComputedTiming().endTime : "")).join(" | "),
       mods: async () => performance.getEntriesByType("resource").filter((r) => /_\/js|\/m=/.test(r.name)).map((r) => (/\/m=([^/?]*)/.exec(r.name) || [0, "?"])[1].slice(0, 60) + "@" + Math.round(r.startTime / 1000)).join(" "),
+      trial: (size) => { const w = "ZEBRA" + Math.floor(1000 + Math.random() * 9000); return W.__bsum.trialText("lab book - 1.txt", "=== PAGE 1 ===\nThe secret word is " + w + ".\n" + "lab words here ".repeat(Math.ceil((size || 20000) / 15)), "Reply with only the secret word written in the attached file. If no file is attached, reply NOFILE.").then((x) => [w, x, attachSaid, $$("user-query [data-test-id=uploaded-file]").length]); },
       reload: async () => { setTimeout(() => location.reload(), 500); return "reloading"; },
     };
     const LAB = /bsum-check-lab/.test(location.href) || sessionStorage.getItem("bsum_lab") === "1";
