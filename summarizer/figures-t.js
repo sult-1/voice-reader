@@ -158,7 +158,7 @@ export function pageFigures(pno, img, pw, ph, boxes, opts = {}) {
   for (const [g, cap, f] of pairs) { if (cap.fig || f.cap) continue; if (g > 45) { far.push([cap, f]); continue; } cap.fig = f; f.cap = cap; }
   // 3.39: a caption with no drawing of its own size over it: a table, a listing, a row of small boxes. What stands between it and the text is cut out as it is
   for (const cap of caps) if (!cap.fig) {
-    const r = gather(cap, caps, boxes, all, figs.filter((f) => f.cap).map((f) => f.rect), pw, ph);
+    const r = gather(cap, caps, boxes.filter((b) => b.y1 > top), all, figs.filter((f) => f.cap).map((f) => f.rect), pw, ph);
     if (!r) continue;
     const f = { rect: r, reg: { lineish: 0, inner: 99 }, cap, whole: true }; cap.fig = f;
     for (const o of figs) if (!o.cap && inter(o.rect, r)) o.merged = true;
