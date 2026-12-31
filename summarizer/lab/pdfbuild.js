@@ -32,7 +32,7 @@ export function resolveMarker(raw, figs, lo, hi, edges, placed) {
       page = (inside.length ? inside : hits.length ? hits : [null])[0];
     }
     if (page === null) { const [a, b] = token.split("-"); page = +a; if (b) k = +b; }
-    const on = [...figs.values()].filter((f) => f.page === page).sort((a, b) => a.y - b.y);
+    const on = [...figs.values()].filter((f) => (f.forPage || f.page) === page).sort((a, b) => a.y - b.y);
     return on.length ? on[Math.min(k, on.length) - 1].id : null;
   }
   s = s.replace(/[–-]/g, ".").replace(/\s/g, "");

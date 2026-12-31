@@ -338,6 +338,7 @@ function spots(n, book) {
     if (on < 9 || here.length && p + 1 >= n.lo && p + 1 <= n.hi) out.push(...here);   // a list of figures at the front is not the place
   }
   const real = (s) => (/^\s*[\[(]?\s*(?:FIG|PLATE)/.test(s.text) || new RegExp("^\\s*[\\[(]?\\s*" + FWORD + "\\s*" + NUM + "(?:\\s*[.:|—–-]|\\s+[A-Z(“\"]|\\s*$)").test(s.text) ? 0 : 1); out.sort((a, b) => real(a) - real(b));   // «Figure 2 traces …» is a sentence, «FIGURE 2 Orbit» a caption
+  if (out.length && !real(out[0])) while (real(out[out.length - 1])) out.pop();   // a caption anywhere beats a sentence that happens to begin with the number
   const own = out.filter((s) => s.p + 1 >= n.lo && s.p + 1 <= n.hi); return own.length ? own : n.label || !/\./.test(n.id || "") ? [] : out;
 }
 /** Some books start their figures again in every chapter ("FIGURE 8") and the summary says 2.8: figure 8 inside this part, on a page of chapter 2. */
@@ -370,8 +371,10 @@ export async function rescue(needs, found, book, env) {
   const chain = (p, list, first, cs) => { let r = first; const rest = [...list, ...(list.small || [])].filter((x) => x !== first); for (let more = true; more;) { more = false; for (const x of rest) { const u = union(r, x); if (contains(r, x) || Math.max(r.y0 - x.y1, x.y0 - r.y1) > 30 || Math.max(r.x0 - x.x1, x.x0 - r.x1) > 60 || cs.some((c) => inter(c, u)) || book.boxes[p].some((b) => b.text.length > 60 && inter(b, u) && !inter(b, r) && !inter(b, x))) continue; r = u; more = true; } } return r; };
   for (const n of needs) {
     if (n.page) {
-      if (all().some((f) => f.page === n.page)) { n.state = "ok"; continue; }
-      const p = n.page - 1, l = await pics(p); if (!l.length) { n.state = "none"; continue; }
+      if (all().some((f) => f.page === n.page || f.forPage === n.page)) { n.state = "ok"; continue; }
+      const p = n.page - 1, l = await pics(p); if (!l.length) {   // the text about a picture that fills the page beside it (book 39)
+        n.state = "none"; for (const q of [p - 1, p + 1]) { const big = (await pics(q)).filter((x) => W(x) * H(x) > 0.12 * book.sizes[q][0] * book.sizes[q][1] && !caps(q).some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 90)); if (!big.length) continue; big.sort((a, b) => W(b) * H(b) - W(a) * H(a)); const r = labels(q, chain(q, big, big[0], [])); out.push({ id: `p${n.page}-1`, page: q + 1, forPage: n.page, rect: r, y: r.y0, caption: "", again: true }); n.state = "again"; break; }
+        continue; }
       l.sort((a, b) => W(b) * H(b) - W(a) * H(a)); const r = labels(p, chain(p, l, l[0], [])); out.push({ id: `p${n.page}-1`, page: n.page, rect: r, y: r.y0, caption: "", again: true }); n.state = "again"; continue;
     }
     const key = n.id || tight(n.label); if (all().some((f) => sameFig(key, f.id))) { n.state = "ok"; continue; }
