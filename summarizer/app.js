@@ -11,21 +11,21 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231e";
-import { marked } from "./vendor/marked.esm.js?v=20261231e";
-import * as core from "./core.js?v=20261231e";
-import { readBook } from "./pdftext.js?v=20261231e";
-import { findFigures } from "./figures.js?v=20261231e";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231e";
-import { svgToPng } from "./mathsvg.js?v=20261231e";
-import * as tts from "./tts.js?v=20261231e";
-import * as web from "./drivesend.js?v=20261231e";
-import * as rev from "./review.js?v=20261231e";
-import { paintChain } from "./chain.js?v=20261231e";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231e";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231f";
+import { marked } from "./vendor/marked.esm.js?v=20261231f";
+import * as core from "./core.js?v=20261231f";
+import { readBook } from "./pdftext.js?v=20261231f";
+import { findFigures } from "./figures.js?v=20261231f";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231f";
+import { svgToPng } from "./mathsvg.js?v=20261231f";
+import * as tts from "./tts.js?v=20261231f";
+import * as web from "./drivesend.js?v=20261231f";
+import * as rev from "./review.js?v=20261231f";
+import { paintChain } from "./chain.js?v=20261231f";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231f";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231e";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231f";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";

@@ -621,7 +621,7 @@ export function cleanReply(text, bookFile = "") {
     const s = ln.trim(), low = s.toLowerCase();
     return !(s && ((/\.(pdf|txt)$/.test(low) && s.length < 120 && !/\s/.test(s.replace(/^[\d]+|[\d]+$/g, "")))
       || (stem && (low === stem || (low.startsWith(stem) && /\.(txt|pdf)$/.test(low) && s.length < 160)))));
-  }).join("\n").replace(END_LINE, "");
+  }).join("\n").replace(END_LINE, "").replace(/^[ \t]*=== PAGE \d+ ===[ \t]*$/gm, "");   // 3.40: the page marks of the text file, copied by Gemini now and then
   return text.trim() + "\n";
 }
 

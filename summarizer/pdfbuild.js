@@ -78,6 +78,17 @@ export function deepTidy(t) {
 }
 
 // ---------------------------------------------------------- markdown → blocks --
+/** A very long line of math set in rows, broken at its wide gaps where no brace is open. */
+function inRows(t) {
+  const rows = []; let depth = 0, from = 0;
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === "{") depth++; else if (t[i] === "}") depth--;
+    const m = !depth && i - from > 30 && /^(?:\\\\|\\qquad|\\quad\s*\\quad|\\quad)/.exec(t.slice(i, i + 14)); if (!m) continue;
+    rows.push(t.slice(from, i)); from = i + (m[0] === "\\\\" ? 2 : 0); i += m[0].length - 1;
+  }
+  rows.push(t.slice(from));
+  return depth || rows.length < 2 || /\\begin\{|&|\\left(?![a-z])/.test(t) ? t : `\\begin{aligned} & ${rows.map((r) => r.trim()).filter(Boolean).join(" \\\\ & ")} \\end{aligned}`;
+}
 function protect(text, store) {
   const keep = (kind, payload) => { if (kind !== "F" && !payload.trim()) return ""; store.push([kind, payload]); return `ZZ${kind}${store.length - 1}QQ`; };
   text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, t) => `\n\n${keep("D", t)}\n\n`);
@@ -87,6 +98,8 @@ function protect(text, store) {
   text = text.replace(/\\begin\{(equation|align|gather|multline)\*?\}([\s\S]+?)\\end\{\1\*?\}/g, (_, e, t) => `\n\n${keep("D", e === "equation" ? t : `\\begin{aligned}${t}\\end{aligned}`)}\n\n`);
   text = text.replace(/\\\(([\s\S]+?)\\\)/g, (_, t) => keep("I", t));
   text = text.replace(/(?<![\\$\w])\$(?!\s)([^$\n]{1,300}?)(?<![\s\\])\$(?![\w$])/g, (_, t) => keep("I", t));
+  // 3.40: a long one on one line (a whole algorithm) counts when it holds LaTeX; it used to be printed as code
+  text = text.replace(/(?<![\\$\w])\$(?!\s)([^$\n]{301,2500}?)(?<![\s\\])\$(?![\w$])/g, (m, t) => ((t.match(/\\[a-zA-Z]+/g) || []).length > 3 ? `\n\n${keep("D", inRows(t))}\n\n` : m));
   text = text.replace(MARKER, (_, t) => `\n\n${keep("F", t)}\n\n`);
   // what's left of equation numbering outside any math would print as code (and be read aloud)
   text = text.replace(/\\eqref\{([^}\n]*)\}/g, "($1)").replace(/\\ref\{([^}\n]*)\}/g, "$1")

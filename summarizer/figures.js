@@ -3,14 +3,15 @@
 // but not text is grouped into figures, matched to their "Figure 1.2" caption.
 // Same rules as book_pdf.py's find_figures.
 
-const CAPTION = /^\s*(?:Figure|FIGURE|Fig\.?|Plate|الشكل|شكل)\s*([0-9]+(?:[.\-–][0-9]+)*[a-z]?)/;
+// 3.40: also [FIGURE 1], FIG. 2.1, and the numbers of books with letters in them: 1A.3, A.2, 1-2A, Q3-1
+const CAPTION = /^\s*[\[(]?\s*(?:Figure|FIGURE|Fig\.?|FIG\.?|Plate|PLATE|الشكل|شكل)\s*((?:[A-Z]{1,2}\s?)?[0-9]+[A-Z]?(?:\s?[.\-–]\s?(?:[0-9]+[A-Z]?|[A-Z](?![A-Za-z])))*[a-z]?(?![A-Za-z])|[A-Z]{1,2}[.\-–][0-9]+(?:[.\-–][0-9]+)*[a-z]?)/;
 // a sentence that begins with a figure's name ("Figure 2.24 illustrates how") is not its caption
-const SENTENCE = /^\s*,?\s*(?:illustrates?|shows?|showed|is|are|was|were|gives?|depicts?|and|in|has|have|presents?|displays?|plots?|compares?|we|for|can|could|to|below|above|on|of|which|that|summari[sz]es|demonstrates?|describes?|contains?|represents?|provides?|indicates?|also|does|would|will|may|lists?|explains?|sketches|reports?)\b/;
+const SENTENCE = /^\.?\)|^\s*,?\s*(?:illustrates?|shows?|showed|is|are|was|were|gives?|depicts?|and|in|has|have|presents?|displays?|plots?|compares?|we|for|can|could|to|below|above|on|of|which|that|summari[sz]es|demonstrates?|describes?|contains?|represents?|provides?|indicates?|also|does|would|will|may|lists?|explains?|sketches|reports?)\b/;
 const DETECT = 1.25;        // render scale for finding figures
 const CELL = 2;             // grid cell, in PDF points
 const OUT = 200 / 72;       // figures come out at 200 dpi
 
-const normId = (raw) => raw.trim().replace(/[–-]/g, ".").replace(/\.+$/, "");
+const normId = (raw) => raw.trim().replace(/\s/g, "").replace(/[–-]/g, ".").replace(/\.+$/, "");
 const inter = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 const union = (a, b) => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) });
 const grow = (r, d) => ({ x0: r.x0 - d, y0: r.y0 - d, x1: r.x1 + d, y1: r.y1 + d });
@@ -90,7 +91,7 @@ function captions(boxes) {
     if (!m || SENTENCE.test(l.text.slice(m[0].length))) return;
     // a line in the middle of a paragraph that happens to begin with a figure's name is not its caption either
     if (boxes.some((p) => p !== l && p.text.length > 30 && Math.abs(p.size - l.size) < 0.3 && l.y0 - p.y1 < 0.3 * l.size && l.y0 - p.y0 > 0.6 * l.size && l.y0 - p.y0 < 1.6 * l.size && p.x0 < l.x1 && p.x1 > l.x0 && Math.abs(p.x0 - l.x0) < 4 * l.size && !CAPTION.test(p.text) && W(p) > 0.8 * W(l))) return;
-    const own = /^\s*[:.|—–-]|^\s+[A-Z(“"]/.test(l.text.slice(m[0].length)) || !l.text.slice(m[0].length).trim();
+    const own = /^\s*[\]:.|—–-]|^\s+[A-Z(“"]/.test(l.text.slice(m[0].length)) || !l.text.slice(m[0].length).trim();
     let rect = { x0: l.x0, y0: l.y0, x1: l.x1, y1: l.y1 }, text = l.text;
     for (let j = i + 1; j < Math.min(boxes.length, i + (W(l) < 200 ? 16 : 5)); j++) {
       const n = boxes[j];
@@ -110,7 +111,8 @@ function gather(cap, caps, boxes, inks, taken, pw, ph) {
   // running text: lines at the margin (or in the column beside a drawing) made of words, set as close as the page's other lines
   const ratio = (b) => W(b) / b.text.length / b.size, usual = long.length ? at(long.map(ratio), 0.5) : 0.5, texty = (b) => (b.text.match(/(?:^|[\s("“])[a-z’'-]{2,}(?=[\s,.;:)”]|$)/gi) || []).length >= (W(b) > 0.6 * tw ? 7 : 4) && ratio(b) < 1.3 * usual;
   const prose = new Set(); let block = [];
-  const end = () => { const n = block.filter(texty), edge = block.some((b) => b.x0 < left + 0.08 * tw || b.x0 > left + 0.4 * tw); if (n.length && edge && (n.length > 1 || W(n[0]) > 0.72 * tw)) for (const b of block) prose.add(b); block = []; };
+  const even = () => { const x = Math.max(...block.map((b) => b.x1)); return block.filter((b) => x - b.x1 < 4).length >= Math.max(2, 0.5 * block.length); };   // narrow lines are running text only when they end together; the cells of a table don't
+  const end = () => { const n = block.filter(texty), edge = block.some((b) => b.x0 < left + 0.08 * tw || b.x0 > left + 0.4 * tw); if (n.length && edge && (n.length > 1 || W(n[0]) > 0.72 * tw) && (n.some((b) => W(b) > 0.6 * tw) || even())) for (const b of block) prose.add(b); block = []; };
   for (const b of boxes) { const l = block[block.length - 1]; if (l && (b.y0 - l.y1 > 0.55 * b.size || b.y0 < l.y0 || b.x1 < l.x0 || b.x0 > l.x1 || Math.abs(b.size - l.size) > 0.8)) end(); block.push(b); }
   end();
   const inCap = (b) => caps.some((c) => contains(grow(c.rect, 1), b));
@@ -147,6 +149,14 @@ export function pageFigures(pno, img, pw, ph, boxes, opts = {}) {
   const all = ink.filter((r) => !(rule(r) && (r.y1 <= top || r.y0 > 0.9 * ph)) && !(W(r) > 0.85 * pw && H(r) < 6));
   const caps = captions(boxes);
   const regions = all.filter((r) => W(r) >= 50 && H(r) >= 40 && W(r) * H(r) < 0.92 * pw * ph);
+  // 3.40: books that number their pictures and don't say «Figure» (book 58: "1.25 Elements, minerals, and rocks" in the middle under each one)
+  if (regions.length) {
+    const sizes = boxes.map((b) => b.size).sort((x, y) => x - y), mid = sizes[Math.floor(sizes.length / 2)] || 10;
+    for (const b of boxes) {
+      const m = /^\s*(\d+(?:\.\d+)+[a-z]?)[.:]?\s+[A-Z(“"]/.exec(b.text); if (!m || b.size > mid + 0.3 || b.text.length > 200 || caps.some((c) => inter(c.rect, b))) continue;
+      if (regions.some((r) => b.y0 - r.y1 > -6 && b.y0 - r.y1 < 28 && Math.abs((r.x0 + r.x1) / 2 - (b.x0 + b.x1) / 2) < 30)) caps.push({ own: true, rect: { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 }, id: normId(m[1]), text: b.text });
+    }
+  }
   if (!regions.length && !caps.length) return [];
   const figs = regions.map((r) => ({ rect: { x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1 }, reg: r, cap: null }));
   // a caption beside its drawing counts as nearer than one under a drawing it does not stand below
