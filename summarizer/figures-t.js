@@ -208,7 +208,8 @@ function oneArea(pno, img, pw, ph, boxes, { top, mask = [], only = null }) {
     for (const o of figs) {
       if (o === f || o.cap || o.merged) continue;
       const ov = Math.min(o.rect.y1, f.rect.y1) - Math.max(o.rect.y0, f.rect.y0);
-      if (ov > 0.5 * H(o.rect) && o.rect.y1 <= f.cap.rect.y0 + 6) { f.rect = union(f.rect, o.rect); o.merged = true; }
+      const over = f.cap.rect.x0 < o.rect.x1 - 10 && f.cap.rect.x1 > o.rect.x0 + 10;   // 3.41: a small part (b) beside a big part (a), over one caption (book 66: 8.8)
+      if ((ov > 0.5 * H(o.rect) || over && ov > 0.5 * H(f.rect)) && o.rect.y1 <= f.cap.rect.y0 + 6) { f.rect = union(f.rect, o.rect); o.merged = true; }
     }
   }
   // 3.39: a row of small boxes and arrows is one figure: what stands right beside the drawing, over the same caption, comes along (book 66: 7.10 kept one box of three)
@@ -256,6 +257,9 @@ function oneArea(pno, img, pw, ph, boxes, { top, mask = [], only = null }) {
       if (!grew) break;
     }
     r = grow(r, 4);
+    // 3.41: loose letters of the caption itself (a subscript stands on a line of its own) don't draw the cut into the caption
+    if (f.cap && f.rect.y1 <= f.cap.rect.y0 + 6 && r.y1 > f.cap.rect.y0 - 1) r.y1 = Math.max(f.rect.y1, f.cap.rect.y0 - 1);
+    else if (f.cap && f.rect.y0 >= f.cap.rect.y1 - 6 && r.y0 < f.cap.rect.y1 + 1) r.y0 = Math.min(f.rect.y0, f.cap.rect.y1 + 1);
     r = { x0: Math.max(0, r.x0), y0: Math.max(0, r.y0), x1: Math.min(pw, r.x1), y1: Math.min(ph, r.y1) };
     // never cut through a line of body text above or below
     for (const b of boxes) {
