@@ -105,7 +105,7 @@ function gather(cap, caps, boxes, inks, taken, pw, ph) {
   // running text: lines that follow each other closely and of which at least one is nearly as wide as its column
   const col = (b) => (cr.x1 - cr.x0 < tw * 0.55 && b.x0 > left + tw * 0.4 ? right - b.x0 : tw);
   const prose = new Set(); let block = [];
-  const end = () => { if (block.some((b) => b.text.length > 45 && W(b) > 0.72 * Math.min(tw, col(b)) && W(b) < 0.6 * b.text.length * b.size && /[a-z]{3,} [a-z]{2,} [a-z]{2,}/i.test(b.text))) for (const b of block) prose.add(b); block = []; };
+  const end = () => { if (block.some((b) => b.text.length > 45 && (b.x0 < left + 0.08 * tw || b.x0 > left + 0.4 * tw) && W(b) > 0.72 * Math.min(tw, col(b)) && W(b) < 0.6 * b.text.length * b.size && /[a-z]{3,} [a-z]{2,} [a-z]{2,}/i.test(b.text))) for (const b of block) prose.add(b); block = []; };
   for (const b of boxes) { const l = block[block.length - 1]; if (l && (b.y0 - l.y1 > 0.55 * b.size || b.y0 < l.y0 || b.x1 < l.x0 || b.x0 > l.x1 || Math.abs(b.size - l.size) > 0.8)) end(); block.push(b); }
   end();
   const inCap = (b) => caps.some((c) => contains(grow(c.rect, 1), b));
