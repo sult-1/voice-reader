@@ -833,8 +833,9 @@ async function build(stem, anyway) {
   }
   // 3.39: a new PDF that lost much of what the last one had does not take its place
   // 3.42: only figures with a number count: the scraps that used to come along by the hundred (book 41) are no loss
-  const isNum = (id) => !/^p\d+-\d+$/.test(id), numbered = report.placed.filter(isNum).length, was = s.report, before = was && (was.named != null ? was.named : Math.min(was.placed, numbered + report.unknown.length));
-  if (!anyway && before > 5 && numbered < 0.7 * before) throw new Error(`الملخص الجديد فيه ${numbered} صورة مرقمة والقديم ${before}، فخليت القديم`);
+  const isNum = (id) => !/^p\d+-\d+$/.test(id), numbered = report.placed.filter(isNum).length, was = s.report, lostWas = +((/ما عرفت (\d+) علامة/.exec(await readText(dir, REPORT) || "") || [])[1] || 0);
+  const before = was && (was.named != null ? was.named : report.unknown.length > lostWas + 10 ? numbered + report.unknown.length - lostWas : 0);   // a report from before 3.42 has no count of its own: more figures not found than last time tells
+  if (!anyway && before > 5 && (numbered < 0.7 * before || was.named == null)) throw new Error(`الملخص الجديد فيه ${numbered} صورة مرقمة والقديم ${before}، فخليت القديم`);
   const name = stem + core.SHORT_SUFFIX + ".pdf";
   await write(await sub(root, FINAL), name, bytes);
   if (report.unknown.length) await cause(stem, "صور ما لقيتها في الكتاب", `${report.unknown.length} من ${report.unknown.length + report.placed.length}: ${report.unknown.slice(0, 12).join("، ")}`);
