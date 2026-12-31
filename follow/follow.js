@@ -3,7 +3,7 @@
 // (IndexedDB "vr2", localStorage "vr2.books"). The book opened last is kept in a database of its own ("vrf"):
 // its PDF, and its audio when the reader doesn't have it. Opening another one replaces it.
 import { pageString, place, boxes } from "./map.js?v=1.9";
-const VERSION = "1.10";
+const VERSION = "1.11";
 const PDFJS = "./vendor/pdf.min.mjs", WORKER = new URL("./vendor/pdf.worker.min.mjs", import.meta.url).href;
 const SPEEDS = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.5, 4, 4.5, 5];
 // 1.10, same as the reader 2.4 (his ask, Dec 30): the speed label is the recording's own speed, like YouTube (it was the label x 1.55 since 2.2).
@@ -74,6 +74,23 @@ async function fits(doc, r) {
   return good > 0 && good >= seen - 1;
 }
 
+/* 1.11, same as the reader 2.6 (his ask, Dec 31): a corrected copy of a book takes the old one's place, so there's never two of one book.
+ * Same book = same number and name (a "(1)" a download adds doesn't count). His place moves to the same sentence in
+ * the new text, or the nearest one before it that's still there; if none is found, the same percentage. */
+const bookKey=t=>String(t||'').replace(/\.(pdf|vrbook)$/i,'').replace(/\s*\(\d+\)$/,'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');
+function carryPlace(oldRec,pos,newRec){
+  const N=newRec.text,S=newRec.pairs.map(p=>p[0]),at=v=>{let j=0;for(let q=0;q<S.length;q++){if(S[q]<=v)j=q;else break}return S[j]||0};
+  if(!oldRec)return {pos:null,found:false};if(!pos)return {pos:0,found:'same'};
+  const P=oldRec.pairs,T=oldRec.text,guess=pos/Math.max(1,T.length)*N.length;
+  let i=0;for(let k=0;k<P.length;k++){if(P[k][0]<=pos)i=k;else break}
+  for(let k=i,n=0;k>=0&&n<40;k--,n++){
+    const s=T.slice(P[k][0],k+1<P.length?P[k+1][0]:T.length).trim();if(!s||(s.length<12&&k!==i))continue;
+    let best=-1,bd=Infinity,x=N.indexOf(s);while(x>=0){const d=Math.abs(x-guess);if(d<bd){bd=d;best=x}x=N.indexOf(s,x+1)}
+    if(best>=0)return {pos:at(best+1),found:k===i?'same':'before'};
+  }
+  return {pos:at(guess),found:false};
+}
+const placeNote=f=>f==='same'?'وصلت نسخة مصححة وأخذت مكان القديمة، وتكمّل من نفس الجملة':f==='before'?'وصلت نسخة مصححة وأخذت مكان القديمة. جملتك تغيّرت، فتكمّل من أقرب جملة قبلها':'وصلت نسخة مصححة وأخذت مكان القديمة. ما لقيت جملتك فيها، فحطيتك على نفس النسبة من الكتاب';
 // ------------------------------------------------------------- shelf --
 const stem = (n) => String(n || "").replace(/\.(pdf|vrbook)$/i, "").replace(/\s*\(\d+\)$/, "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 const numOf = (t) => { const m = /^\s*(\d+)/.exec(t || ""); return m ? +m[1] : Infinity; };
@@ -114,8 +131,11 @@ async function take(files, target) {
       const hit = await match(f, target); if (!hit) continue;
       hand = { aud: null, pdf: null }; document.querySelector(".toast")?.remove();
       await openBook(hit.id, { rec: hit.rec, pdf: f, title: hit.title });
+      if (hit.note) toast(hit.note, 6000);
       // it's playing from the picked files already; the copy for next time is made behind it
-      pdfKeep(hit.id, { blob: new Blob([f], { type: "application/pdf" }), name: f.name, ...(hit.id[0] === "x" && { rec: hit.rec }) }).catch((e) => { console.error(e); toast("الكتاب شغال، بس ما كفت المساحة أحفظه للمرة الجاية", 6000); });
+      pdfKeep(hit.id, { blob: new Blob([f], { type: "application/pdf" }), name: f.name, ...(hit.id[0] === "x" && { rec: hit.rec }) })
+        .then(() => { if (hit.replaces) { const M = mine(); delete M[hit.replaces]; writeJson("vrf.mine", M); } })
+        .catch((e) => { console.error(e); toast("الكتاب شغال، بس ما كفت المساحة أحفظه للمرة الجاية", 6000); });
       return true;
     }
     if (target) throw new Error("هذا الـPDF مو لنفس الكتاب. اختر اللي اسمه نفس اسمه");
@@ -128,8 +148,35 @@ async function readAudio(f) {
   const n = new DataView(await f.slice(0, 8).arrayBuffer()).getUint32(4, true), j = JSON.parse(await f.slice(8, 8 + n).text());
   const fp = j.text.length + ":" + j.pairs.length + ":" + j.title, old = shelf().find((b) => b.fp === fp), name = stem2(f.name);
   if (old) { const rec = await recGet(old.id).catch(() => null); if (rec) return { id: old.id, title: old.title, rec }; }
+  const title = /^\s*\d/.test(name) ? name : j.title || name, nrec = { text: j.text, pages: j.pages, pairs: j.pairs, audio: f.slice(8 + n, f.size, "audio/mpeg") };
+  // 1.11: a corrected copy of a book on the reader's shelf takes its place there (saved whole first, then the old one goes)
+  const prev = shelf().filter((b) => bookKey(b.title) === bookKey(title)).sort((a, b) => (b.updated || 0) - (a.updated || 0))[0];
+  if (prev) return await swapShelf(prev, title, fp, f.size - 8 - n, j.kbps, nrec);
   let h = 5381; for (const c of fp) h = (h * 33 ^ c.charCodeAt(0)) >>> 0;
-  return { id: "x" + h.toString(36), title: /^\s*\d/.test(name) ? name : j.title || name, rec: { text: j.text, pages: j.pages, pairs: j.pairs, audio: f.slice(8 + n, f.size, "audio/mpeg") } };
+  const id = "x" + h.toString(36), M = mine();
+  // a corrected copy of a book opened here only: the place and speed carry over; the old one goes once the new one is kept
+  const oid = Object.keys(M).filter((k) => k !== id && bookKey(M[k].title) === bookKey(title)).sort((a, b) => (M[b].at || 0) - (M[a].at || 0))[0];
+  if (oid && !M[id]) {
+    const o = M[oid], k = await pdfGet(oid).catch(() => null), c = carryPlace(k?.rec, o.pos || 0, nrec);
+    if (c.pos == null) { c.pos = Math.round((o.len ? (o.pos || 0) / o.len : 0) * j.text.length); c.found = false; }
+    M[id] = { title, pos: c.pos, rate: o.rate || 1, len: j.text.length, dur: o.dur, at: Date.now() }; writeJson("vrf.mine", M);
+    return { id, title, rec: nrec, replaces: oid, note: placeNote(c.found) };
+  }
+  return { id, title, rec: nrec };
+}
+/** 1.11: the reader's copy of a book swapped for its corrected one: same spot on the shelf, speed kept, place carried over. */
+async function swapShelf(prev, title, fp, bytes, kbps, nrec) {
+  if (book && book.id === prev.id) closeBook();
+  const id = "b" + Date.now().toString(36);
+  await tx("vr2", "b", "readwrite", (s) => s.put(nrec, id));
+  const orec = await recGet(prev.id).catch(() => null), c = carryPlace(orec, placeOf(prev), nrec);
+  if (c.pos == null) { c.pos = Math.round((prev.len ? placeOf(prev) / prev.len : 0) * nrec.text.length); c.found = false; }
+  const B = shelf(), k = B.findIndex((b) => b.id === prev.id), nb = { ...prev, id, title, fp, len: nrec.text.length, pos: c.pos, dur: bytes * 8 / ((kbps || 32) * 1000), updated: Date.now() };
+  if (k >= 0) B[k] = nb; else B.push(nb);
+  writeJson("vr2.books", B);
+  const o = own(); delete o[prev.id]; writeJson("vrf.pos", o);
+  await tx("vr2", "b", "readwrite", (s) => s.delete(prev.id)).catch(() => {}); await pdfDel(prev.id).catch(() => {});
+  return { id, title, rec: nrec, note: placeNote(c.found) };
 }
 /** The book this PDF belongs to: the audio just picked, the row pressed, or one on the shelf. */
 async function match(f, target) {

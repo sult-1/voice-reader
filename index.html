@@ -74,7 +74,7 @@ textarea{min-height:140px;resize:vertical;direction:ltr;text-align:left}
 </head>
 <body>
 <header class="top">
-  <h1>قارئي الصوتي <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.5</small></h1>
+  <h1>قارئي الصوتي <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.6</small></h1>
   <nav class="tabs" role="tablist">
     <button role="tab" id="tListen" aria-selected="true">🎧 استمع</button>
     <button role="tab" id="tConv" aria-selected="false">💻 حوّل كتاب</button>
@@ -195,7 +195,27 @@ const byId=id=>books.find(b=>b.id===id);
 function persist(){try{localStorage.setItem('vr2.books',JSON.stringify(books))}catch(e){}}
 /* The book factory (same site) can put a finished book on the shelf while this page is open: take any new ones. */
 addEventListener('storage',e=>{if(e.key!=='vr2.books')return;let n=[];try{n=JSON.parse(e.newValue||'[]')}catch(x){return}
-  const add=n.filter(x=>!byId(x.id));if(!add.length)return;books.push(...add);persist();drawShelf()});
+  if(!Array.isArray(n))return;
+  // 2.6: the PDF page can swap a book for its corrected copy, so take the shelf as it left it (this page's open book keeps its place)
+  const k=book&&n.find(x=>x.id===book.id);if(k){k.pos=book.pos;k.rate=book.rate;book=k}
+  books=n;drawShelf()});
+/* 2.6 (his ask, Dec 31): a corrected copy of a book takes the old one's place, so there's never two of one book.
+ * Same book = same number and name (a "(1)" a download adds doesn't count). His place moves to the same sentence in
+ * the new text, or the nearest one before it that's still there; if none is found, the same percentage. */
+const bookKey=t=>String(t||'').replace(/\.(pdf|vrbook)$/i,'').replace(/\s*\(\d+\)$/,'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');
+function carryPlace(oldRec,pos,newRec){
+  const N=newRec.text,S=newRec.pairs.map(p=>p[0]),at=v=>{let j=0;for(let q=0;q<S.length;q++){if(S[q]<=v)j=q;else break}return S[j]||0};
+  if(!oldRec)return {pos:null,found:false};if(!pos)return {pos:0,found:'same'};
+  const P=oldRec.pairs,T=oldRec.text,guess=pos/Math.max(1,T.length)*N.length;
+  let i=0;for(let k=0;k<P.length;k++){if(P[k][0]<=pos)i=k;else break}
+  for(let k=i,n=0;k>=0&&n<40;k--,n++){
+    const s=T.slice(P[k][0],k+1<P.length?P[k+1][0]:T.length).trim();if(!s||(s.length<12&&k!==i))continue;
+    let best=-1,bd=Infinity,x=N.indexOf(s);while(x>=0){const d=Math.abs(x-guess);if(d<bd){bd=d;best=x}x=N.indexOf(s,x+1)}
+    if(best>=0)return {pos:at(best+1),found:k===i?'same':'before'};
+  }
+  return {pos:at(guess),found:false};
+}
+const placeNote=f=>f==='same'?'وصلت نسخة مصححة وأخذت مكان القديمة، وتكمّل من نفس الجملة':f==='before'?'وصلت نسخة مصححة وأخذت مكان القديمة. جملتك تغيّرت، فتكمّل من أقرب جملة قبلها':'وصلت نسخة مصححة وأخذت مكان القديمة. ما لقيت جملتك فيها، فحطيتك على نفس النسبة من الكتاب';
 const numOfTitle=t=>{const m=/^\s*(\d+)/.exec(t||'');return m?+m[1]:Infinity};
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 
@@ -248,6 +268,9 @@ async function addFile(f){$('lErr').textContent='';
     const n=new DataView(h.buffer).getUint32(4,true);const j=JSON.parse(await f.slice(8,8+n).text());
     const fp=j.text.length+':'+j.pairs.length+':'+j.title;const old=books.find(b=>b.fp===fp);
     if(old){toast('هذا الكتاب موجود عندك، كمّل من مكانك');return openBook(old.id)}
+    const fname0=f.name.replace(/\.vrbook$/i,''),title0=/^\s*\d/.test(fname0)?fname0:(j.title||fname0);
+    const prev=books.filter(b=>bookKey(b.title)===bookKey(title0)).sort((a,b)=>(b.updated||0)-(a.updated||0))[0];
+    if(prev)return swapBook(prev,f,j,n,fp,title0);
     if(books.length>=MAX)throw new Error(`الرف مليان (${ar(MAX)} كتاب). افتح كتاب واضغط "إزالة" عشان تفضّي مكان.`);
     toast('أحفظ الكتاب بجوالك…',60000);
     const id='b'+Date.now().toString(36);
@@ -256,6 +279,20 @@ async function addFile(f){$('lErr').textContent='';
     const fname=f.name.replace(/\.vrbook$/i,'');books.push({id,title:/^\s*\d/.test(fname)?fname:(j.title||fname),fp,len:j.text.length,pos:0,rate:1,dur:est*8/((j.kbps||32)*1000),updated:Date.now()});persist();
     toast('جاهز ✓',1500);openBook(id)}
   catch(x){$('lErr').textContent=x.message||'ما قدرت أفتح الملف';toast(x.message||'ما قدرت أفتح الملف',6000)}}
+
+/** 2.6: the corrected copy is saved whole first; only then does it take the old one's spot (speed and all) and the old copy go. */
+async function swapBook(prev,f,j,n,fp,title){
+  toast('أحفظ النسخة المصححة بجوالك…',60000);
+  if(book&&book.id===prev.id){save(true);AU.pause()}
+  const id='b'+Date.now().toString(36),nrec={text:j.text,pages:j.pages,pairs:j.pairs,audio:new Blob([f.slice(8+n)],{type:'audio/mpeg'})};
+  await iput(id,nrec);
+  const orec=await iget(prev.id).catch(()=>null),c=carryPlace(orec,prev.pos||0,nrec);
+  if(c.pos==null)c.pos=Math.round((prev.len?(prev.pos||0)/prev.len:0)*j.text.length),c.found=false;
+  const nb={...prev,id,title,fp,len:j.text.length,pos:c.pos,dur:(f.size-8-n)*8/((j.kbps||32)*1000),updated:Date.now()};
+  const k=books.indexOf(prev);books[k<0?books.length:k]=nb;
+  if(book&&book.id===prev.id){book=null;rec=null}
+  persist();await idel(prev.id).catch(()=>{});
+  toast(placeNote(c.found),6000);openBook(id)}
 
 async function openBook(id){if(book&&book.id===id){tab('listen');return}if(book){save(true);AU.pause()}
   const b=byId(id);if(!b)return;const r=await iget(id).catch(()=>null);
