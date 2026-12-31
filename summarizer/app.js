@@ -11,23 +11,23 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231n";
-import { marked } from "./vendor/marked.esm.js?v=20261231n";
-import * as core from "./core.js?v=20261231n";
-import { readBook } from "./pdftext.js?v=20261231n";
-import { findFigures } from "./figures.js?v=20261231n";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231n";
-import { svgToPng } from "./mathsvg.js?v=20261231n";
-import * as tts from "./tts.js?v=20261231n";
-import * as web from "./drivesend.js?v=20261231n";
-import * as rev from "./review.js?v=20261231n";
-import * as rep from "./repdf.js?v=20261231n";
-import { paintChain } from "./chain.js?v=20261231n";
-import * as ticks from "./ticks.js?v=20261231n";   // «قريته»: his own green tick
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231n";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231o";
+import { marked } from "./vendor/marked.esm.js?v=20261231o";
+import * as core from "./core.js?v=20261231o";
+import { readBook } from "./pdftext.js?v=20261231o";
+import { findFigures } from "./figures.js?v=20261231o";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231o";
+import { svgToPng } from "./mathsvg.js?v=20261231o";
+import * as tts from "./tts.js?v=20261231o";
+import * as web from "./drivesend.js?v=20261231o";
+import * as rev from "./review.js?v=20261231o";
+import * as rep from "./repdf.js?v=20261231o";
+import { paintChain } from "./chain.js?v=20261231o";
+import * as ticks from "./ticks.js?v=20261231o";   // «قريته»: his own green tick
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231o";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231n";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231o";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -842,7 +842,7 @@ async function build(stem, anyway, only) {
   if (only) {   // 3.46: the PDF alone; its finished audio stays and only learns where the new pages start
     setLive(stem, "ملف الـPDF بس: أطابق صفحاته مع الصوت الموجود…", 0.97);
     const fin = await sub(root, FINAL), vn = stem + core.SHORT_SUFFIX + ".vrbook", vf = await read(fin, vn), head = await rep.readHead(vf), doc = await openPdf(bytes.slice());
-    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20261231n")); await doc.destroy();
+    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20261231o")); await doc.destroy();
     const said = `كلام الصوت في الملف الجديد ${(m.share * 100).toFixed(1)}%، والجمل تنلقى في صفحاتها ${(f.share * 100).toFixed(1)}% من ${f.all}`;
     if (m.share < 0.97 || f.share < 0.93) throw new Error("الملف الجديد ما يمشي مع صوته، فخليت القديم. " + said + (f.bad.length ? ` [${f.bad.slice(0, 12).join(" ")}]` : ""));
     await write(fin, name, bytes); await write(fin, vn, await rep.withPages(vf, m.pages));
@@ -1148,10 +1148,10 @@ async function makeAudio0(stem) {
     putPart: async (n, b) => { await kv(partKey(stem, n), b); return (await kv(partKey(stem, n))) || b; },   // the copy read back lives on disk, not in memory
     getPart: (n) => kv(partKey(stem, n)),
     onStatus: (t, f) => setLive(stem, t, f),
-    shouldStop: () => !factoryOn || audioMode() !== mode || !!selfUpd || stale.has(stem),
+    shouldStop: () => !factoryOn || audioMode() !== mode || !!selfUpd || stale.has(stem) || giveWay === stem,
   });
   if (stale.delete(stem)) { await dropAudio(); return setLive(stem, null); }
-  if (!blob) return setLive(stem, null);                        // factory stopped; carries on later
+  if (!blob) { giveWay = ""; return setLive(stem, null); }       // factory stopped, or it gave way; carries on later
   await write(await sub(root, FINAL), short + ".vrbook", blob);
   await driveForce(short + ".vrbook");
   await dropAudio();
@@ -1382,6 +1382,7 @@ const setInterval2 = window.setInterval.bind(window), clearInterval2 = window.cl
 /** 3.46: finished books whose PDF alone is made again: kv «repdf» = their numbers; what came of each stays in «repdfSaid». A book that can't be is left as it is. */
 async function onlyPdf() {
   const l = (await kv("repdf").catch(() => null)) || []; if (!l.length) return false;
+  const next = (await kv("audioFirst").catch(() => null)) || []; if (next.length && (await queue().catch(() => [])).some((x) => next.includes(x.num) && x.s && !["done", "failed"].includes(x.s.status))) return false;   // 3.49: what he reads next comes first
   const b = (await queue().catch(() => [])).find((x) => x.num === l[0]), said = (await kv("repdfSaid").catch(() => null)) || {};
   if (!b || !b.s || b.s.status !== "done") said[l[0]] = "ما هو كتاب مخلّص الحين";
   else try { const o = await doing("pdf", notStuck(b.stem, build(b.stem, false, true))); said[l[0]] = Array.isArray(o) ? "معادلة ما انرسمت، فخليته مثل ما هو: " + o.map((x) => x.tex.slice(0, 60)).join(" | ").slice(0, 200) : "تم. " + o.said; } catch (e) { setLive(b.stem, null); said[l[0]] = "ما تغيّر: " + ((e && e.message) || e); }
@@ -1419,12 +1420,19 @@ async function handLane() {
   }
 }
 
+/** The books he is about to read whose audio can be made now, in his order. */
+async function firstBooks(books) { const l = (await kv("audioFirst").catch(() => null)) || []; return l.map((n) => books.find((x) => x.num === n)).filter((x) => x && x.s && x.s.status === "built"); }
+/** One of them became ready while another book's audio runs: that one stops after its sentence. */
+let giveWay = "";
+setInterval(async () => { try { const a = audioBusy && await kv("audio"); if (!a) return; const l = (await kv("audioFirst")) || []; if (!l.length || l.includes(numOf(a.stem))) return; if ((await firstBooks(await queue())).length) giveWay = a.stem; } catch (e) { /* next time */ } }, 30000);
 async function audioLane() {
   while (factoryOn) {
     if (selfUpd) { await nap(5000); continue; }
     const books = await queue().catch(() => []);
     const saved = await kv("audio").catch(() => null);             // a book whose audio was half done goes first
-    const b = books.find((x) => saved && x.stem === saved.stem && x.s && x.s.status === "built") || books.find((x) => x.s && x.s.status === "built");
+    // 3.49 (his ask, Dec 31: the ones he reads next are to be ready when he gets to them): kv «audioFirst» = numbers whose audio comes before all others, in that order
+    const first = await firstBooks(books), mine = saved && saved.next > 0 && first.find((x) => x.stem === saved.stem);
+    const b = mine || first[0] || books.find((x) => saved && x.stem === saved.stem && x.s && x.s.status === "built") || books.find((x) => x.s && x.s.status === "built");
     if (!b) { await nap(30000); continue; }
     try { await makeAudio(b.stem); } catch (e) { await fail(b.stem, "audio", e); }
   }
