@@ -93,7 +93,7 @@ function captions(boxes) {
     if (boxes.some((p) => p !== l && p.text.length > 30 && Math.abs(p.size - l.size) < 0.3 && l.y0 - p.y1 < 0.3 * l.size && l.y0 - p.y0 > 0.6 * l.size && l.y0 - p.y0 < 1.6 * l.size && p.x0 < l.x1 && p.x1 > l.x0 && Math.abs(p.x0 - l.x0) < 4 * l.size && !CAPTION.test(p.text) && W(p) > 0.8 * W(l))) return;
     const own = /^\s*[\]:.|—–-]|^\s+[A-Z(“"]/.test(l.text.slice(m[0].length)) || !l.text.slice(m[0].length).trim();
     let rect = { x0: l.x0, y0: l.y0, x1: l.x1, y1: l.y1 }, text = l.text;
-    for (let j = i + 1; j < Math.min(boxes.length, i + (W(l) < 200 ? 16 : 5)); j++) {
+    for (let j = i + 1; j < Math.min(boxes.length, i + (W(l) < 200 ? 45 : 5)); j++) {
       const n = boxes[j];
       if (n.y0 - rect.y1 > n.size * 0.5 || n.y0 < rect.y0 || CAPTION.test(n.text) || Math.abs(n.size - l.size) > 0.6) break;
       rect = union(rect, n); text += " " + n.text;
@@ -271,6 +271,8 @@ function oneArea(pno, img, pw, ph, boxes, { top, mask = [], only = null }) {
       if (b.y1 > r.y0 && b.y0 < r.y0 && b.y1 - r.y0 < H(r) / 3) r.y0 = b.y1 + 1;
       else if (b.y0 < r.y1 && b.y1 > r.y1 && r.y1 - b.y0 < H(r) / 3) r.y1 = b.y0 - 1;
     }
+    // 3.44: explanations that stand inside the drawing come along whole, not cut down the middle (book 38: 16.24)
+    if (f.cap) for (const b of boxes) { if (contains(f.cap.rect, b) || contains(r, b) || !inter(b, r) || (b.y0 + b.y1) / 2 < r.y0 || (b.y0 + b.y1) / 2 > r.y1) continue; const ins = Math.min(b.x1, r.x1) - Math.max(b.x0, r.x0); if (ins > 0.4 * W(b)) { r.x0 = Math.min(r.x0, b.x0 - 1); r.x1 = Math.max(r.x1, b.x1 + 1); } }
     out.push({ id: f.cap ? f.cap.id : "", page: pno + 1, rect: r, y: r.y0, caption: f.cap ? f.cap.text : "", cap: f.cap && f.cap.rect });
   }
   return out;
@@ -298,7 +300,7 @@ export async function findFigures(pdf, book, pages, env) {
   const named = found.filter((f) => f.caption).length;
   if (env.asked && named >= Math.max(10, 0.03 * pages.length)) {
     // 3.44: a real drawing without a number of its own stays too: big, and no running text in it (book 38: the second half of 5.17)
-    const real = (f) => { const [w, h] = book.sizes[f.page - 1]; return W(f.rect) * H(f.rect) > 0.05 * w * h && H(f.rect) > 60 && !book.boxes[f.page - 1].some((b) => b.text.length > 45 && inter(b, f.rect)); };
+    const real = (f) => { const [w, h] = book.sizes[f.page - 1]; return W(f.rect) * H(f.rect) > 0.03 * w * h && H(f.rect) > 60 && !book.boxes[f.page - 1].some((b) => b.text.length > 45 && inter(b, f.rect)); };
     found = found.filter((f) => f.caption || env.asked.has(f.page) || real(f));
   }
   // the same drawing in the same place on many pages is decoration (logo, border)
