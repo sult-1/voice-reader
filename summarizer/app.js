@@ -11,21 +11,21 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231a";
-import { marked } from "./vendor/marked.esm.js?v=20261231a";
-import * as core from "./core.js?v=20261231a";
-import { readBook } from "./pdftext.js?v=20261231a";
-import { findFigures } from "./figures.js?v=20261231a";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231a";
-import { svgToPng } from "./mathsvg.js?v=20261231a";
-import * as tts from "./tts.js?v=20261231a";
-import * as web from "./drivesend.js?v=20261231a";
-import * as rev from "./review.js?v=20261231a";
-import { paintChain } from "./chain.js?v=20261231a";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231a";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231b";
+import { marked } from "./vendor/marked.esm.js?v=20261231b";
+import * as core from "./core.js?v=20261231b";
+import { readBook } from "./pdftext.js?v=20261231b";
+import { findFigures } from "./figures.js?v=20261231b";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231b";
+import { svgToPng } from "./mathsvg.js?v=20261231b";
+import * as tts from "./tts.js?v=20261231b";
+import * as web from "./drivesend.js?v=20261231b";
+import * as rev from "./review.js?v=20261231b";
+import { paintChain } from "./chain.js?v=20261231b";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231b";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231a";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231b";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -635,12 +635,13 @@ async function paintPace() {
   if (!nowS || !nowS.win) return;
   if (!paceLog || otherTab) paceLog = (await kv("pace").catch(() => null)) || null;
   const w = nowS.win, up = w.filter((x) => x.on), hour = w.reduce((a, x) => a + x.hour, 0), wrote = w.reduce((a, x) => a + x.w, 0), day = w.reduce((a, x) => a + x.day, 0);
-  const s = paceLog ? paceLog.s : "", now = s.slice(-1) || "w", n = (c) => s.split(c).length - 1, last = Math.max(0, ...w.map((x) => x.last));
+  const s = paceLog ? paceLog.s : "", now = s.slice(-1) || (nowS.jobs ? "w" : "n"), hid = up.filter((x) => x.hid).map((x) => x.n), n = (c) => s.split(c).length - 1, last = Math.max(0, ...w.map((x) => x.last));
   const top = now === "p" ? ["موقف مؤقتاً منك.", "bad"] : nowS.limit ? [`خلص حد جيميناي، ويكمّل لحاله الساعة ${new Date(nowS.limit).toLocaleTimeString("ar", { hour: "numeric", minute: "2-digit" })}. هذا من جيميناي، مو من كروم.`, "muted"]
     : now === "n" ? ["ما فيه شغل لجيميناي الحين، كل اللي عندك خلصه.", "ok"] : now === "s" ? [`فيه شغل بس ما وصل ولا رد من ${span(Math.round((Date.now() - last) / 60000))}. شف نوافذ جيميناي.`, "bad"]
+    : hid.length ? [`شغال، بس نافذة ${hid.join(" و")} مغطاة أو مصغّرة وتبطّئ: خلّ حافتها ظاهرة.`, "bad"]
     : nowS.rest || up.length < 4 ? [`شغال، بس على ${up.length} من 4 نوافذ.`, "bad"] : ["الأداء كويس ✓ النوافذ الأربع كلها شغالة.", "ok"];
   const lines = [[top[0], top[1]],
-    [`آخر ساعة: ${hour} رد` + (hour ? ` (${wrote} تلخيص، ${hour - wrote} مطابقة وتصحيح)` : "") + ". " + w.map((x) => `نافذة ${x.n}: ${x.on ? x.hour : "مو شغالة"}`).join("، ") + (nowS.rest ? ". فيه نافذة مغطية ترتاح، خلّ حافتها ظاهرة" : "") + ".", "muted"]];
+    [`آخر ساعة: ${hour} رد` + (hour ? ` (${wrote} تلخيص، ${hour - wrote} مطابقة وتصحيح)` : "") + ". " + w.map((x) => `نافذة ${x.n}: ${x.on ? x.hour + (x.hid ? " (مغطاة)" : "") : "مو شغالة"}`).join("، ") + (nowS.rest ? ". فيه نافذة مغطية ترتاح، خلّ حافتها ظاهرة" : "") + ".", "muted"]];
   if (s.length > 30) lines.push([`آخر ${span(s.length)}: ${day} رد. شغال ${span(n("w"))}` + (n("l") ? `، ينتظر حد جيميناي ${span(n("l"))}` : "") + (n("n") ? `، ما عنده شغل ${span(n("n"))}` : "") + (n("x") ? `، الصفحة مسكّرة ${span(n("x"))}` : "") + `. وقفات بدون سبب: ${n("s") ? span(n("s")) : "ما فيه ✓"}.`, "muted"]);
   const sig = JSON.stringify(lines); if (sig === paceSig) return; paceSig = sig;
   $("pace").classList.remove("hide"); $("paceBody").replaceChildren(...lines.map(([t, c]) => el("div", { className: c, textContent: t })));
