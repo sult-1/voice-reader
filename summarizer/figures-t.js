@@ -1,0 +1,318 @@
+// Find the book's figures (drawings and pictures) and cut them out of the
+// original pages, sharp. Works on the rendered page: everything that is ink
+// but not text is grouped into figures, matched to their "Figure 1.2" caption.
+// Same rules as book_pdf.py's find_figures.
+
+// 3.40: also [FIGURE 1], FIG. 2.1, and the numbers of books with letters in them: 1A.3, A.2, 1-2A, Q3-1
+const CAPTION = /^\s*[\[(]?\s*(?:Figure|FIGURE|Fig\.?|FIG\.?|Plate|PLATE|الشكل|شكل)\s*((?:[A-Z]{1,2}\s?)?[0-9]+[A-Z]?(?:\s?[.\-–]\s?(?:[0-9]+[A-Z]?|[A-Z](?![A-Za-z])))*[a-z]?(?![A-Za-z])|[A-Z]{1,2}[.\-–][0-9]+(?:[.\-–][0-9]+)*[a-z]?)/;
+// a sentence that begins with a figure's name ("Figure 2.24 illustrates how") is not its caption
+const SENTENCE = /^\.?\)|^\s*,?\s*(?:illustrates?|shows?|showed|is|are|was|were|gives?|depicts?|and|in|has|have|presents?|displays?|plots?|compares?|we|for|can|could|to|below|above|on|of|which|that|summari[sz]es|demonstrates?|describes?|contains?|represents?|provides?|indicates?|also|does|would|will|may|lists?|explains?|sketches|reports?)\b/;
+const DETECT = 1.25;        // render scale for finding figures
+const CELL = 2;             // grid cell, in PDF points
+const OUT = 200 / 72;       // figures come out at 200 dpi
+
+const normId = (raw) => raw.trim().replace(/\s/g, "").replace(/[–-]/g, ".").replace(/\.+$/, "");
+const inter = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+const union = (a, b) => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) });
+const grow = (r, d) => ({ x0: r.x0 - d, y0: r.y0 - d, x1: r.x1 + d, y1: r.y1 + d });
+const W = (r) => r.x1 - r.x0, H = (r) => r.y1 - r.y0;
+const contains = (a, b) => b.x0 >= a.x0 && b.x1 <= a.x1 && b.y0 >= a.y0 && b.y1 <= a.y1;
+
+/** Ink regions of a page that aren't text: [{x0,y0,x1,y1, cells, lineish, frame, shade}] in points. */
+function inkRegions(img, pw, ph, textBoxes, down = 1e9) {
+  const { data, width, height } = img;
+  const gw = Math.ceil(pw / CELL), gh = Math.ceil(ph / CELL);
+  const grid = new Uint8Array(gw * gh);           // 1 = ink that isn't text
+  const tmask = new Uint8Array(gw * gh);
+  for (const b of textBoxes) {
+    const x0 = Math.max(0, Math.floor((b.x0 - 0.5) / CELL)), x1 = Math.min(gw - 1, Math.floor((b.x1 + 0.5) / CELL));
+    const y0 = Math.max(0, Math.floor((b.y0 + 0.5) / CELL)), y1 = Math.min(gh - 1, Math.floor((b.y1 - 0.5) / CELL));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) tmask[y * gw + x] = 1;
+  }
+  const s = DETECT;
+  for (let py = 0; py < Math.min(height, down * s); py++) {
+    const gy = Math.floor(py / s / CELL);
+    for (let px = 0; px < width; px++) {
+      const i = (py * width + px) * 4;
+      const r = data[i], g = data[i + 1], bl = data[i + 2];
+      const lum = 0.299 * r + 0.587 * g + 0.114 * bl;
+      const sat = Math.max(r, g, bl) - Math.min(r, g, bl);
+      if (lum < 235 || sat > 30) {
+        const k = gy * gw + Math.floor(px / s / CELL);
+        if (!tmask[k]) grid[k] = 1;
+      }
+    }
+  }
+  // connected regions, joining ink up to ~10pt apart
+  const R = 5, seen = new Uint8Array(gw * gh), out = [];
+  for (let k = 0; k < grid.length; k++) {
+    if (!grid[k] || seen[k]) continue;
+    const stack = [k]; seen[k] = 1;
+    let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1, cells = 0;
+    while (stack.length) {
+      const c = stack.pop(), cx = c % gw, cy = (c - cx) / gw;
+      cells++;
+      if (cx < x0) x0 = cx; if (cx > x1) x1 = cx; if (cy < y0) y0 = cy; if (cy > y1) y1 = cy;
+      for (let dy = -R; dy <= R; dy++) {
+        const ny = cy + dy; if (ny < 0 || ny >= gh) continue;
+        for (let dx = -R; dx <= R; dx++) {
+          const nx = cx + dx; if (nx < 0 || nx >= gw) continue;
+          const nk = ny * gw + nx;
+          if (grid[nk] && !seen[nk]) { seen[nk] = 1; stack.push(nk); }
+        }
+      }
+    }
+    const rect = { x0: x0 * CELL, y0: y0 * CELL, x1: (x1 + 1) * CELL, y1: (y1 + 1) * CELL, cells };
+    // How much of the ink sits on long straight rows/columns (frames, rules, tables)?
+    let line = 0;
+    const rw = x1 - x0 + 1, rh = y1 - y0 + 1;
+    const rowFull = [], colFull = [];
+    for (let y = y0; y <= y1; y++) { let n = 0; for (let x = x0; x <= x1; x++) n += grid[y * gw + x]; rowFull.push(n >= 0.6 * rw); }
+    for (let x = x0; x <= x1; x++) { let n = 0; for (let y = y0; y <= y1; y++) n += grid[y * gw + x]; colFull.push(n >= 0.6 * rh); }
+    let inner = 0;
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      if (!grid[y * gw + x]) continue;
+      if (rowFull[y - y0] || colFull[x - x0]) line++;
+      if (x > x0 + 2 && x < x1 - 2 && y > y0 + 2 && y < y1 - 2) inner++;
+    }
+    rect.lineish = cells ? line / cells : 0;
+    rect.fill = cells / (rw * rh);
+    rect.inner = inner;
+    out.push(rect);
+  }
+  return out;
+}
+
+/** Captions: a "Figure 1.2 ..." line and the lines of the same paragraph under it. */
+function captions(boxes) {
+  const caps = [];
+  boxes.forEach((l, i) => {
+    const m = CAPTION.exec(l.text);
+    if (!m || SENTENCE.test(l.text.slice(m[0].length))) return;
+    // a line in the middle of a paragraph that happens to begin with a figure's name is not its caption either
+    if (boxes.some((p) => p !== l && p.text.length > 30 && Math.abs(p.size - l.size) < 0.3 && l.y0 - p.y1 < 0.3 * l.size && l.y0 - p.y0 > 0.6 * l.size && l.y0 - p.y0 < 1.6 * l.size && p.x0 < l.x1 && p.x1 > l.x0 && Math.abs(p.x0 - l.x0) < 4 * l.size && !CAPTION.test(p.text) && W(p) > 0.8 * W(l))) return;
+    const own = /^\s*[\]:.|—–-]|^\s+[A-Z(“"]/.test(l.text.slice(m[0].length)) || !l.text.slice(m[0].length).trim();
+    let rect = { x0: l.x0, y0: l.y0, x1: l.x1, y1: l.y1 }, text = l.text;
+    for (let j = i + 1; j < Math.min(boxes.length, i + (W(l) < 200 ? 16 : 5)); j++) {
+      const n = boxes[j];
+      if (n.y0 - rect.y1 > n.size * 0.5 || n.y0 < rect.y0 || CAPTION.test(n.text) || Math.abs(n.size - l.size) > 0.6) break;
+      rect = union(rect, n); text += " " + n.text;
+    }
+    caps.push({ own, rect, id: normId(m[1]), text: text.replace(/\s+/g, " ").trim() });
+  });
+  return caps;
+}
+
+/** 3.39: the block that belongs to a caption when no single drawing does: lines of a listing or table, thin rules, small shapes, up to the running text. */
+function gather(cap, caps, boxes, inks, taken, pw, ph) {
+  const cr = cap.rect, long = boxes.filter((b) => b.text.length > 45), at = (l, q) => { const v = [...l].sort((x, y) => x - y); return v[Math.min(v.length - 1, Math.floor(q * v.length))]; };
+  if (!cap.own) return null;
+  const left = long.length ? at(long.map((b) => b.x0), 0.15) : Math.min(...boxes.map((b) => b.x0)), right = long.length ? at(long.map((b) => b.x1), 0.85) : Math.max(...boxes.map((b) => b.x1)), tw = right - left;
+  // running text: lines at the margin (or in the column beside a drawing) made of words, set as close as the page's other lines
+  const ratio = (b) => W(b) / b.text.length / b.size, usual = long.length ? at(long.map(ratio), 0.5) : 0.5, texty = (b) => (b.text.match(/(?:^|[\s("“])[a-z’'-]{2,}(?=[\s,.;:)”]|$)/gi) || []).length >= (W(b) > 0.6 * tw ? 7 : 4) && ratio(b) < 1.3 * usual;
+  const prose = new Set(); let block = [];
+  const even = () => { const x = Math.max(...block.map((b) => b.x1)); return block.filter((b) => x - b.x1 < 4).length >= Math.max(2, 0.5 * block.length); };   // narrow lines are running text only when they end together; the cells of a table don't
+  const end = () => { const n = block.filter(texty), edge = block.some((b) => b.x0 < left + 0.08 * tw || b.x0 > left + 0.4 * tw); if (n.length && edge && (n.length > 1 || W(n[0]) > 0.72 * tw) && (n.some((b) => W(b) > 0.6 * tw) || even())) for (const b of block) prose.add(b); block = []; };
+  for (const b of boxes) { const l = block[block.length - 1]; if (l && (b.y0 - l.y1 > 0.55 * b.size || b.y0 < l.y0 || b.x1 < l.x0 || b.x0 > l.x1 || Math.abs(b.size - l.size) > 0.8)) end(); block.push(b); }
+  end();
+  const inCap = (b) => caps.some((c) => contains(grow(c.rect, 1), b));
+  const go = (up) => {
+    const items = [...boxes.filter((b) => !inCap(b)).map((b) => ({ x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, t: b.text, size: b.size, no: prose.has(b) || /^(?:\d+\.)+\d*\s+[A-Z]/.test(b.text) || /^(?:Exercise|Remark|Theorem|Definition)\b/.test(b.text) })), ...inks.map((k) => ({ x0: k.x0, y0: k.y0, x1: k.x1, y1: k.y1, ink: true }))]
+      .filter((i) => (up ? i.y1 <= cr.y0 + 5 : i.y0 >= cr.y1 - 5)).sort((a, b) => (up ? b.y1 - a.y1 : a.y0 - b.y0));
+    let r = null, lines = 0, ink = 0; const stops = [...taken, ...caps.filter((c) => c !== cap).map((c) => c.rect)];
+    for (const i of items) {
+      const span = r ? union(r, cr) : cr, side = i.x1 < span.x0 - 20 || i.x0 > span.x1 + 20;
+      if (side && !i.ink && r && Math.max(r.x0 - i.x1, i.x0 - r.x1) > 24) continue;   // text of the column beside it
+      if (side && !(i.ink && r && i.y1 > r.y0 && i.y0 < r.y1)) { if (!(r && i.y1 > r.y0 + 2 && i.y0 < r.y1 - 2) || i.no) continue; }
+      const edge = up ? (r ? r.y0 : cr.y0) : (r ? r.y1 : cr.y1), gap = up ? edge - i.y1 : i.y0 - edge;
+      if (gap > (i.ink ? 60 : !r ? 40 : ink && i.t.length < 30 ? 34 : 26)) break;
+      if (i.no || stops.some((s) => inter(s, i))) break;
+      // a short sentence of the text just before the block ("Or, putting everything together in figure 5.1.")
+      if (r && !i.ink && gap > 0.5 * i.size && /[a-z]{3,} [a-z]{2,}/i.test(i.t) && /[.:]$/.test(i.t) && i.x0 < left + 4) break;
+      const n = r ? union(r, i) : { x0: i.x0, y0: i.y0, x1: i.x1, y1: i.y1 };
+      if (stops.some((s) => inter(s, n)) || H(n) > 0.8 * ph) break;
+      r = n; if (i.ink) ink++; else lines++;
+    }
+    if (r && [...prose].some((b) => inter(b, r))) return null;
+    return r && (lines >= 3 || ink >= 1 && W(r) >= 40) && H(r) >= 12 && W(r) >= 40 ? r : null;
+  };
+  return go(true) || go(false);
+}
+
+/** 3.41: the white strip between two columns of text, {x0, x1}; null on a page of one column. */
+export function gutter(boxes, pw) {
+  const long = boxes.filter((b) => b.text.length > 25 && W(b) > 0.22 * pw), L = long.filter((b) => W(b) < 0.5 * pw && b.x1 <= 0.57 * pw), R = long.filter((b) => W(b) < 0.5 * pw && b.x0 >= 0.43 * pw);
+  if (L.length < 8 || R.length < 8 || long.length - L.length - R.length > 0.3 * long.length) return null;
+  const at = (l, q) => l.sort((x, y) => x - y)[Math.min(l.length - 1, Math.floor(q * l.length))];
+  const x0 = at(L.map((b) => b.x1), 0.9), x1 = at(R.map((b) => b.x0), 0.1); return x1 > x0 + 2 ? { x0, x1 } : null;
+}
+/** The gutters of a book by odd and even pages, for its pages with too little text to show one (a big figure in a column); null for a book of one column. */
+export function bookGutter(book, pages) {
+  const g = [[], []]; for (const p of pages) { const x = gutter(book.boxes[p], book.sizes[p][0]); if (x) g[p % 2].push(x); }
+  if (g[0].length + g[1].length < 0.35 * pages.length) return null;
+  const mid = (l) => l.sort((a, b) => a.x0 - b.x0)[Math.floor(l.length / 2)] || null; return [mid(g[0]) || mid(g[1]), mid(g[1]) || mid(g[0])];
+}
+/** Figures on one page: [{id, page, rect, y, caption}] (page is 1-based). */
+export function pageFigures(pno, img, pw, ph, boxes, { gut = null } = {}) {
+  let g = gutter(boxes, pw);
+  if (!g && gut && boxes.filter((b) => b.text.length > 25 && b.x0 < gut.x0 - 40 && b.x1 > gut.x1 + 40).length < 4) g = gut;
+  const top = headEnd(img, pw, ph, boxes);
+  if (!g) return numbered(pno, oneArea(pno, img, pw, ph, boxes, { top }));
+  // 3.41 (book 41): a page of two columns is read column by column. A drawing used to take the other column's text with it
+  const mid = (g.x0 + g.x1) / 2, wide = (b) => b.x0 < g.x0 - 20 && b.x1 > g.x1 + 20, out = [];
+  if (captions(boxes).some((c) => wide(c.rect))) out.push(...oneArea(pno, img, pw, ph, boxes, { top, only: (c) => wide(c.rect) }).filter((f) => f.caption && wide(f.cap)));
+  const done = [...out.map((f) => f.rect), ...boxes.filter(wide)];
+  for (const side of [0, 1]) out.push(...oneArea(pno, img, pw, ph, boxes.filter((b) => !wide(b) && ((b.x0 + b.x1) / 2 < mid ? 0 : 1) === side), { top, mask: [side ? { x0: 0, y0: 0, x1: mid, y1: ph } : { x0: mid, y0: 0, x1: pw, y1: ph }, ...done] }));
+  return numbered(pno, out);
+}
+const numbered = (pno, figs) => { let k = 0; return figs.sort((a, b) => a.y - b.y || a.rect.x0 - b.rect.x0).map(({ cap, ...f }) => (f.caption ? f : { ...f, id: `p${pno + 1}-${++k}` })); };
+/** Where the running head ends: it and the rule under it belong to no figure. */
+function headEnd(img, pw, ph, boxes) {
+  const rule = (r) => W(r) > 0.4 * pw && H(r) < 8, first = boxes.reduce((a, b) => (!a || b.y0 < a.y0 ? b : a), null);
+  const head = first && first.y1 < 0.17 * ph && /^(?:\d{1,4}|§)|(?:\d{1,4}|§\S*)$/.test(first.text) ? first.y1 + 2 : 0;
+  return Math.max(0.09 * ph, head, ...inkRegions(img, pw, ph, boxes, 0.2 * ph).filter((r) => rule(r) && r.y0 < Math.max(0.13 * ph, head + 12)).map((r) => r.y1 + 3));
+}
+function oneArea(pno, img, pw, ph, boxes, { top, mask = [], only = null }) {
+  const rule = (r) => W(r) > 0.4 * pw && H(r) < 8, all = inkRegions(img, pw, ph, mask.length ? [...boxes, ...mask] : boxes).filter((r) => !(rule(r) && (r.y1 <= top || r.y0 > 0.9 * ph)) && !(W(r) > 0.85 * pw && H(r) < 6));
+  const caps = captions(boxes).filter((c) => !only || only(c));
+  const regions = all.filter((r) => W(r) >= 50 && H(r) >= 40 && W(r) * H(r) < 0.92 * pw * ph);
+  // 3.40: books that number their pictures and don't say «Figure» (book 58: "1.25 Elements, minerals, and rocks" in the middle under each one)
+  if (regions.length) {
+    const sizes = boxes.map((b) => b.size).sort((x, y) => x - y), mid = sizes[Math.floor(sizes.length / 2)] || 10;
+    for (const b of boxes) {
+      const m = /^\s*(\d+(?:\.\d+)+[a-z]?)[.:]?\s+[A-Z(“"]/.exec(b.text); if (!m || b.size > mid + 0.3 || b.text.length > 200 || caps.some((c) => inter(c.rect, b))) continue;
+      if (regions.some((r) => b.y0 - r.y1 > -6 && b.y0 - r.y1 < 28 && Math.abs((r.x0 + r.x1) / 2 - (b.x0 + b.x1) / 2) < 30)) caps.push({ own: true, rect: { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 }, id: normId(m[1]), text: b.text });
+    }
+  }
+  if (!regions.length && !caps.length) return [];
+  const figs = regions.map((r) => ({ rect: { x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1 }, reg: r, cap: null }));
+  // a caption beside its drawing counts as nearer than one under a drawing it does not stand below
+  const gapOf = (r, cr) => { const off = r.x1 < cr.x0 || r.x0 > cr.x1 ? 60 : 0; return r.y1 <= cr.y0 + 6 ? cr.y0 - r.y1 + off : r.y0 >= cr.y1 - 6 ? r.y0 - cr.y1 + 20 + off : r.x1 <= cr.x0 + 6 || r.x0 >= cr.x1 - 6 ? 0.3 * Math.min(Math.abs(cr.x0 - r.x1), Math.abs(r.x0 - cr.x1)) : 0; };
+  // 3.39: the nearest pair goes first. Captions used to choose in page order, so one whose own drawing is small took the next figure's drawing below it (book 66: 7.9 showed 7.10's)
+  const pairs = []; for (const cap of caps) for (const f of figs) { const g = gapOf(f.rect, cap.rect); if (g < 140) pairs.push([g, cap, f]); }
+  pairs.sort((a, b) => a[0] - b[0]);
+  const far = [];
+  for (const [g, cap, f] of pairs) { if (cap.fig || f.cap) continue; if (g > 45) { far.push([cap, f]); continue; } cap.fig = f; f.cap = cap; }
+  // 3.39: a caption with no drawing of its own size over it: a table, a listing, a row of small boxes. What stands between it and the text is cut out as it is
+  for (const cap of caps) if (!cap.fig) {
+    const r = gather(cap, caps, boxes.filter((b) => b.y1 > top), all, figs.filter((f) => f.cap).map((f) => f.rect), pw, ph);
+    if (!r) continue;
+    const f = { rect: r, reg: { lineish: 0, inner: 99 }, cap, whole: true }; cap.fig = f;
+    for (const o of figs) if (!o.cap && inter(o.rect, r)) o.merged = true;
+    figs.push(f);
+  }
+  for (const [cap, f] of far) if (!cap.fig && !f.cap && !f.merged) { cap.fig = f; f.cap = cap; }
+  // sub-figures side by side above one caption join that figure
+  for (const f of figs) {
+    if (!f.cap || f.whole) continue;
+    for (const o of figs) {
+      if (o === f || o.cap || o.merged) continue;
+      const ov = Math.min(o.rect.y1, f.rect.y1) - Math.max(o.rect.y0, f.rect.y0);
+      if (ov > 0.5 * H(o.rect) && o.rect.y1 <= f.cap.rect.y0 + 6) { f.rect = union(f.rect, o.rect); o.merged = true; }
+    }
+  }
+  // 3.39: a row of small boxes and arrows is one figure: what stands right beside the drawing, over the same caption, comes along (book 66: 7.10 kept one box of three)
+  for (const f of figs) {
+    if (!f.cap || f.whole || f.merged) continue;
+    for (let more = true; more;) {
+      more = false;
+      for (const o of all) {
+        if (contains(f.rect, o) || o.y1 > f.cap.rect.y0 + 6 || figs.some((g) => g !== f && !g.merged && g.cap && inter(g.rect, o))) continue;
+        const ov = Math.min(o.y1, f.rect.y1) - Math.max(o.y0, f.rect.y0), gap = Math.max(f.rect.x0 - o.x1, o.x0 - f.rect.x1);
+        if (ov > 0.5 * H(o) && gap <= 60 && f.rect.y1 <= f.cap.rect.y0 + 6) { f.rect = union(f.rect, o); more = true; for (const g of figs) if (g !== f && !g.cap && inter(g.rect, o)) g.merged = true; }
+      }
+    }
+  }
+  const out = [];
+  for (const f of figs.filter((f) => !f.merged).sort((a, b) => a.rect.y0 - b.rect.y0 || a.rect.x0 - b.rect.x0)) {
+    let r = f.rect;
+    const wordsInside = boxes.filter((b) => inter(b, r)).reduce((s, b) => s + b.text.split(/\s+/).length, 0);
+    // boxed text, shaded notes and ruled tables are text, not figures
+    if (!f.cap && (wordsInside > 25 || f.reg.lineish > 0.85 || f.reg.inner < 6)) continue;
+    // pull in short labels just outside the drawing (axis names, letters)
+    if (!f.whole) for (let t = 0; t < 4; t++) {
+      const near = grow(r, 16);
+      let grew = false;
+      for (const b of boxes) {
+        if (f.cap && contains(f.cap.rect, b) || b.y1 <= top) continue;
+        if (b.text.length < 40 && inter(near, b) && !contains(r, b)) { r = union(r, b); grew = true; }
+      }
+      if (!grew) break;
+    }
+    r = grow(r, 4);
+    r = { x0: Math.max(0, r.x0), y0: Math.max(0, r.y0), x1: Math.min(pw, r.x1), y1: Math.min(ph, r.y1) };
+    // never cut through a line of body text above or below
+    for (const b of boxes) {
+      if (b.text.length < 40 || !inter(b, r)) continue;
+      if (f.cap && contains(f.cap.rect, b)) continue;
+      if (b.y1 > r.y0 && b.y0 < r.y0 && b.y1 - r.y0 < H(r) / 3) r.y0 = b.y1 + 1;
+      else if (b.y0 < r.y1 && b.y1 > r.y1 && r.y1 - b.y0 < H(r) / 3) r.y1 = b.y0 - 1;
+    }
+    out.push({ id: f.cap ? f.cap.id : "", page: pno + 1, rect: r, y: r.y0, caption: f.cap ? f.cap.text : "", cap: f.cap && f.cap.rect });
+  }
+  return out;
+}
+
+/** Find every figure on the given pages and cut it out as PNG.
+ *  env: { canvas(w, h) -> canvas, png(canvas) -> Promise<Uint8Array>, onPage(i, n) } */
+export async function findFigures(pdf, book, pages, env) {
+  let found = [];
+  let i = 0; const guts = bookGutter(book, pages);
+  for (const p of pages) {
+    const page = await pdf.getPage(p + 1);
+    const vp = page.getViewport({ scale: DETECT });
+    const cv = env.canvas(Math.ceil(vp.width), Math.ceil(vp.height));
+    const ctx = cv.getContext("2d", { willReadFrequently: true });   // 3.30: read back right away, so it stays off the graphics card (a game and the audio are on it)
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
+    await page.render({ canvasContext: ctx, viewport: vp, intent: "print" }).promise;
+    const img = ctx.getImageData(0, 0, cv.width, cv.height);
+    const [pw, ph] = book.sizes[p];
+    for (const f of pageFigures(p, img, pw, ph, book.boxes[p], { gut: guts && guts[p % 2] })) found.push(f);
+    page.cleanup();
+    if (env.onPage) await env.onPage(++i, pages.length);
+  }
+  // 3.41: a book that numbers its figures: what has no caption is mostly a piece of an equation or of coloured text (book 41 got 3,000 of them), so it stays only where the summary asks for that page's picture
+  const named = found.filter((f) => f.caption).length;
+  if (env.asked && named >= Math.max(10, 0.03 * pages.length)) found = found.filter((f) => f.caption || env.asked.has(f.page));
+  // the same drawing in the same place on many pages is decoration (logo, border)
+  const key = (f) => [f.rect.x0, f.rect.y0, f.rect.x1, f.rect.y1].map((v) => Math.round(v / 10)).join(",");
+  const freq = new Map();
+  for (const f of found) if (!f.caption) freq.set(key(f), (freq.get(key(f)) || 0) + 1);
+  const limit = Math.max(3, 0.3 * pages.length);
+  const kept = found.filter((f) => f.caption || freq.get(key(f)) <= limit).sort((a, b) => a.page - b.page || a.y - b.y);
+  // one id per figure (a figure number can repeat if a caption is split)
+  const used = new Set();
+  for (const f of kept) {
+    let id = f.id, n = 2;
+    while (used.has(id)) id = `${f.id}-${n++}`;
+    used.add(id); f.id = id;
+  }
+  // cut them out at 200 dpi
+  const byPage = new Map();
+  for (const f of kept) { if (!byPage.has(f.page)) byPage.set(f.page, []); byPage.get(f.page).push(f); }
+  let cut = 0;
+  for (const [pg, list] of byPage) {
+    const page = await pdf.getPage(pg);
+    // 3.30: a page with several drawings is painted once and they are cut from it (book 47 has 4,614 on 1,155 pages; each used to paint its whole page again)
+    let whole = null;
+    if (list.length > 1) {
+      const vp = page.getViewport({ scale: OUT }); whole = env.canvas(Math.ceil(vp.width), Math.ceil(vp.height));
+      const c = whole.getContext("2d", { willReadFrequently: true }); c.fillStyle = "#fff"; c.fillRect(0, 0, whole.width, whole.height);
+      await page.render({ canvasContext: c, viewport: vp, intent: "print" }).promise;
+    }
+    for (const f of list) {
+      const vp = page.getViewport({ scale: OUT, offsetX: -f.rect.x0 * OUT, offsetY: -f.rect.y0 * OUT });
+      const w = Math.max(1, Math.round(W(f.rect) * OUT)), h = Math.max(1, Math.round(H(f.rect) * OUT));
+      const cv = env.canvas(w, h);
+      const ctx = cv.getContext("2d", { willReadFrequently: true });
+      ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h);
+      if (whole) ctx.drawImage(whole, -Math.round(f.rect.x0 * OUT), -Math.round(f.rect.y0 * OUT));
+      else await page.render({ canvasContext: ctx, viewport: vp, intent: "print" }).promise;
+      f.png = await env.png(cv);
+      f.w = W(f.rect); f.h = H(f.rect);
+      if (++cut % 10 === 0 && env.onCut) env.onCut(cut, kept.length);
+    }
+    page.cleanup();
+  }
+  return kept;
+}
