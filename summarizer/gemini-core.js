@@ -2130,6 +2130,9 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       },
       send: async () => { const r = await typeAndSend("Reply with the single word OK."); const t = Date.now(); while (Date.now() - t < 25000 && (!responses().length || busy())) await sleep(500); const x = responses()[responses().length - 1]; return { r, q: $$("user-query").length, a: x ? fullText(x).slice(0, 80) : "", s: Date.now() - t }; },
       look: async () => ({ now: now(), chip: chipLook(), temp: tempState(), model: modelName(), hidden: isHidden() }),
+      html: async (sel, from, n) => { const e = document.querySelector(sel); return e ? e.outerHTML.replace(/<!--[\s\S]*?-->/g, "").replace(/_ng(content|host)-[\w-]+(="")?/g, "").replace(/<svg[\s\S]*?<\/svg>/g, "<svg>").replace(/\s+/g, " ").slice(from || 0, (from || 0) + (n || 900)) : "none"; },
+      buttons: async () => $$("button, [role=button]").filter((b) => !b.closest("#bsum-panel")).map((b) => (label(b).trim() || iconOf(b) || (b.innerText || "").trim()).slice(0, 28) + (b.getBoundingClientRect().width ? "" : "(0)")).join(" | "),
+      anims: async () => document.getAnimations().map((a) => a.constructor.name + ":" + (a.animationName || a.transitionProperty || a.id) + ":" + a.playState + ":" + (a.pending ? "p" : "") + ":" + (a.effect && a.effect.target ? a.effect.target.tagName.toLowerCase() + "." + String(a.effect.target.className && a.effect.target.className.baseVal != null ? a.effect.target.className.baseVal : a.effect.target.className).slice(0, 40) : "") + ":" + (a.effect ? a.effect.getComputedTiming().endTime : "")).join(" | "),
       reload: async () => { setTimeout(() => location.reload(), 500); return "reloading"; },
     };
     const LAB = /bsum-check-lab/.test(location.href) || sessionStorage.getItem("bsum_lab") === "1";
