@@ -304,6 +304,8 @@ export function splitMarker(raw) {
   }
   return out;
 }
+/** "5.20 (again)", "13.23 (part 2)", "9.21-i" -> the number itself; "2 Ozone, O3" stays a label. */
+export const coreId = (raw) => { const m = new RegExp("^\\s*(" + NUM + ")(?=\\s*\\(|\\s+[a-h]\\b|-[a-z])").exec(String(raw)); return m && /\./.test(tight(m[1])) ? tight(m[1]) : null; };
 /** What a summary needs: [{raw, id | page | label, lo, hi, said}]; said = only spoken of in the text, no marker. Pages are 1-based. */
 export function needsOf(parts) {
   const out = [], seen = new Set();
@@ -312,7 +314,7 @@ export function needsOf(parts) {
     if (!p.clean) continue; const lo = p.start + 1, hi = p.end + 1, mk = /\[\s*(?:FIGURE|FIG\.?|الشكل|شكل)\s*[:#]?\s*([^\]\n]{1,90}?)\s*\]/gi;
     for (const m of p.clean.matchAll(mk)) for (const raw of splitMarker(m[1])) {
       const pg = /^p(?:age|\.)?\s*(\d+)/i.exec(raw);
-      if (pg) add({ raw, page: +pg[1], lo, hi }); else if (new RegExp("^" + NUM + "$").test(raw.trim())) add({ raw, id: tight(raw), lo, hi }); else add({ raw, label: raw.trim(), lo, hi });
+      if (pg) add({ raw, page: +pg[1], lo, hi }); else if (new RegExp("^" + NUM + "$").test(raw.trim())) add({ raw, id: tight(raw), lo, hi }); else if (coreId(raw)) add({ raw, id: coreId(raw), lo, hi }); else add({ raw, label: raw.trim(), lo, hi });
     }
     for (const m of p.clean.replace(mk, " ").matchAll(new RegExp(`\\b(?:Figures?|Figs?\\.?|FIGURE)\\s*(${NUM})`, "g"))) { const id = tight(m[1]); if (/\./.test(id) && !seen.has(id)) add({ raw: id, id, lo, hi, said: true }); }
   }

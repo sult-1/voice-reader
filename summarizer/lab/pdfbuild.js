@@ -5,7 +5,7 @@
 // env = { PDFLib, fontkit, marked, fonts: {regular, bold, italic, bolditalic, mono, sans, sansbold},
 //         renderMath(tex, display, sizePt) -> Promise<{png, w, h, depth} | null> }
 
-import { splitMarker, sameFig } from "./figures.js?v=20261231r";
+import { splitMarker, sameFig, coreId } from "./figures.js?v=20261231r";
 const MARKER = /\[\s*(?:FIGURE|FIG\.?|الشكل|شكل)\s*[:#]?\s*([^\]\n]{1,90}?)\s*\]/gi;
 const ARABIC = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
 const RTL_CHAR = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
@@ -37,7 +37,7 @@ export function resolveMarker(raw, figs, lo, hi, edges, placed) {
   }
   s = s.replace(/[–-]/g, ".").replace(/\s/g, "");
   let c = [...figs.keys()].filter((id) => id === s || id.split("-")[0] === s);
-  if (!c.length && s) c = [...figs.keys()].filter((id) => sameFig(s, id));   // 3.52: "31.2a" is part of 31.2
+  if (!c.length && s) c = [...figs.keys()].filter((id) => sameFig(coreId(raw) || s, id));   // 3.52: "31.2a" is part of 31.2
   if (lo != null) { const inside = c.filter((id) => figs.get(id).page >= lo && figs.get(id).page <= hi); if (inside.length) c = inside; }
   const fresh = c.filter((id) => !placed.includes(id));
   return (fresh.length ? fresh : c.length ? c : [null])[0];
