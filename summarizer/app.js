@@ -11,21 +11,21 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231g";
-import { marked } from "./vendor/marked.esm.js?v=20261231g";
-import * as core from "./core.js?v=20261231g";
-import { readBook } from "./pdftext.js?v=20261231g";
-import { findFigures } from "./figures.js?v=20261231g";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231g";
-import { svgToPng } from "./mathsvg.js?v=20261231g";
-import * as tts from "./tts.js?v=20261231g";
-import * as web from "./drivesend.js?v=20261231g";
-import * as rev from "./review.js?v=20261231g";
-import { paintChain } from "./chain.js?v=20261231g";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231g";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231h";
+import { marked } from "./vendor/marked.esm.js?v=20261231h";
+import * as core from "./core.js?v=20261231h";
+import { readBook } from "./pdftext.js?v=20261231h";
+import { findFigures } from "./figures.js?v=20261231h";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231h";
+import { svgToPng } from "./mathsvg.js?v=20261231h";
+import * as tts from "./tts.js?v=20261231h";
+import * as web from "./drivesend.js?v=20261231h";
+import * as rev from "./review.js?v=20261231h";
+import { paintChain } from "./chain.js?v=20261231h";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231h";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231g";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231h";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -832,11 +832,15 @@ async function build(stem, anyway) {
     return named(report.mathFailed, parts);
   }
   // 3.39: a new PDF that lost much of what the last one had does not take its place
-  const was = s.report; if (!anyway && was && was.figures && report.placed.length < 0.7 * was.placed && was.placed > 5) throw new Error(`الملخص الجديد فيه ${report.placed.length} صورة والقديم ${was.placed}، فخليت القديم`);
+  // 3.42: only figures with a number count: the scraps that used to come along by the hundred (book 41) are no loss
+  const isNum = (id) => !/^p\d+-\d+$/.test(id), numbered = report.placed.filter(isNum).length, was = s.report, before = was && (was.named != null ? was.named : Math.min(was.placed, numbered + report.unknown.length));
+  if (!anyway && before > 5 && numbered < 0.7 * before) throw new Error(`الملخص الجديد فيه ${numbered} صورة مرقمة والقديم ${before}، فخليت القديم`);
   const name = stem + core.SHORT_SUFFIX + ".pdf";
   await write(await sub(root, FINAL), name, bytes);
   if (report.unknown.length) await cause(stem, "صور ما لقيتها في الكتاب", `${report.unknown.length} من ${report.unknown.length + report.placed.length}: ${report.unknown.slice(0, 12).join("، ")}`);
   if (draft) { await write(dir, REPLIES, draft); await dir.removeEntry(DRAFT).catch(() => {}); }   // the corrected replies take the old ones' place only now
+  // 3.42: audio that is being made from the PDF this one replaces stops and starts over: the reading page needs the two to match page by page
+  { const a = await kv("audio").catch(() => null); if (a && a.stem === stem) { stale.add(stem); if (!audioBusy) { stale.delete(stem); await dropAudio(); } } }
   await driveForce(name);
   syncDrive();
   const missing = parts.filter((p) => !p.clean).map((p) => p.index);
@@ -851,7 +855,7 @@ async function build(stem, anyway) {
   await write(dir, REPORT, lines.join("\n") + "\n");
   await update(stem, (x) => {
     Object.assign(x, { status: NO_AUDIO ? "done" : "built", toBuild: 0, built: Date.now(), note: missing.length ? `أجزاء ناقصة: ${missing.join("، ")}` : "",
-      report: { pages: report.pages, figures: figures.length, placed: report.placed.length, math: report.mathOk, mathFailed: report.mathFailed.length } });
+      report: { pages: report.pages, figures: figures.length, placed: report.placed.length, named: numbered, math: report.mathOk, mathFailed: report.mathFailed.length } });
   });
   if (s.job) fire("bsum:forget", s.job);
   setLive(stem, null);
@@ -1102,6 +1106,7 @@ async function makeAudio(stem) {
     return await makeAudio0(stem).catch(async (e) => { if (!/^audio piece \d+ missing/.test((e && e.message) || "")) throw e; await dropAudio(); return makeAudio0(stem); });   // 3.34: a piece that is gone means this audio starts over, not that the book stops
   } finally { audioBusy = false; }
 }
+const stale = new Set();
 async function makeAudio0(stem) {
   const short = stem + core.SHORT_SUFFIX;
   let j = await kv("audio").catch(() => null);
@@ -1126,8 +1131,9 @@ async function makeAudio0(stem) {
     putPart: async (n, b) => { await kv(partKey(stem, n), b); return (await kv(partKey(stem, n))) || b; },   // the copy read back lives on disk, not in memory
     getPart: (n) => kv(partKey(stem, n)),
     onStatus: (t, f) => setLive(stem, t, f),
-    shouldStop: () => !factoryOn || audioMode() !== mode || !!selfUpd,
+    shouldStop: () => !factoryOn || audioMode() !== mode || !!selfUpd || stale.has(stem),
   });
+  if (stale.delete(stem)) { await dropAudio(); return setLive(stem, null); }
   if (!blob) return setLive(stem, null);                        // factory stopped; carries on later
   await write(await sub(root, FINAL), short + ".vrbook", blob);
   await driveForce(short + ".vrbook");
