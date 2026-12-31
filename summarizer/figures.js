@@ -19,7 +19,7 @@ const W = (r) => r.x1 - r.x0, H = (r) => r.y1 - r.y0;
 const contains = (a, b) => b.x0 >= a.x0 && b.x1 <= a.x1 && b.y0 >= a.y0 && b.y1 <= a.y1;
 
 /** Ink regions of a page that aren't text: [{x0,y0,x1,y1, cells, lineish, frame, shade}] in points. */
-function inkRegions(img, pw, ph, textBoxes) {
+function inkRegions(img, pw, ph, textBoxes, down = 1e9) {
   const { data, width, height } = img;
   const gw = Math.ceil(pw / CELL), gh = Math.ceil(ph / CELL);
   const grid = new Uint8Array(gw * gh);           // 1 = ink that isn't text
@@ -30,7 +30,7 @@ function inkRegions(img, pw, ph, textBoxes) {
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) tmask[y * gw + x] = 1;
   }
   const s = DETECT;
-  for (let py = 0; py < height; py++) {
+  for (let py = 0; py < Math.min(height, down * s); py++) {
     const gy = Math.floor(py / s / CELL);
     for (let px = 0; px < width; px++) {
       const i = (py * width + px) * 4;
@@ -139,15 +139,42 @@ function gather(cap, caps, boxes, inks, taken, pw, ph) {
   return go(true) || go(false);
 }
 
+/** 3.41: the white strip between two columns of text, {x0, x1}; null on a page of one column. */
+export function gutter(boxes, pw) {
+  const long = boxes.filter((b) => b.text.length > 25 && W(b) > 0.22 * pw), L = long.filter((b) => W(b) < 0.5 * pw && b.x1 <= 0.57 * pw), R = long.filter((b) => W(b) < 0.5 * pw && b.x0 >= 0.43 * pw);
+  if (L.length < 8 || R.length < 8 || long.length - L.length - R.length > 0.3 * long.length) return null;
+  const at = (l, q) => l.sort((x, y) => x - y)[Math.min(l.length - 1, Math.floor(q * l.length))];
+  const x0 = at(L.map((b) => b.x1), 0.9), x1 = at(R.map((b) => b.x0), 0.1); return x1 > x0 + 2 ? { x0, x1 } : null;
+}
+/** The gutters of a book by odd and even pages, for its pages with too little text to show one (a big figure in a column); null for a book of one column. */
+export function bookGutter(book, pages) {
+  const g = [[], []]; for (const p of pages) { const x = gutter(book.boxes[p], book.sizes[p][0]); if (x) g[p % 2].push(x); }
+  if (g[0].length + g[1].length < 0.35 * pages.length) return null;
+  const mid = (l) => l.sort((a, b) => a.x0 - b.x0)[Math.floor(l.length / 2)] || null; return [mid(g[0]) || mid(g[1]), mid(g[1]) || mid(g[0])];
+}
 /** Figures on one page: [{id, page, rect, y, caption}] (page is 1-based). */
-export function pageFigures(pno, img, pw, ph, boxes, opts = {}) {
-  const page = { x0: 0, y0: 0, x1: pw, y1: ph };
-  // the rule under the running head: it and the head over it belong to no figure
-  const ink = inkRegions(img, pw, ph, boxes), rule = (r) => W(r) > 0.4 * pw && H(r) < 8, first = boxes.reduce((a, b) => (!a || b.y0 < a.y0 ? b : a), null);
+export function pageFigures(pno, img, pw, ph, boxes, { gut = null } = {}) {
+  let g = gutter(boxes, pw);
+  if (!g && gut && boxes.filter((b) => b.text.length > 25 && b.x0 < gut.x0 - 40 && b.x1 > gut.x1 + 40).length < 4) g = gut;
+  const top = headEnd(img, pw, ph, boxes);
+  if (!g) return numbered(pno, oneArea(pno, img, pw, ph, boxes, { top }));
+  // 3.41 (book 41): a page of two columns is read column by column. A drawing used to take the other column's text with it
+  const mid = (g.x0 + g.x1) / 2, wide = (b) => b.x0 < g.x0 - 20 && b.x1 > g.x1 + 20, out = [];
+  if (captions(boxes).some((c) => wide(c.rect))) out.push(...oneArea(pno, img, pw, ph, boxes, { top, only: (c) => wide(c.rect) }).filter((f) => f.caption && wide(f.cap)));
+  const done = [...out.map((f) => f.rect), ...boxes.filter(wide)];
+  for (const side of [0, 1]) out.push(...oneArea(pno, img, pw, ph, boxes.filter((b) => !wide(b) && ((b.x0 + b.x1) / 2 < mid ? 0 : 1) === side), { top, mask: [side ? { x0: 0, y0: 0, x1: mid, y1: ph } : { x0: mid, y0: 0, x1: pw, y1: ph }, ...done] }));
+  return numbered(pno, out);
+}
+const numbered = (pno, figs) => { let k = 0; return figs.sort((a, b) => a.y - b.y || a.rect.x0 - b.rect.x0).map(({ cap, ...f }) => (f.caption ? f : { ...f, id: `p${pno + 1}-${++k}` })); };
+/** Where the running head ends: it and the rule under it belong to no figure. */
+function headEnd(img, pw, ph, boxes) {
+  const rule = (r) => W(r) > 0.4 * pw && H(r) < 8, first = boxes.reduce((a, b) => (!a || b.y0 < a.y0 ? b : a), null);
   const head = first && first.y1 < 0.17 * ph && /^(?:\d{1,4}|§)|(?:\d{1,4}|§\S*)$/.test(first.text) ? first.y1 + 2 : 0;
-  const top = Math.max(0.09 * ph, head, ...ink.filter((r) => rule(r) && r.y0 < Math.max(0.13 * ph, head + 12)).map((r) => r.y1 + 3));
-  const all = ink.filter((r) => !(rule(r) && (r.y1 <= top || r.y0 > 0.9 * ph)) && !(W(r) > 0.85 * pw && H(r) < 6));
-  const caps = captions(boxes);
+  return Math.max(0.09 * ph, head, ...inkRegions(img, pw, ph, boxes, 0.2 * ph).filter((r) => rule(r) && r.y0 < Math.max(0.13 * ph, head + 12)).map((r) => r.y1 + 3));
+}
+function oneArea(pno, img, pw, ph, boxes, { top, mask = [], only = null }) {
+  const rule = (r) => W(r) > 0.4 * pw && H(r) < 8, all = inkRegions(img, pw, ph, mask.length ? [...boxes, ...mask] : boxes).filter((r) => !(rule(r) && (r.y1 <= top || r.y0 > 0.9 * ph)) && !(W(r) > 0.85 * pw && H(r) < 6));
+  const caps = captions(boxes).filter((c) => !only || only(c));
   const regions = all.filter((r) => W(r) >= 50 && H(r) >= 40 && W(r) * H(r) < 0.92 * pw * ph);
   // 3.40: books that number their pictures and don't say «Figure» (book 58: "1.25 Elements, minerals, and rocks" in the middle under each one)
   if (regions.length) {
@@ -181,7 +208,8 @@ export function pageFigures(pno, img, pw, ph, boxes, opts = {}) {
     for (const o of figs) {
       if (o === f || o.cap || o.merged) continue;
       const ov = Math.min(o.rect.y1, f.rect.y1) - Math.max(o.rect.y0, f.rect.y0);
-      if (ov > 0.5 * H(o.rect) && o.rect.y1 <= f.cap.rect.y0 + 6) { f.rect = union(f.rect, o.rect); o.merged = true; }
+      const over = f.cap.rect.x0 < o.rect.x1 - 10 && f.cap.rect.x1 > o.rect.x0 + 10;   // 3.41: a small part (b) beside a big part (a), over one caption (book 66: 8.8)
+      if ((ov > 0.5 * H(o.rect) || over && ov > 0.5 * H(f.rect)) && o.rect.y1 <= f.cap.rect.y0 + 6) { f.rect = union(f.rect, o.rect); o.merged = true; }
     }
   }
   // 3.39: a row of small boxes and arrows is one figure: what stands right beside the drawing, over the same caption, comes along (book 66: 7.10 kept one box of three)
@@ -196,13 +224,28 @@ export function pageFigures(pno, img, pw, ph, boxes, opts = {}) {
       }
     }
   }
+  // 3.41: a drawing in two or three pieces one over the other, with one caption under the last (book 41: 10A.7, 18E.2; book 66: 8.8 kept only its part b)
+  const texts = (r) => boxes.filter((b) => b.text.length > 45 && inter(b, r)).length, wordy = (r) => boxes.filter((b) => inter(b, r)).reduce((n, b) => n + b.text.split(/\s+/).length, 0) > 60;
+  for (const f of figs) {
+    if (!f.cap || f.whole || f.merged || f.rect.y1 > f.cap.rect.y0 + 6) continue;
+    for (let more = true; more;) {
+      more = false;
+      for (const o of figs) {
+        if (o === f || o.cap || o.merged || o.rect.y0 >= f.rect.y0 || o.reg.lineish > 0.85 || o.reg.inner < 6 || wordy(o.rect)) continue;
+        const gap = f.rect.y0 - o.rect.y1, ov = Math.min(o.rect.x1, f.rect.x1) - Math.max(o.rect.x0, f.rect.x0), r = union(f.rect, o.rect);
+        if (gap > 32 || ov < 0.5 * Math.min(W(o.rect), W(f.rect)) || H(r) > 0.8 * ph) continue;
+        const own = texts(f.rect) + texts(o.rect);
+        if (texts(r) > own || caps.some((c) => c !== f.cap && inter(c.rect, r)) || figs.some((g) => g !== f && g.cap && !g.merged && inter(g.rect, r))) continue;
+        f.rect = r; o.merged = true; more = true;
+      }
+    }
+  }
   const out = [];
-  let k = 0;
   for (const f of figs.filter((f) => !f.merged).sort((a, b) => a.rect.y0 - b.rect.y0 || a.rect.x0 - b.rect.x0)) {
     let r = f.rect;
     const wordsInside = boxes.filter((b) => inter(b, r)).reduce((s, b) => s + b.text.split(/\s+/).length, 0);
     // boxed text, shaded notes and ruled tables are text, not figures
-    if (!f.cap && (wordsInside > 60 || f.reg.lineish > 0.85 || f.reg.inner < 6)) continue;
+    if (!f.cap && (wordsInside > 25 || f.reg.lineish > 0.85 || f.reg.inner < 6)) continue;
     // pull in short labels just outside the drawing (axis names, letters)
     if (!f.whole) for (let t = 0; t < 4; t++) {
       const near = grow(r, 16);
@@ -214,6 +257,9 @@ export function pageFigures(pno, img, pw, ph, boxes, opts = {}) {
       if (!grew) break;
     }
     r = grow(r, 4);
+    // 3.41: loose letters of the caption itself (a subscript stands on a line of its own) don't draw the cut into the caption
+    if (f.cap && f.rect.y1 <= f.cap.rect.y0 + 6 && r.y1 > f.cap.rect.y0 - 1) r.y1 = Math.max(f.rect.y1, f.cap.rect.y0 - 1);
+    else if (f.cap && f.rect.y0 >= f.cap.rect.y1 - 6 && r.y0 < f.cap.rect.y1 + 1) r.y0 = Math.min(f.rect.y0, f.cap.rect.y1 + 1);
     r = { x0: Math.max(0, r.x0), y0: Math.max(0, r.y0), x1: Math.min(pw, r.x1), y1: Math.min(ph, r.y1) };
     // never cut through a line of body text above or below
     for (const b of boxes) {
@@ -222,9 +268,7 @@ export function pageFigures(pno, img, pw, ph, boxes, opts = {}) {
       if (b.y1 > r.y0 && b.y0 < r.y0 && b.y1 - r.y0 < H(r) / 3) r.y0 = b.y1 + 1;
       else if (b.y0 < r.y1 && b.y1 > r.y1 && r.y1 - b.y0 < H(r) / 3) r.y1 = b.y0 - 1;
     }
-    let id, caption;
-    if (f.cap) { id = f.cap.id; caption = f.cap.text; } else { k++; id = `p${pno + 1}-${k}`; caption = ""; }
-    out.push({ id, page: pno + 1, rect: r, y: r.y0, caption });
+    out.push({ id: f.cap ? f.cap.id : "", page: pno + 1, rect: r, y: r.y0, caption: f.cap ? f.cap.text : "", cap: f.cap && f.cap.rect });
   }
   return out;
 }
@@ -232,8 +276,8 @@ export function pageFigures(pno, img, pw, ph, boxes, opts = {}) {
 /** Find every figure on the given pages and cut it out as PNG.
  *  env: { canvas(w, h) -> canvas, png(canvas) -> Promise<Uint8Array>, onPage(i, n) } */
 export async function findFigures(pdf, book, pages, env) {
-  const found = [];
-  let i = 0;
+  let found = [];
+  let i = 0; const guts = bookGutter(book, pages);
   for (const p of pages) {
     const page = await pdf.getPage(p + 1);
     const vp = page.getViewport({ scale: DETECT });
@@ -243,10 +287,13 @@ export async function findFigures(pdf, book, pages, env) {
     await page.render({ canvasContext: ctx, viewport: vp, intent: "print" }).promise;
     const img = ctx.getImageData(0, 0, cv.width, cv.height);
     const [pw, ph] = book.sizes[p];
-    for (const f of pageFigures(p, img, pw, ph, book.boxes[p])) found.push(f);
+    for (const f of pageFigures(p, img, pw, ph, book.boxes[p], { gut: guts && guts[p % 2] })) found.push(f);
     page.cleanup();
     if (env.onPage) await env.onPage(++i, pages.length);
   }
+  // 3.41: a book that numbers its figures: what has no caption is mostly a piece of an equation or of coloured text (book 41 got 3,000 of them), so it stays only where the summary asks for that page's picture
+  const named = found.filter((f) => f.caption).length;
+  if (env.asked && named >= Math.max(10, 0.03 * pages.length)) found = found.filter((f) => f.caption || env.asked.has(f.page));
   // the same drawing in the same place on many pages is decoration (logo, border)
   const key = (f) => [f.rect.x0, f.rect.y0, f.rect.x1, f.rect.y1].map((v) => Math.round(v / 10)).join(",");
   const freq = new Map();

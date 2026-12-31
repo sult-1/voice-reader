@@ -3,14 +3,15 @@
 
 /** Group pdf.js text items into lines: [{text, x0, y0, x1, y1, size}] in
  *  page coordinates with the origin at the top left (PDF points). */
-export function textLines(items, pageHeight) {
+export function textLines(items, pageHeight, view = [0, 0]) {
+  const [vx, vy] = view;                        // 3.41: a page whose visible part doesn't start at 0,0 (books 9, 38, 41 have a cut margin): its text used to sit beside its drawings
   const out = [];
   let cur = null, prev = null;
   for (const it of items) {
     if (!("str" in it)) continue;
     const [, , c, d, e, f] = it.transform;
     const size = Math.hypot(c0(c), c0(d)) || it.height || 10;
-    const x0 = e, x1 = e + (it.width || 0), yb = pageHeight - f;
+    const x0 = e - vx, x1 = x0 + (it.width || 0), yb = pageHeight + vy - f;
     const top = yb - size, bot = yb + size * 0.25;
     const newLine = !cur || (prev && prev.hasEOL) || Math.abs(yb - cur.base) > size * 0.5 || x0 < cur.x1 - size * 2;
     if (newLine) {
@@ -64,7 +65,7 @@ export async function readBook(pdf, onPage, { textOnly = false } = {}) {
     const page = await pdf.getPage(i);
     const vp = page.getViewport({ scale: 1 });
     const tc = await page.getTextContent();
-    const ls = textLines(tc.items, vp.height);
+    const ls = textLines(tc.items, vp.height, page.view);
     texts.push(ls.map((l) => l.text).join("\n"));
     boxes.push(textOnly ? [] : ls);   // the queue's suggestion needs the words only, not where each line sits
     sizes.push([vp.width, vp.height]);

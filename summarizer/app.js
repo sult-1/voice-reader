@@ -11,21 +11,21 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231f";
-import { marked } from "./vendor/marked.esm.js?v=20261231f";
-import * as core from "./core.js?v=20261231f";
-import { readBook } from "./pdftext.js?v=20261231f";
-import { findFigures } from "./figures.js?v=20261231f";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231f";
-import { svgToPng } from "./mathsvg.js?v=20261231f";
-import * as tts from "./tts.js?v=20261231f";
-import * as web from "./drivesend.js?v=20261231f";
-import * as rev from "./review.js?v=20261231f";
-import { paintChain } from "./chain.js?v=20261231f";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231f";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231g";
+import { marked } from "./vendor/marked.esm.js?v=20261231g";
+import * as core from "./core.js?v=20261231g";
+import { readBook } from "./pdftext.js?v=20261231g";
+import { findFigures } from "./figures.js?v=20261231g";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231g";
+import { svgToPng } from "./mathsvg.js?v=20261231g";
+import * as tts from "./tts.js?v=20261231g";
+import * as web from "./drivesend.js?v=20261231g";
+import * as rev from "./review.js?v=20261231g";
+import { paintChain } from "./chain.js?v=20261231g";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231g";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231f";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231g";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -810,7 +810,8 @@ async function build(stem, anyway) {
   if (FAKE === "build" && !window.__built) { window.__built = 1; throw new Error("خطأ مقصود في البناء"); }
   const pages = new Set();
   for (const p of parts) if (p.clean) for (let q = p.start; q <= p.end; q++) if (!w.skip[q]) pages.add(q);
-  const figures = await findFigures(pdf, book, [...pages].sort((a, b) => a - b), {
+  const asked = new Set([...text.matchAll(/\[\s*(?:FIGURE|FIG\.?)\s*[:#]?\s*p(?:age|\.)?\s*(\d+)/gi)].map((m) => +m[1]));
+  const figures = await findFigures(pdf, book, [...pages].sort((a, b) => a - b), { asked,
     canvas: (a, b) => el("canvas", { width: a, height: b }), png: pngOf,
     onPage: (i, n) => setLive(stem, `أبني الـPDF: أدوّر على صور الكتاب (${i} من ${n} صفحة)`, 0.4 + 0.25 * i / n),
     onCut: (i, n) => setLive(stem, `أبني الـPDF: أقص صور الكتاب (${i} من ${n})`, 0.65 + 0.15 * i / n),
