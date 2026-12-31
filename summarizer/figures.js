@@ -93,7 +93,7 @@ function captions(boxes) {
     if (boxes.some((p) => p !== l && p.text.length > 30 && Math.abs(p.size - l.size) < 0.3 && l.y0 - p.y1 < 0.3 * l.size && l.y0 - p.y0 > 0.6 * l.size && l.y0 - p.y0 < 1.6 * l.size && p.x0 < l.x1 && p.x1 > l.x0 && Math.abs(p.x0 - l.x0) < 4 * l.size && !CAPTION.test(p.text) && W(p) > 0.8 * W(l))) return;
     const own = /^\s*[\]:.|—–-]|^\s+[A-Z(“"]/.test(l.text.slice(m[0].length)) || !l.text.slice(m[0].length).trim();
     let rect = { x0: l.x0, y0: l.y0, x1: l.x1, y1: l.y1 }, text = l.text;
-    for (let j = i + 1; j < Math.min(boxes.length, i + (W(l) < 200 ? 16 : 5)); j++) {
+    for (let j = i + 1; j < Math.min(boxes.length, i + (W(l) < 200 ? 45 : 5)); j++) {
       const n = boxes[j];
       if (n.y0 - rect.y1 > n.size * 0.5 || n.y0 < rect.y0 || CAPTION.test(n.text) || Math.abs(n.size - l.size) > 0.6) break;
       rect = union(rect, n); text += " " + n.text;
@@ -165,7 +165,12 @@ export function pageFigures(pno, img, pw, ph, boxes, { gut = null } = {}) {
   for (const side of [0, 1]) out.push(...oneArea(pno, img, pw, ph, boxes.filter((b) => !wide(b) && ((b.x0 + b.x1) / 2 < mid ? 0 : 1) === side), { top, mask: [side ? { x0: 0, y0: 0, x1: mid, y1: ph } : { x0: mid, y0: 0, x1: pw, y1: ph }, ...done] }));
   return numbered(pno, out);
 }
-const numbered = (pno, figs) => { let k = 0; return figs.sort((a, b) => a.y - b.y || a.rect.x0 - b.rect.x0).map(({ cap, ...f }) => (f.caption ? f : { ...f, id: `p${pno + 1}-${++k}` })); };
+const numbered = (pno, figs) => { let k = 0;
+  // 3.44: pieces without a caption that lie over each other are one drawing
+  for (let i = 0; i < figs.length; i++) for (let j = 0; j < figs.length; j++) if (i !== j && !figs[i].caption && !figs[j].caption && inter(figs[i].rect, figs[j].rect)) { figs[i] = { ...figs[i], rect: union(figs[i].rect, figs[j].rect) }; figs[i].y = figs[i].rect.y0; figs.splice(j, 1); i = -1; break; }
+  const cover = (o, f) => Math.max(0, Math.min(o.x1, f.x1) - Math.max(o.x0, f.x0)) * Math.max(0, Math.min(o.y1, f.y1) - Math.max(o.y0, f.y0)) / (W(o) * H(o));
+  figs = figs.filter((o) => o.caption || !figs.some((f) => f.caption && cover(o.rect, f.rect) > 0.6));   // already shown inside a figure that has a caption
+  return figs.sort((a, b) => a.y - b.y || a.rect.x0 - b.rect.x0).map(({ cap, ...f }) => (f.caption ? f : { ...f, id: `p${pno + 1}-${++k}` })); };
 /** Where the running head ends: it and the rule under it belong to no figure. */
 function headEnd(img, pw, ph, boxes) {
   const rule = (r) => W(r) > 0.4 * pw && H(r) < 8, first = boxes.reduce((a, b) => (!a || b.y0 < a.y0 ? b : a), null);
@@ -268,6 +273,8 @@ function oneArea(pno, img, pw, ph, boxes, { top, mask = [], only = null }) {
       if (b.y1 > r.y0 && b.y0 < r.y0 && b.y1 - r.y0 < H(r) / 3) r.y0 = b.y1 + 1;
       else if (b.y0 < r.y1 && b.y1 > r.y1 && r.y1 - b.y0 < H(r) / 3) r.y1 = b.y0 - 1;
     }
+    // 3.44: explanations that stand inside the drawing come along whole, not cut down the middle (book 38: 16.24)
+    if (f.cap) for (const b of boxes) { if (contains(f.cap.rect, b) || contains(r, b) || !inter(b, r) || (b.y0 + b.y1) / 2 < r.y0 || (b.y0 + b.y1) / 2 > r.y1) continue; const ins = Math.min(b.x1, r.x1) - Math.max(b.x0, r.x0); if (ins > 0.4 * W(b)) { r.x0 = Math.min(r.x0, b.x0 - 1); r.x1 = Math.max(r.x1, b.x1 + 1); } }
     out.push({ id: f.cap ? f.cap.id : "", page: pno + 1, rect: r, y: r.y0, caption: f.cap ? f.cap.text : "", cap: f.cap && f.cap.rect });
   }
   return out;
@@ -293,7 +300,11 @@ export async function findFigures(pdf, book, pages, env) {
   }
   // 3.41: a book that numbers its figures: what has no caption is mostly a piece of an equation or of coloured text (book 41 got 3,000 of them), so it stays only where the summary asks for that page's picture
   const named = found.filter((f) => f.caption).length;
-  if (env.asked && named >= Math.max(10, 0.03 * pages.length)) found = found.filter((f) => f.caption || env.asked.has(f.page));
+  if (env.asked && named >= Math.max(10, 0.03 * pages.length)) {
+    // 3.44: a real drawing without a number of its own stays too: big, and no running text in it (book 38: the second half of 5.17)
+    const real = (f) => { const [w, h] = book.sizes[f.page - 1]; return W(f.rect) * H(f.rect) > 0.03 * w * h && H(f.rect) > 60 && !book.boxes[f.page - 1].some((b) => b.text.length > 45 && inter(b, f.rect)); };
+    found = found.filter((f) => f.caption || env.asked.has(f.page) || real(f));
+  }
   // the same drawing in the same place on many pages is decoration (logo, border)
   const key = (f) => [f.rect.x0, f.rect.y0, f.rect.x1, f.rect.y1].map((v) => Math.round(v / 10)).join(",");
   const freq = new Map();
