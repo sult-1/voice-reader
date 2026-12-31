@@ -369,6 +369,19 @@ export async function rescue(needs, found, book, env) {
   const caps = (p) => captions(book.boxes[p]).map((c) => c.rect), over = (a, b) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 0;
   /** all pieces that belong with the first one: next to it, no caption or running text between */
   const chain = (p, list, first, cs) => { let r = first; const rest = [...list, ...(list.small || [])].filter((x) => x !== first); for (let more = true; more;) { more = false; for (const x of rest) { const u = union(r, x); if (contains(r, x) || Math.max(r.y0 - x.y1, x.y0 - r.y1) > 30 || Math.max(r.x0 - x.x1, x.x0 - r.x1) > 60 || cs.some((c) => inter(c, u)) || book.boxes[p].some((b) => b.text.length > 60 && inter(b, u) && !inter(b, r) && !inter(b, x))) continue; r = u; more = true; } } return r; };
+  /** What stands right over (or under) a caption, up to the running text, whatever it is made of: thin drawings, tables in letters. null = an empty place. */
+  const LICENCE = /©|licen[cs]e|creative\s*commons|rights reserved|fair use|copyright|courtesy of|ocw\.mit/i;
+  const strip = async (p, c, up, cs) => {
+    const img = await look(p), [pw, ph] = book.sizes[p], B = book.boxes[p].filter((b) => !inter(b, c)), wide = { x0: Math.min(c.x0, 0.3 * pw), x1: Math.max(c.x1, 0.7 * pw) };
+    let lim = up ? 0 : ph; for (const b of B) { const cap = cs.some((o) => inter(o, b)); if (!(b.text.length > 60 || cap) || !over(b, wide)) continue; if (up ? b.y1 <= c.y0 + 3 && b.y1 > lim : b.y0 >= c.y1 - 3 && b.y0 < lim) lim = up ? b.y1 : b.y0; }
+    const y0 = up ? lim : c.y1, y1 = up ? c.y0 : lim; if (y1 - y0 < 14) return null;
+    const ok = (x) => x.y0 >= y0 - 3 && x.y1 <= y1 + 3 && x.y1 > 0.06 * ph && x.y0 < 0.94 * ph && x.x1 > 0.05 * pw && x.x0 < 0.95 * pw;
+    const ink = inkRegions(img, pw, ph, book.boxes[p]).filter((x) => ok(x) && W(x) >= 12 && H(x) >= 8), txt = B.filter((b) => ok(b) && !LICENCE.test(b.text));
+    // from the caption outward, as long as the pieces follow one another
+    const L = [...ink.map((x) => ({ x, i: 1 })), ...txt.map((x) => ({ x, i: 0 }))].sort((a, b) => up ? b.x.y1 - a.x.y1 : a.x.y0 - b.x.y0); let rect = null, e = up ? c.y0 : c.y1, n = 0, k = 0;
+    for (const { x, i } of L) { if ((up ? e - x.y1 : x.y0 - e) > (rect ? 30 : 60)) break; const u = { x0: x.x0, y0: x.y0, x1: x.x1, y1: x.y1 }; rect = rect ? union(rect, u) : u; e = up ? Math.min(e, x.y0) : Math.max(e, x.y1); if (i) k++; else n++; }
+    return rect && (k || n >= 4) && H(rect) >= 12 && W(rect) >= 40 ? rect : null;
+  };
   for (const n of needs) {
     if (n.page) {
       if (all().some((f) => f.page === n.page || f.forPage === n.page)) { n.state = "ok"; continue; }
@@ -384,15 +397,16 @@ export async function rescue(needs, found, book, env) {
       const { p, rect: c } = s, [, ph] = book.sizes[p], cs = caps(p).filter((x) => !inter(x, c)), l = await pics(p), put = (q, r, how) => { best = { s, p: q, r: labels(q, r, q === p ? c : null), how }; };
       if (l.some((x) => !cs.some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 70))) ink = true;
       const up = l.filter((x) => x.y1 <= c.y0 + 8 && over(x, c) && !cs.some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y1 <= c.y0 + 4)).sort((a, b) => b.y1 - a.y1)[0]; if (up) { put(p, chain(p, l, up, cs), "again"); break; }
+      const sUp = await strip(p, c, true, cs); if (sUp) { put(p, sUp, "again"); break; }
       const nothingOver = !book.boxes[p].some((b) => b.text.length > 45 && b.y1 < c.y0 - 2 && b.y0 > 0.09 * ph);
       if (nothingOver) { const q = p - 1, lp = await pics(q), cq = q >= 0 ? caps(q) : []; const last = lp.filter((x) => !cq.some((o) => over(o, x) && o.y0 >= x.y1 - 6)).sort((a, b) => b.y1 - a.y1)[0]; if (last) { put(q, chain(q, lp, last, cq), "again"); break; } }
       const beside = l.filter((x) => x.y0 < c.y1 && x.y1 > c.y0 && !over(x, c)).sort((a, b) => W(b) * H(b) - W(a) * H(a))[0]; if (beside) { put(p, chain(p, l, beside, cs), "again"); break; }
       const down = l.filter((x) => x.y0 >= c.y1 - 8 && over(x, c) && !cs.some((o) => over(o, x) && (o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 70 || o.y0 >= c.y1 - 4 && o.y1 <= x.y0 + 6))).sort((a, b) => a.y0 - b.y0)[0]; if (down) { put(p, chain(p, l, down, cs), "again"); break; }
       if (c.y1 > 0.75 * ph && p + 1 < book.boxes.length) { const q = p + 1, ln = await pics(q), cq = caps(q), first = ln.filter((x) => x.y0 < 0.4 * book.sizes[q][1] && !cq.some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 70)).sort((a, b) => a.y0 - b.y0)[0]; if (first) { put(q, chain(q, ln, first, cq), "again"); break; } }
       // a table or listing set in letters: many short lines right over or under the caption
-      const near = (up) => { let n = 0, e = up ? c.y0 : c.y1; for (const b of [...book.boxes[p]].filter((b) => !inter(b, c)).sort((x, y) => up ? y.y1 - x.y1 : x.y0 - y.y0)) { if (up ? b.y1 > c.y0 + 3 : b.y0 < c.y1 - 3) continue; if ((up ? e - b.y1 : b.y0 - e) > 22 || b.text.length > 60 || head.test(b.text)) break; n++; e = up ? Math.min(e, b.y0) : Math.max(e, b.y1); } return n; };
+      const sDown = await strip(p, c, false, cs); if (sDown) { put(p, sDown, "again"); break; }
       const free = l.some((x) => !cs.some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 70));   // a picture no other caption claims
-      if (free || near(true) >= 6 || near(false) >= 6) { best = { s, p, r: wholePage(p), how: "page" }; break; }
+      if (free) { best = { s, p, r: wholePage(p), how: "page" }; break; }
     }
     if (!best) { n.state = ink ? "missing" : "gone"; n.at = at[0].p + 1; continue; }
     n.state = best.how; n.at = best.p + 1;
