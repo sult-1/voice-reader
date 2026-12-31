@@ -122,5 +122,7 @@ export function broken(was, now, k) {
   if (head(was) && !head(now)) return "طاح سطر بدايته";
   if (tail(was) && !tail(now)) return "طاح سطر نهايته";
   if (len(now) < 0.8 * len(was)) return "قصر أكثر من اللازم";
+  if ((now.match(/\[FIGURE/gi) || []).length < (was.match(/\[FIGURE/gi) || []).length) return "طاحت منه صورة";
+  if (odd(now) !== odd(was)) return "انفتحت فيه معادلة وما تسكرت";
   return len(now) > 1.5 * len(was) + 4000 ? "طال أكثر من اللازم" : null;
 }

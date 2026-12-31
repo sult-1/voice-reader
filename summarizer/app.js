@@ -11,21 +11,21 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231d";
-import { marked } from "./vendor/marked.esm.js?v=20261231d";
-import * as core from "./core.js?v=20261231d";
-import { readBook } from "./pdftext.js?v=20261231d";
-import { findFigures } from "./figures.js?v=20261231d";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231d";
-import { svgToPng } from "./mathsvg.js?v=20261231d";
-import * as tts from "./tts.js?v=20261231d";
-import * as web from "./drivesend.js?v=20261231d";
-import * as rev from "./review.js?v=20261231d";
-import { paintChain } from "./chain.js?v=20261231d";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231d";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231e";
+import { marked } from "./vendor/marked.esm.js?v=20261231e";
+import * as core from "./core.js?v=20261231e";
+import { readBook } from "./pdftext.js?v=20261231e";
+import { findFigures } from "./figures.js?v=20261231e";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231e";
+import { svgToPng } from "./mathsvg.js?v=20261231e";
+import * as tts from "./tts.js?v=20261231e";
+import * as web from "./drivesend.js?v=20261231e";
+import * as rev from "./review.js?v=20261231e";
+import { paintChain } from "./chain.js?v=20261231e";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231e";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231d";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231e";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -418,7 +418,7 @@ async function openSummary(stem) {
 }
 async function retry(stem) {
   const held = (await loadState(stem) || {}).failedAt === "hold";
-  await update(stem, (s) => { s.status = s.failedAt === "audio" ? "built" : ["build", "hold"].includes(s.failedAt) || (s.failedAt === "gemini" && Object.keys(s.got || {}).length) ? "replies" : "planned"; Object.assign(s, { note: "", gem: null, missTry: 0, mathTry: 0, checkTry: 0, notBefore: 0 }); if (s.check && !s.check.done) for (const c of Object.values(s.check.parts)) if (!c.ok) Object.assign(c, { round: 0, left: [], done: [], settled: 0 }); s.toBuild = 0; });
+  await update(stem, (s) => { s.status = s.failedAt === "audio" ? "built" : ["build", "hold"].includes(s.failedAt) || (s.failedAt === "gemini" && Object.keys(s.got || {}).length) ? "replies" : "planned"; Object.assign(s, { note: "", gem: null, missTry: 0, mathTry: 0, checkTry: 0, notBefore: 0, runs: 0, lost: 0 }); if (s.check && !s.check.done) for (const c of Object.values(s.check.parts)) if (!c.ok) Object.assign(c, { round: 0, left: [], done: [], settled: 0 }); s.toBuild = 0; });
   const a = await kv("audio").catch(() => null);
   if (!held && a && a.stem === stem) await dropAudio();   // 3.34: only this book's own half-made audio (it used to wipe whatever book was being read)
   poke(); paintSoon();
@@ -618,7 +618,7 @@ document.addEventListener("bsum:freezes", (e) => {
 // here every minute gets a letter, kept for 24 hours: w working, l waiting for Gemini's limit, n nothing to do, s stuck, p paused by him, x page closed.
 let nowS = null, paceLog = null, workFrom = 0;
 document.addEventListener("bsum:now", (e) => { try { nowS = JSON.parse(e.detail); } catch (err) { return; } paintPace().catch(() => {}); });
-const paceState = (work) => { const last = Math.max(workFrom, ...nowS.win.map((w) => w.last)); return gemPaused ? "p" : nowS.limit ? "l" : !work ? "n" : Date.now() - last > 15 * 60000 ? "s" : "w"; };
+const paceState = (work) => { const last = Math.max(workFrom, ...nowS.win.map((w) => w.last)); return gemPaused ? "p" : nowS.limit ? "l" : !work && !nowS.jobs ? "n" : Date.now() - last > 15 * 60000 ? "s" : "w"; };
 let paceWork = false;
 async function paceMinute() {
   if (!root || TEST || !factoryOn || !lanes || !nowS) return;
@@ -637,7 +637,7 @@ async function paintPace() {
   const w = nowS.win, up = w.filter((x) => x.on), hour = w.reduce((a, x) => a + x.hour, 0), wrote = w.reduce((a, x) => a + x.w, 0), day = w.reduce((a, x) => a + x.day, 0);
   const s = paceLog ? paceLog.s : "", now = s.slice(-1) || (nowS.jobs ? "w" : "n"), hid = up.filter((x) => x.hid).map((x) => x.n), n = (c) => s.split(c).length - 1, last = Math.max(0, ...w.map((x) => x.last));
   const top = now === "p" ? ["موقف مؤقتاً منك.", "bad"] : nowS.limit ? [`خلص حد جيميناي، ويكمّل لحاله الساعة ${new Date(nowS.limit).toLocaleTimeString("ar", { hour: "numeric", minute: "2-digit" })}. هذا من جيميناي، مو من كروم.`, "muted"]
-    : now === "n" ? ["ما فيه شغل لجيميناي الحين، كل اللي عندك خلصه.", "ok"] : now === "s" ? [`فيه شغل بس ما وصل ولا رد من ${span(Math.round((Date.now() - last) / 60000))}. شف نوافذ جيميناي.`, "bad"]
+    : now === "n" && !nowS.jobs ? ["ما فيه شغل لجيميناي الحين، كل اللي عندك خلصه.", "ok"] : now === "s" ? [`فيه شغل بس ما وصل ولا رد من ${span(Math.round((Date.now() - last) / 60000))}. شف نوافذ جيميناي.`, "bad"]
     : hid.length ? [`شغال، بس نافذة ${hid.join(" و")} مغطاة أو مصغّرة وتبطّئ: خلّ حافتها ظاهرة.`, "bad"]
     : nowS.rest || up.length < 4 ? [`شغال، بس على ${up.length} من 4 نوافذ.`, "bad"] : ["الأداء كويس ✓ النوافذ الأربع كلها شغالة.", "ok"];
   const lines = [[top[0], top[1]],
@@ -704,14 +704,16 @@ async function onProgress(p) {
 const lostOnce = new Set();
 document.addEventListener("bsum:known", async (e) => {
   let ids; try { ids = new Set(JSON.parse(e.detail)); } catch (x) { return; }
-  if (!root || TEST || !lanes) return;
+  if (!root || TEST && FAKE !== "lost" || !lanes) return;
   for (const b of await queue().catch(() => [])) {
     const s = b.s; if (!s || s.status !== "gemini") continue;
     const id = s.run ? s.run.id : s.job, since = s.run ? s.run.t : (s.gem || {}).t || 0;
-    if (!id || ids.has(id) || Date.now() - since < 3 * 60000) { lostOnce.delete(id); continue; }
+    if (!id || ids.has(id) || Date.now() - since < (FAKE ? 0 : 3 * 60000)) { lostOnce.delete(id); continue; }
     if (!lostOnce.has(id)) { lostOnce.add(id); continue; }
-    lostOnce.delete(id); await cause(b.stem, "طلبه ضاع قبل يوصل جيميناي", "أرسله من جديد");
-    await update(b.stem, (x) => { if (x.status !== "gemini" || (x.run ? x.run.id : x.job) !== id) return false; Object.assign(x, { status: "replies", run: null, toBuild: 0, notBefore: 0 }); });
+    lostOnce.delete(id);
+    if ((s.lost || 0) >= 5) { await hold(b.stem, "طلبه يضيع", "طلبه ضاع 5 مرات قبل يوصل جيميناي"); continue; }   // 3.39
+    await cause(b.stem, "طلبه ضاع قبل يوصل جيميناي", "أرسله من جديد");
+    await update(b.stem, (x) => { if (x.status !== "gemini" || (x.run ? x.run.id : x.job) !== id) return false; Object.assign(x, { status: "replies", run: null, toBuild: 0, notBefore: 0, lost: (x.lost || 0) + 1 }); });
     poke(); paintSoon();
   }
 });
@@ -803,6 +805,9 @@ async function build(stem, anyway) {
   const parts = s.plan.map((pl) => byIndex.get(pl.index) || { index: pl.index, start: pl.start, end: pl.end, clean: "" });
   for (const p of found) if (!s.plan.some((pl) => pl.index === p.index)) parts.push(p);
   parts.sort((a, b) => a.index - b.index);
+  const lack = parts.filter((p) => !p.clean).map((p) => p.index);
+  if (lack.length && !anyway) throw new Error("ما بنيته، ناقصه الجزء " + lack.join(" و"));   // 3.39: never a PDF with a hole in it
+  if (FAKE === "build" && !window.__built) { window.__built = 1; throw new Error("خطأ مقصود في البناء"); }
   const pages = new Set();
   for (const p of parts) if (p.clean) for (let q = p.start; q <= p.end; q++) if (!w.skip[q]) pages.add(q);
   const figures = await findFigures(pdf, book, [...pages].sort((a, b) => a - b), {
@@ -825,8 +830,11 @@ async function build(stem, anyway) {
     setLive(stem, null);
     return named(report.mathFailed, parts);
   }
+  // 3.39: a new PDF that lost much of what the last one had does not take its place
+  const was = s.report; if (!anyway && was && was.figures && report.placed.length < 0.7 * was.placed && was.placed > 5) throw new Error(`الملخص الجديد فيه ${report.placed.length} صورة والقديم ${was.placed}، فخليت القديم`);
   const name = stem + core.SHORT_SUFFIX + ".pdf";
   await write(await sub(root, FINAL), name, bytes);
+  if (report.unknown.length) await cause(stem, "صور ما لقيتها في الكتاب", `${report.unknown.length} من ${report.unknown.length + report.placed.length}: ${report.unknown.slice(0, 12).join("، ")}`);
   if (draft) { await write(dir, REPLIES, draft); await dir.removeEntry(DRAFT).catch(() => {}); }   // the corrected replies take the old ones' place only now
   await driveForce(name);
   syncDrive();
@@ -860,7 +868,9 @@ const joinParts = (o) => Object.keys(o).map(Number).sort((a, b) => a - b).map((k
 const repliesOf = async (dir) => splitByPart(await readText(dir, DRAFT) || await readText(dir, REPLIES) || "");
 async function cause(stem, at, why) { const l = ((await kv("causes").catch(() => null)) || []).slice(-199); l.push({ t: Date.now(), stem, at, why: String(why).slice(0, 400) }); await kv("causes", l); }
 
+const RUNS = 18;   // 3.39 (his word, Dec 31: 66 must not happen again, nor anything like it): repairs of one book in all, whatever they are for. A book that needs no more than its checks uses 2 to 6
 async function startRun(stem, kind, ks, extra) {
+  { const x = await loadState(stem); if ((x.runs || 0) >= RUNS) return hold(stem, "تكرار", `رجع لجيميناي ${RUNS} مرة وما ثبت. وقفته هو بس، وأجزاؤه محفوظة`); }
   const s = await loadState(stem), dir = await workDir(stem), got = await repliesOf(dir), texts = [];
   for (const f of s.files) texts.push(await readText(dir, f) || "");
   const pls = ks.map((k) => s.plan.find((p) => p.index === k)).filter(Boolean), id = "run-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -873,7 +883,7 @@ async function startRun(stem, kind, ks, extra) {
     files = rev.fileFor(stem, texts, pls.map((p) => ({ ...p, add: kind === "math" ? "" : rev.summaryBlock(got[p.index]) })));
   }
   if (!files[0].text.trim()) throw new Error("ملفات نص الكتاب مو موجودة في «" + WORK + "»");
-  await update(stem, (x) => { Object.assign(x, { status: "gemini", note: "", toBuild: 0, run: { id, kind, map: pls.map((p) => p.index), n: 0, eqs: extra || null, t: Date.now() }, gem: { state: "queued", t: Date.now() } }); });
+  await update(stem, (x) => { Object.assign(x, { status: "gemini", note: "", toBuild: 0, runs: (x.runs || 0) + 1, run: { id, kind, map: pls.map((p) => p.index), n: 0, eqs: extra || null, t: Date.now() }, gem: { state: "queued", t: Date.now() } }); });
   if (FAKE) return void setTimeout(() => fakeAnswer(stem, id, kind, pls, msgs).catch(console.error), 50);
   // a new book's own check goes before other work in Gemini; an old summary's check waits its turn, but for the two he hears next
   fire("bsum:send", { id, stem, parts: msgs, files, created: Date.now(), auto: true, front: !s.audit || numOf(stem) <= AUDIT_FIRST, kind: kind === "check" ? "check" : "write" });
@@ -911,9 +921,9 @@ async function endRun(p, run) {
       let text = got[k] || "", bad = 0;
       for (const e of r.errors) {
         // two looks that undo each other don't settle anything: that one is left for him
-        const back = (c.done || []).some((d) => d.was === e.now && d.now === e.was), next = back ? null : rev.mend(text, e);
+        const back = (c.done || []).some((d) => d.was === e.now && d.now === e.was), fixed = back ? null : rev.mend(text, e), harm = fixed != null ? rev.broken(text, fixed, k) : null, next = harm ? null : fixed;   // 3.39: a correction that would take a figure, a marker or half the part with it does not go in
         if (next == null) { bad++; c.left.push(`صفحة ${e.p}: ${e.why}`); } else { text = next; c.fixed++; (c.done = c.done || []).push({ was: e.was, now: e.now }); touched = true; }
-        log.push(`الجزء ${k}، صفحة ${e.p}، مرة ${c.round}${next == null ? (back ? " (رجع عن تصحيح قبله)" : " (ما قدرت أحطه)") : ""}\nكان: ${e.was}\nصار: ${e.now}\nالسبب: ${e.why}\n`);
+        log.push(`الجزء ${k}، صفحة ${e.p}، مرة ${c.round}${next == null ? (back ? " (رجع عن تصحيح قبله)" : harm ? ` (ما حطيته، ${harm})` : " (ما قدرت أحطه)") : ""}\nكان: ${e.was}\nصار: ${e.now}\nالسبب: ${e.why}\n`);
       }
       c.found += r.errors.length; c.last = r.errors.length; c.bad = bad; got[k] = text;
     } else if (run.kind === "settle") {
@@ -937,11 +947,12 @@ async function endRun(p, run) {
     const why = before[k] && got[k] !== before[k] && rev.broken(before[k], got[k], k); if (!why) continue;
     got[k] = before[k]; log.push(`الجزء ${k}: رجّعته مثل ما كان، لأن التصحيح خربه (${why})\n`); await cause(stem, "تصحيح خرب جزء، رجّعته", `الجزء ${k}: ${why}`);
   }
+  if (FAKE === "lose" && !window.__lost) { window.__lost = 1; delete got[2]; touched = true; }
   if (touched) await write(dir, DRAFT, joinParts(got));
   if (log.length) await write(dir, REVIEW, ((await readText(dir, REVIEW)) || "") + log.join("\n") + "\n");
   if (run.kind === "check") s.check.ms = (s.check.ms || 0) + Date.now() - run.t;
   if (say1) s.gemWhy = say1;
-  Object.assign(s, { status: "replies", run: null, got: Object.fromEntries(Object.keys(got).map((k) => [k, { words: core.countWords(got[k]) }])), notBefore: say1 ? Date.now() + 5 * 60000 : 0 });
+  Object.assign(s, { status: "replies", run: null, lost: 0, got: Object.fromEntries(Object.keys(got).map((k) => [k, { words: core.countWords(got[k]) }])), notBefore: say1 ? Date.now() + 5 * 60000 : 0 });
   await saveState(s); fire("bsum:forget", run.id);
 }
 const drawsMath = async (tex) => { try { const n = window.MathJax.tex2svg(tex, { display: true }); return !!n.querySelector("svg") && !n.querySelector(BAD_MATH); } catch (e) { return false; } };
@@ -956,7 +967,16 @@ async function hold(stem, at, why) {
 async function finishReplies(stem) {
   const s = await loadState(stem), dir = await workDir(stem), ready = () => update(stem, (x) => { x.toBuild = Date.now(); });
   if (s.mode === "audio" || s.force || s.noCheck) return void await ready();
-  const got = await repliesOf(dir), missing = s.plan.map((p) => p.index).filter((k) => !got[k] || !got[k].trim());
+  const got = await repliesOf(dir); let missing = s.plan.map((p) => p.index).filter((k) => !got[k] || !got[k].trim());
+  if (missing.length && await exists(dir, DRAFT)) {   // 3.39: a part lost from the corrected copy comes back from the first one, and is only checked again. Nothing is written twice
+    const first = splitByPart(await readText(dir, REPLIES) || ""), back = missing.filter((k) => first[k] && first[k].trim());
+    if (back.length) {
+      for (const k of back) got[k] = first[k];
+      await write(dir, DRAFT, joinParts(got)); await cause(stem, "جزء طاح، رجّعته من نسخته الأولى", back.join("، "));
+      await update(stem, (x) => { if (x.check) { for (const k of back) delete x.check.parts[k]; x.check.done = 0; } }); if (s.check) { for (const k of back) delete s.check.parts[k]; s.check.done = 0; }
+      missing = missing.filter((k) => !back.includes(k));
+    }
+  }
   if (missing.length) {
     const n = (s.missTry || 0) + 1, why = `ناقصه ${missing.length === 1 ? "الجزء" : "الأجزاء"} ${missing.join("، ")}` + (s.gemWhy ? ` (${s.gemWhy.slice(0, 120)})` : "");
     if (n > TRIES) return hold(stem, "جزء ناقص", why);
@@ -1044,6 +1064,8 @@ async function paintHeld(books) {
 
 /** 3.25: every checked book on a line of its own (how many mistakes, how many fixed, where its files are), and what was wrong opens under it. */
 const openRev = new Set(); let revSig = "";
+// 3.39 (his ask, Dec 31): the panel folds under a small arrow, and stays the way he left it
+{ const d = $("reviewFold"); d.open = localStorage.getItem("bsum_rev_open") === "1"; d.ontoggle = () => localStorage.setItem("bsum_rev_open", d.open ? "1" : "0"); }
 async function paintReviewed(books, all) {
   const a = await kv("audit").catch(() => null), g = a && (a.then || a), in44 = g ? auditOf(g, books) : [];
   const checked = in44.filter((b) => all[b.stem]), now = books.find((b) => b.s && b.s.audit && ["replies", "gemini"].includes(b.s.status)), rows = Object.entries(all).sort((x, y) => numOf(x[0]) - numOf(y[0]));
@@ -1060,6 +1082,7 @@ async function paintReviewed(books, all) {
   if (now) top.push(`الحين أراجع ${titleNum(now.stem)}.`);
   const sig = JSON.stringify([top, lines]); if (sig === revSig) return; revSig = sig;
   $("reviewPanel").classList.toggle("hide", !top.length && !lines.length);
+  $("reviewSum").textContent = `راجعت ${lines.length} كتاب` + (now ? `، والحين أراجع ${now.num}` : "") + (in44.length > checked.length ? `، وباقي ${in44.length - checked.length} من القديمة` : "");
   $("reviewed").replaceChildren(...top.map((t) => el("div", { className: "muted", textContent: t })), ...lines.map(([stem, t, min]) => {
     const d = el("details"), pre = el("div", { className: "muted" }); pre.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto"; pre.dir = "auto";
     const fill = async () => { const dir = await workDir(stem, false).catch(() => null); pre.textContent = `أخذت المراجعة ${min} دقيقة.\n\n` + ((dir && (await readText(dir, REVIEW))) || "ما فيه شي تغيّر."); };
@@ -1529,11 +1552,13 @@ document.addEventListener("bsum:reset-req", () => cleanStart(true));   // the Ge
 const fakeSeen = {};
 /** Test answers for a run: the first look finds one error, the next none. */
 async function fakeAnswer(stem, id, kind, pls, msgs) {
+  (window.__runs = window.__runs || []).push(kind + ":" + pls.map((p) => p.index).join(","));
+  if (FAKE === "lost" && kind === "check") return;   // this job never arrives
   const got = {}, all = await repliesOf(await workDir(stem));
   for (const [i, p] of pls.entries()) {
     const n = fakeSeen[stem + kind + p.index] = (fakeSeen[stem + kind + p.index] || 0) + 1, head = `[[PART ${i + 1} | PAGES ${p.start + 1}-${p.end + 1}]]\n`, tail = `\n[[END PART ${i + 1} | CHECKED]]`;
     const line = (all[p.index] || "").split("\n").find((l) => l.length > 60 && !/[$#[]/.test(l)) || "";
-    got[i + 1] = { text: kind === "sum" ? `[[PART ${i + 1} | PAGES ${p.start + 1}-${p.end + 1}]]\n\n# Part again ${p.index}\n\nThe text of a part that was missing and came back when it was asked for again.\n\n[[END PART ${i + 1} | NEXT PAGE ${p.end + 2}]]` : head + (kind === "math" ? "EQ 1: \\frac{a}{b}" : FAKE === "bad" && p.index === 2 ? `ERROR page ${p.start + 1}\nWAS: words that are not in the summary\nNOW: other words\nWHY: test ${n}` : n > 1 || !line ? "OK" : `ERROR page ${p.start + 1}\nWAS: ${line.slice(0, 50)}\nNOW: CORRECTED ${line.slice(0, 50)}\nWHY: test`) + tail };
+    got[i + 1] = { text: kind === "sum" ? `[[PART ${i + 1} | PAGES ${p.start + 1}-${p.end + 1}]]\n\n# Part again ${p.index}\n\nThe text of a part that was missing and came back when it was asked for again.\n\n[[END PART ${i + 1} | NEXT PAGE ${p.end + 2}]]` : head + (kind === "math" ? (FAKE === "nodraw" ? "EQ 1: \\nosuchcommand{" : FAKE === "blank" ? "EQ 1: NONE" : "EQ 1: \\frac{a}{b}") : FAKE === "harm" && p.index === 1 && /\[FIGURE/.test(all[1] || "") ? `ERROR page ${p.start + 1}\nWAS: ${/[^\n]*\n+\[FIGURE[^\]]*\]/.exec(all[1])[0]}\nNOW: a line without its figure\nWHY: seeded` : FAKE === "bad" && p.index === 2 ? `ERROR page ${p.start + 1}\nWAS: words that are not in the summary\nNOW: other words\nWHY: test ${n}` : n > 1 || !line ? "OK" : `ERROR page ${p.start + 1}\nWAS: ${line.slice(0, 50)}\nNOW: CORRECTED ${line.slice(0, 50)}\nWHY: test`) + tail };
   }
   await onProgress({ id, stem, got, state: "done", k: pls.length, n: pls.length, note: "" });
 }
@@ -1565,6 +1590,8 @@ async function fakeRun(stem) {
     await sleep(15000);
   }
   if (FAKE === "miss") delete got[s.plan.length];
+  if (FAKE === "blank") got[1].text = got[1].text.replace(/\$\$[^$]*?(\\tag\{[^}]*\})\s*\$\$/, "$$$$ $1 $$$$");
+  if (FAKE === "nodraw") got[1].text = got[1].text.replace("\\frac{d^2 r}{d\\tau^2}", "\\nosuchcommand{x}");
   if (FAKE === "math") got[1].text = got[1].text.replace("\\frac{d^2 r}{d\\tau^2}", "\\begin{foo}x\\end{foo} \\undefinedmacro{x}");
   await onProgress({ id, stem, got, state: "done", k: s.plan.length, n: s.plan.length, note: "" });
 }

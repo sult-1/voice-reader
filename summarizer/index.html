@@ -45,17 +45,18 @@ ol{margin:6px 0;padding-inline-start:22px}
 .crow .s .y{color:var(--ok)}.crow .s .n{color:var(--acc);font-weight:700}.crow .s .x{color:var(--bad);font-weight:700}
 .crow .w{flex-basis:100%;font-size:13px}
 #chain summary{cursor:pointer;font-weight:600;padding:8px 0}
+.fold>summary{cursor:pointer;min-height:32px;line-height:32px}.fold[open]>summary{margin-bottom:6px}
 .meter{font-size:12px;font-variant-numeric:tabular-nums}
 .meter .spark{letter-spacing:1px;font-family:monospace}
 </style>
 <script>if(!window.crossOriginIsolated&&'serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('../coi.js').then(r=>{if(sessionStorage.getItem('coi'))return;sessionStorage.setItem('coi','1');if(navigator.serviceWorker.controller)location.reload();else navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload())}).catch(()=>{})}</script>
-<script src="vendor/pdf-lib.min.js?v=20261231d"></script>
-<script src="vendor/fontkit.umd.min.js?v=20261231d"></script>
+<script src="vendor/pdf-lib.min.js?v=20261231e"></script>
+<script src="vendor/fontkit.umd.min.js?v=20261231e"></script>
 </head>
 <body>
 <div id="loadFail" class="panel hide" style="background:#fde8e8;color:#7a1010;margin:12px auto;max-width:780px"></div>
 <div class="top">
-  <h1>مصنع الكتب <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 3.38</small></h1>
+  <h1>مصنع الكتب <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 3.39</small></h1>
   <a href="../">← القارئ الصوتي</a>
 </div>
 <div class="wrap">
@@ -64,8 +65,8 @@ ol{margin:6px 0;padding-inline-start:22px}
   <section class="panel bad hide" id="held"></section>
 
   <section class="panel hide" id="reviewPanel">
-    <h2>مراجعة المحتوى مع صفحات الكتاب</h2>
-    <div id="reviewed"></div>
+    <details class="fold" id="reviewFold"><summary><b>مراجعة المحتوى مع صفحات الكتاب</b> <span id="reviewSum" class="muted"></span></summary>
+    <div id="reviewed"></div></details>
   </section>
 
   <section class="panel hide" id="pace">
@@ -162,6 +163,6 @@ addEventListener('error',function(e){window.__bsumFail(e.error||e.message)});
 addEventListener('unhandledrejection',function(e){window.__bsumFail(e.reason)});
 setTimeout(function(){if(!window.__bsumOK)window.__bsumFail('ما اشتغل الكود بعد 20 ثانية')},20000);
 </script>
-<script type="module">import("./app.js?v=20261231d").catch(function(e){window.__bsumFail(e)})</script>
+<script type="module">import("./app.js?v=20261231e").catch(function(e){window.__bsumFail(e)})</script>
 </body>
 </html>
