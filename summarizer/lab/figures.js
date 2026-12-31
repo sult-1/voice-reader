@@ -341,6 +341,26 @@ function spots(n, book) {
   if (out.length && !real(out[0])) while (real(out[out.length - 1])) out.pop();   // a caption anywhere beats a sentence that happens to begin with the number
   const own = out.filter((s) => s.p + 1 >= n.lo && s.p + 1 <= n.hi); return own.length ? own : n.label || !/\./.test(n.id || "") ? [] : out;
 }
+/**
+ * Captions that don't begin their line with the word: "5.45 Double refraction by calcite" (book 58), two on one line
+ * ("6.102 Granite 6.103 Granodiorite"), or a label of the drawing before it ("legs Figure 1–43 Drosophila", book 38).
+ */
+function inLine(n, book) {
+  const id = n.id && n.id.replace(/(\d)[A-Ha-h]$/, "$1"); if (!id || !/\./.test(id)) return [];
+  const num = id.replace(/\./g, "\\s?[.–-]\\s?"), named = new RegExp(`(?:^|[^(\\w]\\s*)(${FWORD}\\s*${num})(?=\\s*[.:|]?\\s+[A-Z(“"])`), bare = new RegExp(`(?:^|\\s)(${num})(?=\\s+[A-Z][a-z’' -])`), said = new RegExp(FWORD + "\\s*" + num + "(?![\\d])"), out = [];
+  for (let p = Math.max(0, n.lo - 1); p < Math.min(book.boxes.length, n.hi); p++) {
+    const B = book.boxes[p], sizes = B.filter((b) => b.text.length > 50).map((b) => b.size).sort((a, b) => a - b), body = sizes[sizes.length >> 1] || 0;
+    for (let i = 0; i < B.length; i++) {
+      const b = B[i]; let m = named.exec(b.text); if (m && /(?:in|see|of|and|from|to|by)\s*$/i.test(b.text.slice(0, m.index + m[0].length - m[1].length))) m = null;
+      if (!m) { m = bare.exec(b.text); if (m && !(b.size < 0.97 * body || [p - 1, p, p + 1].some((q) => (book.boxes[q] || []).some((x) => said.test(x.text))))) m = null; }
+      if (!m) continue;
+      const at = m.index + m[0].length - m[1].length, k = W(b) / Math.max(1, b.text.length), rest = b.text.slice(at + m[1].length), next = /\s\d+\.\d+\s+[A-Z]/.exec(rest);
+      const rect = { x0: b.x0 + at * k, y0: b.y0, x1: next ? b.x0 + (at + m[1].length + next.index) * k : b.x1, y1: b.y1 };
+      out.push({ p, rect, text: "Figure " + b.text.slice(at, next ? at + m[1].length + next.index : undefined).replace(new RegExp("^" + FWORD + "\\s*"), "").trim() });
+    }
+  }
+  return out;
+}
 /** Some books start their figures again in every chapter ("FIGURE 8") and the summary says 2.8: figure 8 inside this part, on a page of chapter 2. */
 function inChapter(n, book) {
   const m = /^([A-Z]?\d*)\.(\d+[a-h]?)$/.exec(n.id || ""); if (!m || !m[1]) return [];
@@ -391,7 +411,7 @@ export async function rescue(needs, found, book, env) {
       l.sort((a, b) => W(b) * H(b) - W(a) * H(a)); const r = labels(p, chain(p, l, l[0], [])); out.push({ id: `p${n.page}-1`, page: n.page, rect: r, y: r.y0, caption: "", again: true }); n.state = "again"; continue;
     }
     const key = n.id || tight(n.label); if (all().some((f) => sameFig(key, f.id))) { n.state = "ok"; continue; }
-    let at = spots(n, book); if (!at.length) at = inChapter(n, book); if (!at.length) { n.state = n.said || n.label ? "none" : "missing"; continue; }
+    let at = spots(n, book); if (!at.length) at = inLine(n, book); if (!at.length) at = inChapter(n, book); if (!at.length) { n.state = n.said || n.label ? "none" : "missing"; continue; }
     let best = null, ink = false; const head = new RegExp("^\\s*" + FWORD + "\\s*\\d");
     for (const s of at.slice(0, 3)) {
       const { p, rect: c } = s, [, ph] = book.sizes[p], cs = caps(p).filter((x) => !inter(x, c)), l = await pics(p), put = (q, r, how) => { best = { s, p: q, r: labels(q, r, q === p ? c : null), how }; };
