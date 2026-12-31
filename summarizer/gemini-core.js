@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.8.6";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
+  const VERSION = "3.8.7";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -188,7 +188,13 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     };
     // Gemini tabs still on a version before 3.6.0 (they don't see the book list): the page asks him to refresh them
     const oldTabs = () => ["a", "b", "c", "d"].filter((x) => { const o = jget("owner_" + x, null); if (!o || Date.now() - o.t >= 75000) return false; const v = String(o.v || "0").split(".").map(Number); return (v[0] || 0) * 1e6 + (v[1] || 0) * 1e3 + (v[2] || 0) < 3006000; }).length;
-    const beat = () => { const t = +GM_getValue("gem_beat", 0); sendEvt("bsum:beat", String(t ? Date.now() - t : 1e12)); sendEvt("bsum:lanes", String(tabsNow())); sendEvt("bsum:oldtabs", String(oldTabs())); sendEvt("bsum:resting", Date.now() - +GM_getValue("resting", 0) < 90000 ? "1" : "0"); sendEvt("bsum:freezes", freezes()); };
+    // 3.8.7: how Gemini is doing now, for the factory's own line: each window, its replies in the last hour and day, and the limit's end
+    const nowState = () => {
+      const t = Date.now(), h = jget("hold", null), win = [];
+      for (const x of ["a", "b", "c", "d"]) { const o = jget("owner_" + x, null), l = jget("pace_" + x, []), on = !!o && t - o.t < 75000, hour = l.filter((r) => r[0] > t - 36e5); win.push({ n: win.length + 1, on, v: on ? o.v : "", hid: on && !!o.h, hour: hour.length, w: hour.filter((r) => r[1] === "w").length, day: l.filter((r) => r[0] > t - 864e5).length, last: l.length ? l[l.length - 1][0] : 0 }); }
+      return { win, limit: h && h.until > t ? h.until : 0, rest: t - +GM_getValue("resting", 0) < 90000, jobs: jget("books", []).length };
+    };
+    const beat = () => { sendEvt("bsum:now", nowState()); const t = +GM_getValue("gem_beat", 0); sendEvt("bsum:beat", String(t ? Date.now() - t : 1e12)); sendEvt("bsum:lanes", String(tabsNow())); sendEvt("bsum:oldtabs", String(oldTabs())); sendEvt("bsum:resting", Date.now() - +GM_getValue("resting", 0) < 90000 ? "1" : "0"); sendEvt("bsum:freezes", freezes()); };
     GM_addValueChangeListener("gem_beat", beat);
     setInterval(beat, 5000);
     // The pulse: a Gemini tab in the background or behind other windows gets its
@@ -273,7 +279,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   const kindOf = (b) => (b.kind ? (b.kind === "check" ? "check" : "write") : /^run-/.test(String(b.id)) ? "check" : "write");
   let SLOT = null, slotAt = 0;
   const isOwner = () => !!SLOT && (ownerOf(SLOT) || {}).tab === TAB;
-  function claim() { if (!SLOT) return; GM_setValue("owner_" + SLOT, JSON.stringify({ tab: TAB, t: Date.now(), lk: lockSince ? 1 : 0, since: lockSince, v: VERSION })); GM_setValue("gem_beat", Date.now()); }
+  function claim() { if (!SLOT) return; GM_setValue("owner_" + SLOT, JSON.stringify({ tab: TAB, t: Date.now(), lk: lockSince ? 1 : 0, since: lockSince, v: VERSION, h: isHidden() ? 1 : 0, st: st && active(st) ? st.state : "" })); GM_setValue("gem_beat", Date.now()); }
   // A check tab (sessionStorage bsum_debug=1) never takes a lane: it only lets the steps be tried by hand.
   const DEBUG = (() => { try { if (/bsum[-_]check/.test(location.href)) sessionStorage.setItem("bsum_debug", "1"); return sessionStorage.getItem("bsum_debug") === "1" || sessionStorage.getItem("bf_tab") === "1"; } catch (e) { return false; } })();
   const sick = () => +(sessionStorage.getItem("bsum_sick") || 0) > Date.now() && isHidden();
@@ -784,7 +790,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (stop) problems.push("جيميناي وقف وقال: «" + said(stop[1]) + "»");
     if (w < part.target * MIN_SHARE) problems.push("قصير: " + w + " من " + part.target + " كلمة");
     if (!stop && !h && w < 300 && (text || "").trim()) problems.push("رد جيميناي: «" + said(text) + "»");
-    return { ok: problems.length === 0, words: w, problems, pct: Math.round(100 * w / Math.max(1, part.target)) };
+    return { ok: problems.length === 0, words: w, problems, pct: part.target > 0 ? Math.round(100 * w / part.target) : null };   // 3.8.7: a check has no length asked for, so no percent (it showed words x 100: 6000%)
   }
 
   // -------------------------------------------------------------- state --
@@ -845,6 +851,8 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   }
   const allText = (s) => { const g = allGot(s.id); return Object.keys(g).map(Number).sort((a, b) => a - b).map((i) => g[i].text.trim()).join("\n\n") + "\n"; };
   // When one tab hits Gemini's limit (or no strong model is left), the other waits too.
+  /** 3.8.7: when each reply came in, by window, for the factory's line «أداء جيميناي» (the last 24 hours). */
+  function paceAdd(kind) { try { const key = "pace_" + SLOT, l = jget(key, []).filter((x) => x[0] > Date.now() - 864e5); l.push([Date.now(), kind]); GM_setValue(key, JSON.stringify(l.slice(-1500))); } catch (e) { /* only a count */ } }
   const hold = () => { try { return JSON.parse(GM_getValue("hold", "null")); } catch (e) { return null; } };
   function setHold(until, why) { const h = hold(); if (!h || h.until < until || h.lane === SLOT) GM_setValue("hold", JSON.stringify({ until, why: String(why || "").slice(0, 120), lane: SLOT })); }
 
@@ -1667,7 +1675,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       const prev = store[h ? h.n : s.k];
       if (!prev || j.words > prev.words || j.ok) store[h ? h.n : s.k] = { text, words: j.words, pct: j.pct, ok: j.ok, redo: !!s.redo };
       const entry = { k: key, redo: !!s.redo, words: j.words, pct: j.pct, problems: j.problems };
-      freezeAfter(s, entry);
+      freezeAfter(s, entry); if (j.ok || !s.redo) paceAdd(part.target > 0 ? "w" : "c");
       s.log.push(entry);
       if (s.fzNote) { note(s.fzNote); s.fzNote = null; }
       s.log = s.log.slice(-30);
@@ -1697,7 +1705,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         const bodies = got.map((g) => g.text.replace(HEAD_LINE, "").replace(TAIL_LINE, "").trim());
         const joined = `[[PART ${part.index} | PAGES ${part.pages[0]}-${part.pages[1]}]]\n${bodies.join("\n\n")}\n${hs[hs.length - 1].tail}`;
         const jw = got.reduce((a, g) => a + g.words, 0);
-        s.got[s.k] = { text: joined, words: jw, pct: Math.round(100 * jw / Math.max(1, part.target)), ok: got.every((g) => g.ok), redo: got.some((g) => g.redo), halves: true };
+        s.got[s.k] = { text: joined, words: jw, pct: part.target > 0 ? Math.round(100 * jw / part.target) : null, ok: got.every((g) => g.ok), redo: got.some((g) => g.redo), halves: true };
         Object.assign(s, { halfK: null, half: 0, halfOf: undefined, halfCap: undefined, halfGot: {} });
       }
       if (s.k >= (s.to || s.parts.length)) {
@@ -1892,7 +1900,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     if (st && st.state === "needtemp") {
       body.appendChild(btn("كمّل بمحادثة عادية هالمرة", () => { claim(); st.tempSkip = true; st.state = "attach"; note("أكمّل بمحادثة عادية لهالأجزاء"); save(st); paint(); tick(); }));
     }
-    if (st && st.log && st.log.length) line(st.log.slice(-3).map((x) => "الجزء " + x.k + (x.redo ? " (إعادة)" : "") + ": " + x.pct + "%").join(" | "), "opacity:.75;margin-top:4px");
+    if (st && st.log && st.log.length) { const len = (x) => { const p = st.parts.find((q) => q.index === Math.floor(+x.k)); return p && p.target > 0; }; line((st.log.slice(-3).some(len) ? "طول الرد من المطلوب: " : "وصل: ") + st.log.slice(-3).map((x) => "الجزء " + x.k + (x.redo ? " (إعادة)" : "") + (len(x) ? " " + x.pct + "%" : " ✓")).join(" | "), "opacity:.75;margin-top:4px"); }
     if (!st || !active(st)) {
       body.appendChild(btn("اجمع الردود", collect));
       if (st && Object.keys(st.got || {}).length) body.appendChild(btn("انسخ الردود", () => { navigator.clipboard.writeText(allText(st)); note("نسختها. الصقها في المصنع ← «الصق الردود يدوياً»"); paint(); }));

@@ -11,21 +11,21 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261230e";
-import { marked } from "./vendor/marked.esm.js?v=20261230e";
-import * as core from "./core.js?v=20261230e";
-import { readBook } from "./pdftext.js?v=20261230e";
-import { findFigures } from "./figures.js?v=20261230e";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20261230e";
-import { svgToPng } from "./mathsvg.js?v=20261230e";
-import * as tts from "./tts.js?v=20261230e";
-import * as web from "./drivesend.js?v=20261230e";
-import * as rev from "./review.js?v=20261230e";
-import { paintChain } from "./chain.js?v=20261230e";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261230e";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231a";
+import { marked } from "./vendor/marked.esm.js?v=20261231a";
+import * as core from "./core.js?v=20261231a";
+import { readBook } from "./pdftext.js?v=20261231a";
+import { findFigures } from "./figures.js?v=20261231a";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231a";
+import { svgToPng } from "./mathsvg.js?v=20261231a";
+import * as tts from "./tts.js?v=20261231a";
+import * as web from "./drivesend.js?v=20261231a";
+import * as rev from "./review.js?v=20261231a";
+import { paintChain } from "./chain.js?v=20261231a";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231a";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261230e";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231a";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -614,6 +614,37 @@ document.addEventListener("bsum:freezes", (e) => {
   const part = (w) => (w && w.k ? ` (الجزء ${w.k}${w.stem ? " من «" + w.stem + "»" : ""})` : "");
   box.textContent = `تعليق صفحات جيميناي: آخر ساعة ${f.hour.n} مرة، أطولها ${Math.round(f.hour.max)} ثانية${part(f.hour.worst)}. آخر 24 ساعة ${f.day.n} مرة، مجموعها ${f.day.total} ثانية، أطولها ${Math.round(f.day.max)} ثانية${part(f.day.worst)}.`;
 });
+// 3.35 (his question, Dec 31: is it doing well or not?): the page says it by itself. The Gemini tool counts the replies by window;
+// here every minute gets a letter, kept for 24 hours: w working, l waiting for Gemini's limit, n nothing to do, s stuck, p paused by him, x page closed.
+let nowS = null, paceLog = null, workFrom = 0;
+document.addEventListener("bsum:now", (e) => { try { nowS = JSON.parse(e.detail); } catch (err) { return; } paintPace().catch(() => {}); });
+const paceState = (work) => { const last = Math.max(workFrom, ...nowS.win.map((w) => w.last)); return gemPaused ? "p" : nowS.limit ? "l" : !work ? "n" : Date.now() - last > 15 * 60000 ? "s" : "w"; };
+let paceWork = false;
+async function paceMinute() {
+  if (!root || TEST || !factoryOn || !lanes || !nowS) return;
+  paceWork = (await queue().catch(() => [])).some((b) => !b.s || ["planned", "gemini"].includes(b.s.status));
+  const m = Math.floor(Date.now() / 60000), p = (await kv("pace").catch(() => null)) || { m: m - 1, s: "" };
+  const idle = !paceWork || nowS.limit || gemPaused; if (idle || !workFrom) workFrom = Date.now();
+  if (m <= p.m) return;
+  p.s = (p.s + "x".repeat(Math.min(1440, m - p.m - 1)) + paceState(paceWork)).slice(-1440); p.m = m; await kv("pace", p); paceLog = p;
+}
+setInterval(() => { paceMinute().catch((e) => console.warn("pace:", e)); }, 60000); setTimeout(() => { paceMinute().catch(() => {}); }, 15000);
+const span = (min) => (min < 60 ? `${min} دقيقة` : `${Math.floor(min / 60)} ساعة` + (min % 60 ? ` و${min % 60} دقيقة` : ""));
+let paceSig = "";
+async function paintPace() {
+  if (!nowS || !nowS.win) return;
+  if (!paceLog || otherTab) paceLog = (await kv("pace").catch(() => null)) || null;
+  const w = nowS.win, up = w.filter((x) => x.on), hour = w.reduce((a, x) => a + x.hour, 0), wrote = w.reduce((a, x) => a + x.w, 0), day = w.reduce((a, x) => a + x.day, 0);
+  const s = paceLog ? paceLog.s : "", now = s.slice(-1) || "w", n = (c) => s.split(c).length - 1, last = Math.max(0, ...w.map((x) => x.last));
+  const top = now === "p" ? ["موقف مؤقتاً منك.", "bad"] : nowS.limit ? [`خلص حد جيميناي، ويكمّل لحاله الساعة ${new Date(nowS.limit).toLocaleTimeString("ar", { hour: "numeric", minute: "2-digit" })}. هذا من جيميناي، مو من كروم.`, "muted"]
+    : now === "n" ? ["ما فيه شغل لجيميناي الحين، كل اللي عندك خلصه.", "ok"] : now === "s" ? [`فيه شغل بس ما وصل ولا رد من ${span(Math.round((Date.now() - last) / 60000))}. شف نوافذ جيميناي.`, "bad"]
+    : nowS.rest || up.length < 4 ? [`شغال، بس على ${up.length} من 4 نوافذ.`, "bad"] : ["الأداء كويس ✓ النوافذ الأربع كلها شغالة.", "ok"];
+  const lines = [[top[0], top[1]],
+    [`آخر ساعة: ${hour} رد` + (hour ? ` (${wrote} تلخيص، ${hour - wrote} مطابقة وتصحيح)` : "") + ". " + w.map((x) => `نافذة ${x.n}: ${x.on ? x.hour : "مو شغالة"}`).join("، ") + (nowS.rest ? ". فيه نافذة مغطية ترتاح، خلّ حافتها ظاهرة" : "") + ".", "muted"]];
+  if (s.length > 30) lines.push([`آخر ${span(s.length)}: ${day} رد. شغال ${span(n("w"))}` + (n("l") ? `، ينتظر حد جيميناي ${span(n("l"))}` : "") + (n("n") ? `، ما عنده شغل ${span(n("n"))}` : "") + (n("x") ? `، الصفحة مسكّرة ${span(n("x"))}` : "") + `. وقفات بدون سبب: ${n("s") ? span(n("s")) : "ما فيه ✓"}.`, "muted"]);
+  const sig = JSON.stringify(lines); if (sig === paceSig) return; paceSig = sig;
+  $("pace").classList.remove("hide"); $("paceBody").replaceChildren(...lines.map(([t, c]) => el("div", { className: c, textContent: t })));
+}
 document.addEventListener("bsum:progress", (e) => { try { onProgress(JSON.parse(e.detail)); } catch (err) { console.error(err); } });
 setInterval(paintBridge, 15000);
 
@@ -753,7 +784,7 @@ async function build(stem, anyway) {
   const dir = await workDir(stem);
   const draft = await readText(dir, DRAFT), text = draft || await readText(dir, REPLIES);
   if (!text || !text.trim()) throw new Error("ما فيه ردود محفوظة");
-  const named = (failed, parts) => { const flat = (t) => t.replace(/\s+/g, " ").trim(), seen = new Set(); return failed.filter((t) => !seen.has(flat(t)) && seen.add(flat(t))).map((t) => ({ k: (parts.find((p) => flat(p.clean || p.text || "").includes(flat(t))) || {}).index || 0, tex: t })); };
+  const named = (failed, parts) => { const flat = (t) => t.replace(/\s+/g, " ").trim(), seen = new Set(); return failed.filter((t) => !seen.has(flat(t)) && seen.add(flat(t))).map((t) => ({ k: (parts.find((p) => flat(t) && flat(p.clean || p.text || "").includes(flat(t))) || {}).index || 0, tex: t })); };
   if (!anyway) {   // 3.30: an equation that won't draw is found before the long part. Before, the book was built whole to find it, up to 4 times
     setLive(stem, "أبني الـPDF: أجرب المعادلات أول…", 0); await loadMath();
     const p0 = core.splitReplies(text), failed = await badEquations(marked, p0.map((p) => core.cleanReply(p.text, stem + ".pdf")), async (t, d) => { try { const n = window.MathJax.tex2svg(t, { display: d }); return !!n.querySelector("svg") && !n.querySelector(BAD_MATH); } catch (e) { return false; } }, (i, n) => setLive(stem, `أبني الـPDF: أجرب المعادلات أول (${i} من ${n})`, 0));
@@ -862,7 +893,7 @@ async function onRun(p) {
 }
 async function endRun(p, run) {
   const stem = p.stem, s = await loadState(stem), dir = await workDir(stem); if (!s || !s.run || s.run.id !== run.id) return;
-  const got = await repliesOf(dir), log = [], say1 = p.state === "failed" ? p.note || "جيميناي ما كمّل" : "";
+  const got = await repliesOf(dir), before = { ...got }, log = [], say1 = p.state === "failed" ? p.note || "جيميناي ما كمّل" : "";
   let touched = false;
   for (const [i, v] of Object.entries(p.got || {})) {
     const k = run.map[i - 1], t = v && v.text; if (!k || !t) continue;
@@ -870,6 +901,7 @@ async function endRun(p, run) {
       const pl = s.plan.find((x) => x.index === k);
       const one = splitByPart(t)[i]; if (!one) continue;
       got[k] = one.replace(/\[\[\s*PART\s+\d+/i, `[[PART ${k}`).replace(/\[\[\s*END\s+PART\s+\d+[^\]]*\]\]/i, pl.finished ? `[[END PART ${k} | BOOK FINISHED]]` : `[[END PART ${k} | NEXT PAGE ${pl.end + 2}]]`);
+      if (s.check && s.check.parts[k]) { delete s.check.parts[k]; s.check.done = 0; }   // 3.35: a part written again is a new text: Gemini compares it with its pages like the others
       touched = true;
     } else if (run.kind === "check") {
       const c = s.check.parts[k] = s.check.parts[k] || { round: 0, found: 0, fixed: 0 }, r = rev.readCheck(t); c.round++;
@@ -894,10 +926,15 @@ async function endRun(p, run) {
     } else {
       const ans = rev.readMath(t); await loadMath();
       for (const [n, tex] of (run.eqs[k] || []).entries()) {
-        const now = ans[n + 1]; if (!now || !(await drawsMath(now))) continue;
+        const now = ans[n + 1], none = rev.blankEq(tex) != null && /^NONE\b/i.test(now || ""); if (!now || !none && !(await drawsMath(now))) continue;
         const next = rev.swapEq(got[k] || "", tex, now); if (next != null) { got[k] = next; touched = true; log.push(`الجزء ${k}: معادلة ما كانت تنرسم\nكان: ${tex}\nصار: ${now}\n`); }
       }
     }
+  }
+  // 3.35: a correction that broke its part is taken back, so no slip of this tool can send a part to be written again
+  if (run.kind !== "sum") for (const k of Object.keys(got)) {
+    const why = before[k] && got[k] !== before[k] && rev.broken(before[k], got[k], k); if (!why) continue;
+    got[k] = before[k]; log.push(`الجزء ${k}: رجّعته مثل ما كان، لأن التصحيح خربه (${why})\n`); await cause(stem, "تصحيح خرب جزء، رجّعته", `الجزء ${k}: ${why}`);
   }
   if (touched) await write(dir, DRAFT, joinParts(got));
   if (log.length) await write(dir, REVIEW, ((await readText(dir, REVIEW)) || "") + log.join("\n") + "\n");
@@ -957,9 +994,10 @@ async function buildNow(stem) {
   const bad = await build(stem);
   if (!bad.length) return;
   const n = (s.mathTry || 0) + 1, by = {}; for (const b of bad) if (b.k) (by[b.k] = by[b.k] || []).push(b.tex);
-  const why = `${bad.length} معادلة ما انرسمت: ${bad.map((b) => b.tex.replace(/\s+/g, " ").slice(0, 60)).slice(0, 2).join(" ، ")}`;
+  const say = (b) => { const no = rev.blankEq(b.tex); return no != null ? `معادلة رقم ${no} فاضية في الملخص` : b.tex.replace(/\s+/g, " "); };
+  const why = `${bad.length} معادلة ما انرسمت: ${bad.map((b) => say(b).slice(0, 60)).slice(0, 2).join(" ، ")}`;
   if (n > TRIES || !Object.keys(by).length) return hold(stem, "معادلة", why);
-  await cause(stem, "معادلة، أعيد كتابتها", bad.map((b) => b.tex.replace(/\s+/g, " ").slice(0, 120)).join(" | "));
+  await cause(stem, "معادلة، أعيد كتابتها", bad.map((b) => say(b).slice(0, 120)).join(" | "));
   await update(stem, (x) => { x.mathTry = n; });
   return startRun(stem, "math", Object.keys(by).map(Number), by);
 }
@@ -968,16 +1006,18 @@ async function buildNow(stem) {
 // 3.25: «then» is the next range. It starts by itself once every book of the first one came out checked and finished;
 // a book that stopped there keeps it waiting, with the line at the top of the page.
 const AUDIT_FIRST = 22;
+/** 3.35: {list: [16, 17]} = these numbers in this order; {from, to} = a range. */
+const auditOf = (a, books) => (a.list ? a.list.map((n) => books.find((b) => b.num === n)).filter(Boolean) : books.filter((b) => b.num >= a.from && b.num <= a.to));
 async function auditNext(books) {
-  const a = await kv("audit").catch(() => null); if (!a || books.some((x) => x.s && x.s.audit && x.s.status !== "failed" && x.s.status !== "done" && x.s.status !== "built")) return null;
-  for (const b of books) {
-    if (!(b.num >= a.from && b.num <= a.to) || !b.s || b.s.status !== "done" || b.s.mode === "audio" || b.s.check || b.s.auditNo) continue;
+  const a = await kv("audit").catch(() => null); if (!a || books.some((x) => x.s && x.s.audit && !x.s.toBuild && x.s.status !== "failed" && x.s.status !== "done" && x.s.status !== "built")) return null;
+  for (const b of auditOf(a, books)) {
+    if (!b.s || b.s.status !== "done" || b.s.mode === "audio" || b.s.check || b.s.auditNo) continue;
     const s = await loadState(b.stem), dir = await workDir(b.stem), got = await repliesOf(dir);
     const texts = []; for (const f of (s && s.files) || []) texts.push(await readText(dir, f)); const ok = s && Array.isArray(s.plan) && s.plan.every((p) => got[p.index] && p.end >= p.start) && texts.length && texts.every(Boolean);
     if (!ok) { await update(b.stem, (x) => { x.auditNo = "ردوده أو نص كتابه مو محفوظة"; }); continue; }
     return b;
   }
-  const first = a.then ? books.filter((b) => b.num >= a.from && b.num <= a.to) : [];
+  const first = a.then ? auditOf(a, books) : [];
   if (first.length && first.every((b) => b.s && b.s.status === "done" && (b.s.check || b.s.auditNo)) && first.some((b) => b.s.check)) { await kv("audit", a.then); poke(); paintSoon(); }
   return null;
 }
@@ -1004,7 +1044,7 @@ async function paintHeld(books) {
 /** 3.25: every checked book on a line of its own (how many mistakes, how many fixed, where its files are), and what was wrong opens under it. */
 const openRev = new Set(); let revSig = "";
 async function paintReviewed(books, all) {
-  const a = await kv("audit").catch(() => null), g = a && (a.then || a), in44 = g ? books.filter((b) => b.num >= g.from && b.num <= g.to) : [];
+  const a = await kv("audit").catch(() => null), g = a && (a.then || a), in44 = g ? auditOf(g, books) : [];
   const checked = in44.filter((b) => all[b.stem]), now = books.find((b) => b.s && b.s.audit && ["replies", "gemini"].includes(b.s.status)), rows = Object.entries(all).sort((x, y) => numOf(x[0]) - numOf(y[0]));
   const state = (stem, x) => {
     const b = books.find((k) => k.stem === stem), s = b && b.s;
@@ -1014,7 +1054,7 @@ async function paintReviewed(books, all) {
   };
   const lines = rows.map(([stem, x]) => [stem, `${titleNum(stem)}: لقيت ${x.found} غلط وصلّحت ${x.fixed}. ${state(stem, x)}.`, x.min]);
   const top = [];
-  if (in44.length) top.push(`ملخصاتك القديمة من ${g.from} إلى ${g.to}: راجعت ${checked.length} من ${in44.length}.` + (a.then ? ` تبدأ لحالها أول ما تخلص مراجعة الكتاب ${a.from}.` : ""));
+  if (in44.length) top.push(`ملخصاتك القديمة ${g.list ? g.list.join("، ") : `من ${g.from} إلى ${g.to}`}: راجعت ${checked.length} من ${in44.length}.` + (a.then ? ` تبدأ لحالها أول ما تخلص مراجعة الكتاب ${a.from}.` : ""));
   const skipped = in44.filter((b) => b.s && b.s.auditNo && !all[b.stem]); if (skipped.length) top.push(`ما قدرت أراجع ${skipped.map((b) => b.num).join("، ")}: نصها مو محفوظ.`);
   if (now) top.push(`الحين أراجع ${titleNum(now.stem)}.`);
   const sig = JSON.stringify([top, lines]); if (sig === revSig) return; revSig = sig;

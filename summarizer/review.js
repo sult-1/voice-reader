@@ -88,10 +88,37 @@ export function mend(text, e) {
 export function mathAsk(i, stem, a, z, eqs) {
   return askFor(i, a, z, [
     `These equations of a summary of the attached pages of "${stem}" do not draw in MathJax 3:`,
-    ...eqs.map((t, n) => `EQ ${n + 1}: ${t.replace(/\s+/g, " ").trim()}`),
+    ...eqs.map((t, n) => { const no = blankEq(t); return no != null ? `EQ ${n + 1}: left blank in the summary, only its number (${no}) is there. Write the equation numbered (${no}) from these pages. If the pages give no such equation, write NONE.` : `EQ ${n + 1}: ${t.replace(/\s+/g, " ").trim()}`; }),
     "Write each one again so that it is right by the pages and draws: plain LaTeX and amsmath only, no \\label, no \\ref, no own commands, braces closed, no $ signs around it.",
     `First line of your reply: [[PART ${i} | PAGES ${a}-${z}]]. Then one line for each, as EQ n: the LaTeX. Last line: [[END PART ${i} | CHECKED]]`].join("\n"));
 }
 export const readMath = (text) => { const out = {}; for (const m of body(text).matchAll(/^\s*EQ\s+(\d+)\s*:\s*(.+)$/gm)) out[+m[1]] = m[2].trim().replace(/^\$+|\$+$/g, "").trim(); return out; };
-/** The same equation everywhere in the text. */
-export function swapEq(text, was, now) { const rx = new RegExp(esc(was.trim()).replace(/\s+/g, "\\s+"), "g"); return rx.test(text) ? text.replace(rx, () => now) : null; }
+/** 3.35: the number of an equation that holds nothing but its number; null for any other. */
+export const blankEq = (t) => { const m = /^(?:\s*\\tag\*?\{([^}]*)\}\s*)+$/.exec(t); return m ? m[1].trim() : null; };
+const untag = (t) => t.replace(/\\tag\*?\{[^}]*\}/g, "").trim();
+/** The same equation everywhere in the text. A blank one is filled in its own place; NONE takes it out. */
+export function swapEq(text, was, now) {
+  // 3.35 (book 66, Dec 30): an empty `was` fits between every two letters, so the answer went in thousands of times and the part was lost
+  if (!was.trim()) return null;
+  if (blankEq(was) != null) {
+    const none = /^NONE\b/i.test(now), eq = untag(now);
+    if (!none && !/[\p{L}\p{N}]/u.test(eq.replace(/\\text\{[^}]*\}/g, "").replace(/\\[a-z]+/gi, ""))) return null;
+    let hit = 0; const put = (m, x) => (x.trim() !== was.trim() ? m : (hit++, none ? "" : `$$${eq} ${was.trim()}$$`));
+    const out = text.replace(/\$\$([\s\S]+?)\$\$/g, put).replace(/\\\[([\s\S]+?)\\\]/g, put);
+    return hit ? out : null;
+  }
+  now = untag(now); if (!now) return null;
+  const rx = new RegExp(esc(was.trim()).replace(/\s+/g, "\\s+"), "g"); if (rx.test(text)) return text.replace(rx, () => now);
+  // 3.35: a block whose lines carry numbers of their own reads without them in `was`
+  const flat = (t) => untag(t).replace(/\s+/g, " "), w = flat(was); let hit = 0;
+  const out = text.replace(/\$\$([\s\S]+?)\$\$/g, (m, x) => (flat(x) !== w ? m : (hit++, `$$${now} ${(x.match(/\\tag\*?\{[^}]*\}/g) || []).slice(0, 1).join("")}$$`)));
+  return hit ? out : null;
+}
+/** 3.35: null when a part is still whole after its corrections; else what broke. Then the part stays as it was, so a slip here never costs a part. */
+export function broken(was, now, k) {
+  const head = (t) => new RegExp(`\\[\\[\\s*PART\\s+${k}\\b[^\\]]*\\]\\]`, "i").test(t), tail = (t) => /\[\[\s*END\s+PART\b[^\]]*\]\]/i.test(t), len = (t) => body(t).length;
+  if (head(was) && !head(now)) return "طاح سطر بدايته";
+  if (tail(was) && !tail(now)) return "طاح سطر نهايته";
+  if (len(now) < 0.8 * len(was)) return "قصر أكثر من اللازم";
+  return len(now) > 1.5 * len(was) + 4000 ? "طال أكثر من اللازم" : null;
+}

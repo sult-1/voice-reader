@@ -53,10 +53,12 @@ export function tidyTex(t, display) {
 const triesOf = (tex, display) => [tidyTex(tex, display), deepTidy(tidyTex(tex, display))].filter((t, i, a) => t.trim() && a.indexOf(t) === i);
 /** 3.30: the equations of these texts that will not draw, each as mathItem would try it. */
 export async function badEquations(marked, texts, draws, on) {
-  const all = new Map(); for (const t of texts) if (t) for (const [kind, x] of markdownBlocks(marked, t).store) { if (kind === "F") continue; const tex = kind === "D" ? x.replace(/\\tag\*?\{[^}]*\}/g, "").trim() : x; all.set(kind + tex, [tex, kind === "D"]); }
+  const all = new Map(); for (const t of texts) if (t) for (const [kind, x] of markdownBlocks(marked, t).store) { if (kind === "F") continue; const tex = kind === "D" ? x.replace(/\\tag\*?\{[^}]*\}/g, "").trim() : x; all.set(kind + (tex || x.trim()), [tex || x.trim(), kind === "D", !tex]); }
   const bad = []; let i = 0;
-  for (const [tex, display] of all.values()) {
-    let ok = false; for (const t of triesOf(tex, display)) if (await draws(t, display)) { ok = true; break; }
+  for (const [tex, display, blank] of all.values()) {
+    let ok = false;
+    // 3.35: only a number and no equation ("$$ \tag{3.38} $$", book 66): nothing to try, Gemini is asked for it
+    if (!blank) for (const t of triesOf(tex, display)) if (await draws(t, display)) { ok = true; break; }
     if (!ok) bad.push(tex);
     if (++i % 100 === 0) { if (on) on(i, all.size); await new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); }); }
   }
@@ -77,7 +79,7 @@ export function deepTidy(t) {
 
 // ---------------------------------------------------------- markdown → blocks --
 function protect(text, store) {
-  const keep = (kind, payload) => { store.push([kind, payload]); return `ZZ${kind}${store.length - 1}QQ`; };
+  const keep = (kind, payload) => { if (kind !== "F" && !payload.trim()) return ""; store.push([kind, payload]); return `ZZ${kind}${store.length - 1}QQ`; };
   text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, t) => `\n\n${keep("D", t)}\n\n`);
   text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_, t) => `\n\n${keep("D", t)}\n\n`);
   // a number Gemini wrote just after the equation's closing $$ ("$$ ... $$ \tag{3.54}") belongs to it
@@ -341,7 +343,8 @@ export async function buildPdf(env, doc) {
     // its number(s) go beside it; lines of an aligned block may each carry one
     const tags = [...tex.matchAll(/\\tag\*?\{([^}]*)\}/g)].map((m) => m[1].trim()).filter(Boolean);
     const tag = tags.length ? (tags.length > 2 ? tags[0] + "–" + tags[tags.length - 1] : tags.join(", ")) : null;
-    tex = tex.replace(/\\tag\*?\{[^}]*\}/g, "");
+    const all = tex.trim(); tex = tex.replace(/\\tag\*?\{[^}]*\}/g, "");
+    if (!tex.trim()) { report.mathFailed.push(all); return; }
     const it = await mathItem(tex.trim(), true, BODY + 1);
     if (!it) return;   // left out (in the report), never shown as code
     let { w, h } = it;
