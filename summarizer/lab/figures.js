@@ -289,9 +289,12 @@ const FWORD = "(?:Figures?|FIGURES?|Figs?\\.?|FIGS?\\.?|Plate|PLATE|الشكل|�
 const tight = (s) => String(s).replace(/\s+/g, "").replace(/[–—-]/g, ".").replace(/\.+$/, "");
 const NUM = "(?:[A-Z]{1,2}[.\\-–]?)?\\d+[A-Z]?(?:\\s?[.\\-–]\\s?(?:\\d+[A-Z]?|[A-Z]\\d*(?![A-Za-z]))|\\.[a-z](?![A-Za-z0-9]))*[a-h]?(?![A-Za-z0-9])";
 
+/** A hyphen has several characters ("Fig. 2‐1" in book 13): all read as the plain one. */
+const plain = (t) => String(t).replace(/[\u2010\u2011\u2012\u2212\u00ad]/g, "-");
+export const plainBook = (book) => book.plain ? book : { ...book, plain: true, boxes: book.boxes.map((B) => B.map((b) => ({ ...b, text: plain(b.text) }))) };
 /** One marker can name several figures ("1.7, 1.8", "12.9–12.11"): -> the markers one by one. */
 export function splitMarker(raw) {
-  const t = String(raw).trim(); if (/^p(?:age|\.)?\s*\d/i.test(t)) return [t];
+  const t = plain(raw).trim(); if (/^p(?:age|\.)?\s*\d/i.test(t)) return [t];
   const ids = [...t.matchAll(new RegExp(NUM, "g"))].map((m) => m[0].trim()); if (ids.length < 2 && !/\d\s*[–-]\s*\d/.test(t)) return [t];
   if (t.replace(new RegExp(NUM, "g"), " ").replace(/\b(?:and|to|or|figures?|figs?|panels?)\b|[\s,،;&.()–-]/gi, "")) return [t];
   // "12.9–12.11" reads as one number: both ends share what stands before the last dot
@@ -311,12 +314,12 @@ export function needsOf(parts) {
   const out = [], seen = new Set();
   const add = (n) => { const k = (n.id || n.raw) + (n.page || n.label || !/\./.test(n.id || "") ? "@" + n.lo : ""); if (!seen.has(k)) { seen.add(k); out.push(n); } };
   for (const p of parts) {
-    if (!p.clean) continue; const lo = p.start + 1, hi = p.end + 1, mk = /\[\s*(?:FIGURE|FIG\.?|الشكل|شكل)\s*[:#]?\s*([^\]\n]{1,90}?)\s*\]/gi;
-    for (const m of p.clean.matchAll(mk)) for (const raw of splitMarker(m[1])) {
+    if (!p.clean) continue; const said = plain(p.clean), lo = p.start + 1, hi = p.end + 1, mk = /\[\s*(?:FIGURE|FIG\.?|الشكل|شكل)\s*[:#]?\s*([^\]\n]{1,90}?)\s*\]/gi;
+    for (const m of said.matchAll(mk)) for (const raw of splitMarker(m[1])) {
       const pg = /^p(?:age|\.)?\s*(\d+)/i.exec(raw);
       if (pg) add({ raw, page: +pg[1], lo, hi }); else if (new RegExp("^" + NUM + "$").test(raw.trim())) add({ raw, id: tight(raw), lo, hi }); else if (coreId(raw)) add({ raw, id: coreId(raw), lo, hi }); else add({ raw, label: raw.trim(), lo, hi });
     }
-    for (const m of p.clean.replace(mk, " ").matchAll(new RegExp(`\\b(?:Figures?|Figs?\\.?|FIGURE)\\s*(${NUM})`, "g"))) { const id = tight(m[1]); if (/\./.test(id) && !seen.has(id)) add({ raw: id, id, lo, hi, said: true }); }
+    for (const m of said.replace(mk, " ").matchAll(new RegExp(`\\b(?:Figures?|Figs?\\.?|FIGURE)\\s*(${NUM})`, "g"))) { const id = tight(m[1]); if (/\./.test(id) && !seen.has(id)) add({ raw: id, id, lo, hi, said: true }); }
   }
   return out;
 }
@@ -356,7 +359,7 @@ function inLine(n, book) {
     const B = book.boxes[p], sizes = B.filter((b) => b.text.length > 50).map((b) => b.size).sort((a, b) => a - b), body = sizes[sizes.length >> 1] || 0;
     for (let i = 0; i < B.length; i++) {
       const b = B[i]; let m = named.exec(b.text); if (m && /(?:in|see|of|and|from|to|by|use|using|with|on|or|the)\s*$/i.test(b.text.slice(0, m.index + m[0].length - m[1].length))) m = null;
-      if (!m) { m = bare.exec(b.text) || (b.text.length < 70 && lower.exec(b.text)); if (m && SENTENCE.test(b.text.slice(m.index + m[0].length))) m = null; if (m && !(b.size < 0.97 * body || told() || book.bare >= 3)) m = null; else if (m) book.bare = (book.bare || 0) + (tl ? 1 : 0); }
+      if (!m) { m = bare.exec(b.text) || (b.text.length < 70 && lower.exec(b.text)); if (body && b.size > 1.1 * body) m = null; if (m && SENTENCE.test(b.text.slice(m.index + m[0].length))) m = null; if (m && !(b.size < 0.97 * body || told() || book.bare >= 3)) m = null; else if (m) book.bare = (book.bare || 0) + (tl ? 1 : 0); }
       if (!m) continue;
       const num0 = m[2] || m[1], at = m.index + m[0].length - num0.length, k = W(b) / Math.max(1, b.text.length), rest = b.text.slice(at + num0.length), next = /\s\d+\.\d+\s+[A-Z]/.exec(rest);
       const rect = { x0: b.x0 + at * k, y0: b.y0, x1: next ? b.x0 + (at + num0.length + next.index) * k : b.x1, y1: b.y1 };
@@ -386,6 +389,7 @@ function pictures(img, pw, ph, boxes, taken) {
  * "none" (the book never shows such a figure) or "missing". Returns the new figures.
  */
 export async function rescue(needs, found, book, env) {
+  book = plainBook(book);
   const out = [], cache = new Map(), all = () => [...found, ...out], look = async (p) => { if (p < 0 || p >= book.boxes.length) return null; if (!cache.has(p)) { if (cache.size > 6) cache.delete(cache.keys().next().value); cache.set(p, await env.look(p)); } return cache.get(p); };
   const pics = async (p) => { const img = await look(p); if (!img) return []; const [pw, ph] = book.sizes[p]; return pictures(img, pw, ph, book.boxes[p], all().filter((f) => f.page === p + 1 && (f.caption || f.again)).map((f) => f.rect)); };
   const labels = (p, r, c) => { const r0 = r; for (let t = 0; t < 3; t++) { let more = false; for (const b of book.boxes[p]) if (b.text.length < 40 && inter(grow(r, 14), b) && !contains(r, b) && !(c && inter(b, c))) { r = union(r, b); more = true; } if (!more) break; } const [pw, ph] = book.sizes[p]; r = grow(r, 4); if (c) { if (c.y0 >= r0.y1 - 8) r.y1 = Math.max(r0.y1, Math.min(r.y1, c.y0 - 1)); if (c.y1 <= r0.y0 + 8) r.y0 = Math.min(r0.y0, Math.max(r.y0, c.y1 + 1)); } return { x0: Math.max(0, r.x0), y0: Math.max(0, r.y0), x1: Math.min(pw, r.x1), y1: Math.min(ph, r.y1) }; };
@@ -471,6 +475,7 @@ export const pageLook = (pdf, canvas) => async (p) => {
 /** Find every figure on the given pages and cut it out as PNG.
  *  env: { canvas(w, h) -> canvas, png(canvas) -> Promise<Uint8Array>, onPage(i, n) } */
 export async function findFigures(pdf, book, pages, env) {
+  book = plainBook(book);
   let found = [];
   let i = 0; const guts = bookGutter(book, pages);
   for (const p of pages) {
