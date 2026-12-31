@@ -140,7 +140,9 @@ function gather(cap, caps, boxes, inks, taken, pw, ph) {
 /** Figures on one page: [{id, page, rect, y, caption}] (page is 1-based). */
 export function pageFigures(pno, img, pw, ph, boxes, opts = {}) {
   const page = { x0: 0, y0: 0, x1: pw, y1: ph };
-  const all = inkRegions(img, pw, ph, boxes).filter((r) => !(W(r) > 0.6 * pw && H(r) < 6 && (r.y1 < 0.12 * ph || r.y0 > 0.9 * ph)) && !(W(r) > 0.85 * pw && H(r) < 6));   // header and footer rules
+  // the rule under the running head: it and the head over it belong to no figure
+  const ink = inkRegions(img, pw, ph, boxes), rule = (r) => W(r) > 0.4 * pw && H(r) < 8, top = Math.max(0.09 * ph, ...ink.filter((r) => rule(r) && r.y1 < 0.13 * ph).map((r) => r.y1 + 3));
+  const all = ink.filter((r) => !(rule(r) && (r.y1 <= top || r.y0 > 0.9 * ph)) && !(W(r) > 0.85 * pw && H(r) < 6));
   const caps = captions(boxes);
   const regions = all.filter((r) => W(r) >= 50 && H(r) >= 40 && W(r) * H(r) < 0.92 * pw * ph);
   if (!regions.length && !caps.length) return [];
@@ -194,7 +196,7 @@ export function pageFigures(pno, img, pw, ph, boxes, opts = {}) {
       const near = grow(r, 16);
       let grew = false;
       for (const b of boxes) {
-        if (f.cap && contains(f.cap.rect, b) || b.y1 < 0.09 * ph) continue;
+        if (f.cap && contains(f.cap.rect, b) || b.y1 <= top) continue;
         if (b.text.length < 40 && inter(near, b) && !contains(r, b)) { r = union(r, b); grew = true; }
       }
       if (!grew) break;
