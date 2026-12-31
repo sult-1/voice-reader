@@ -341,7 +341,7 @@ function spots(n, book) {
 }
 /** The pictures of a page whatever is known of them: big ink, near pieces joined. */
 function pictures(img, pw, ph, boxes, taken) {
-  let r = inkRegions(img, pw, ph, boxes).filter((x) => W(x) >= 24 && H(x) >= 18 && !(x.y1 < 0.09 * ph) && x.lineish < 0.97 && !(W(x) > 0.85 * pw && H(x) < 8)).map((x) => ({ x0: x.x0, y0: x.y0, x1: x.x1, y1: x.y1 }));
+  let r = inkRegions(img, pw, ph, boxes).filter((x) => W(x) >= 24 && H(x) >= 18 && !(x.y1 < 0.09 * ph) && (x.lineish < 0.97 || x.fill > 0.45) && !(W(x) > 0.85 * pw && H(x) < 8)).map((x) => ({ x0: x.x0, y0: x.y0, x1: x.x1, y1: x.y1 }));
   const wordy = (a) => boxes.some((b) => b.text.length > 55 && inter(b, a));
   for (let i = 0; i < r.length; i++) for (let j = 0; j < r.length; j++) if (i !== j && inter(grow(r[i], 14), r[j]) && !(wordy(union(r[i], r[j])) && !wordy(r[i]) && !wordy(r[j]))) { r[i] = union(r[i], r[j]); r.splice(j, 1); i = -1; break; }
   const part = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)) / (W(a) * H(a));
