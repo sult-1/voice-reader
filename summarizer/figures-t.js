@@ -4,6 +4,8 @@
 // Same rules as book_pdf.py's find_figures.
 
 const CAPTION = /^\s*(?:Figure|FIGURE|Fig\.?|Plate|الشكل|شكل)\s*([0-9]+(?:[.\-–][0-9]+)*[a-z]?)/;
+// a sentence that begins with a figure's name ("Figure 2.24 illustrates how") is not its caption
+const SENTENCE = /^\s*,?\s*(?:illustrates?|shows?|showed|is|are|was|were|gives?|depicts?|and|in|has|have|presents?|displays?|plots?|compares?|we|for|can|could|to|below|above|on|of|which|that|summari[sz]es|demonstrates?|describes?|contains?|represents?|provides?|indicates?|also|does|would|will|may|lists?|explains?|sketches|reports?)\b/;
 const DETECT = 1.25;        // render scale for finding figures
 const CELL = 2;             // grid cell, in PDF points
 const OUT = 200 / 72;       // figures come out at 200 dpi
@@ -85,7 +87,7 @@ function captions(boxes) {
   const caps = [];
   boxes.forEach((l, i) => {
     const m = CAPTION.exec(l.text);
-    if (!m) return;
+    if (!m || SENTENCE.test(l.text.slice(m[0].length))) return;
     let rect = { x0: l.x0, y0: l.y0, x1: l.x1, y1: l.y1 }, text = l.text;
     for (let j = i + 1; j < Math.min(boxes.length, i + 5); j++) {
       const n = boxes[j];
@@ -103,7 +105,7 @@ function gather(cap, caps, boxes, inks, taken, pw, ph) {
   // running text: lines that follow each other closely and of which at least one is nearly as wide as its column
   const col = (b) => (cr.x1 - cr.x0 < tw * 0.55 && b.x0 > left + tw * 0.4 ? right - b.x0 : tw);
   const prose = new Set(); let block = [];
-  const end = () => { if (block.some((b) => b.text.length > 45 && W(b) > 0.72 * Math.min(tw, col(b)) && /[a-z]{3,} [a-z]{2,} [a-z]{2,}/i.test(b.text))) for (const b of block) prose.add(b); block = []; };
+  const end = () => { if (block.some((b) => b.text.length > 45 && W(b) > 0.72 * Math.min(tw, col(b)) && W(b) < 0.6 * b.text.length * b.size && /[a-z]{3,} [a-z]{2,} [a-z]{2,}/i.test(b.text))) for (const b of block) prose.add(b); block = []; };
   for (const b of boxes) { const l = block[block.length - 1]; if (l && (b.y0 - l.y1 > 0.55 * b.size || b.y0 < l.y0 || b.x1 < l.x0 || b.x0 > l.x1 || Math.abs(b.size - l.size) > 0.8)) end(); block.push(b); }
   end();
   const inCap = (b) => caps.some((c) => contains(grow(c.rect, 1), b));
@@ -113,6 +115,7 @@ function gather(cap, caps, boxes, inks, taken, pw, ph) {
     let r = null, lines = 0, ink = 0; const stops = [...taken, ...caps.filter((c) => c !== cap).map((c) => c.rect)];
     for (const i of items) {
       const span = r ? union(r, cr) : cr, side = i.x1 < span.x0 - 20 || i.x0 > span.x1 + 20;
+      if (side && !i.ink && r && Math.max(r.x0 - i.x1, i.x0 - r.x1) > 24) continue;   // text of the column beside it
       if (side && !(i.ink && r && i.y1 > r.y0 && i.y0 < r.y1)) { if (!(r && i.y1 > r.y0 + 2 && i.y0 < r.y1 - 2) || i.no) continue; }
       const edge = up ? (r ? r.y0 : cr.y0) : (r ? r.y1 : cr.y1), gap = up ? edge - i.y1 : i.y0 - edge;
       if (gap > (i.ink ? 60 : !r ? 40 : ink && i.t.length < 30 ? 34 : 26)) break;
@@ -123,6 +126,7 @@ function gather(cap, caps, boxes, inks, taken, pw, ph) {
       if (stops.some((s) => inter(s, n)) || H(n) > 0.8 * ph) break;
       r = n; if (i.ink) ink++; else lines++;
     }
+    if (r && [...prose].some((b) => inter(b, r))) return null;
     return r && (lines >= 3 || ink >= 1 && W(r) >= 40) && H(r) >= 12 && W(r) >= 40 ? r : null;
   };
   return go(true) || go(false);
@@ -158,6 +162,18 @@ export function pageFigures(pno, img, pw, ph, boxes, opts = {}) {
       if (o === f || o.cap || o.merged) continue;
       const ov = Math.min(o.rect.y1, f.rect.y1) - Math.max(o.rect.y0, f.rect.y0);
       if (ov > 0.5 * H(o.rect) && o.rect.y1 <= f.cap.rect.y0 + 6) { f.rect = union(f.rect, o.rect); o.merged = true; }
+    }
+  }
+  // 3.39: a row of small boxes and arrows is one figure: what stands right beside the drawing, over the same caption, comes along (book 66: 7.10 kept one box of three)
+  for (const f of figs) {
+    if (!f.cap || f.whole || f.merged) continue;
+    for (let more = true; more;) {
+      more = false;
+      for (const o of all) {
+        if (contains(f.rect, o) || o.y1 > f.cap.rect.y0 + 6 || figs.some((g) => g !== f && !g.merged && g.cap && inter(g.rect, o))) continue;
+        const ov = Math.min(o.y1, f.rect.y1) - Math.max(o.y0, f.rect.y0), gap = Math.max(f.rect.x0 - o.x1, o.x0 - f.rect.x1);
+        if (ov > 0.5 * H(o) && gap <= 60 && f.rect.y1 <= f.cap.rect.y0 + 6) { f.rect = union(f.rect, o); more = true; for (const g of figs) if (g !== f && !g.cap && inter(g.rect, o)) g.merged = true; }
+      }
     }
   }
   const out = [];
