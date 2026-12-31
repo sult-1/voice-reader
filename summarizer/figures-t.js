@@ -141,7 +141,9 @@ function gather(cap, caps, boxes, inks, taken, pw, ph) {
 export function pageFigures(pno, img, pw, ph, boxes, opts = {}) {
   const page = { x0: 0, y0: 0, x1: pw, y1: ph };
   // the rule under the running head: it and the head over it belong to no figure
-  const ink = inkRegions(img, pw, ph, boxes), rule = (r) => W(r) > 0.4 * pw && H(r) < 8, top = Math.max(0.09 * ph, ...ink.filter((r) => rule(r) && r.y1 < 0.13 * ph).map((r) => r.y1 + 3));
+  const ink = inkRegions(img, pw, ph, boxes), rule = (r) => W(r) > 0.4 * pw && H(r) < 8, first = boxes.reduce((a, b) => (!a || b.y0 < a.y0 ? b : a), null);
+  const head = first && first.y1 < 0.17 * ph && /^(?:\d{1,4}|§)|(?:\d{1,4}|§\S*)$/.test(first.text) ? first.y1 + 2 : 0;
+  const top = Math.max(0.09 * ph, head, ...ink.filter((r) => rule(r) && r.y0 < Math.max(0.13 * ph, head + 12)).map((r) => r.y1 + 3));
   const all = ink.filter((r) => !(rule(r) && (r.y1 <= top || r.y0 > 0.9 * ph)) && !(W(r) > 0.85 * pw && H(r) < 6));
   const caps = captions(boxes);
   const regions = all.filter((r) => W(r) >= 50 && H(r) >= 40 && W(r) * H(r) < 0.92 * pw * ph);
