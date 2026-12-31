@@ -11,23 +11,23 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231m";
-import { marked } from "./vendor/marked.esm.js?v=20261231m";
-import * as core from "./core.js?v=20261231m";
-import { readBook } from "./pdftext.js?v=20261231m";
-import { findFigures } from "./figures.js?v=20261231m";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231m";
-import { svgToPng } from "./mathsvg.js?v=20261231m";
-import * as tts from "./tts.js?v=20261231m";
-import * as web from "./drivesend.js?v=20261231m";
-import * as rev from "./review.js?v=20261231m";
-import * as rep from "./repdf.js?v=20261231m";
-import { paintChain } from "./chain.js?v=20261231m";
-import * as ticks from "./ticks.js?v=20261231m";   // «قريته»: his own green tick
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231m";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231n";
+import { marked } from "./vendor/marked.esm.js?v=20261231n";
+import * as core from "./core.js?v=20261231n";
+import { readBook } from "./pdftext.js?v=20261231n";
+import { findFigures } from "./figures.js?v=20261231n";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231n";
+import { svgToPng } from "./mathsvg.js?v=20261231n";
+import * as tts from "./tts.js?v=20261231n";
+import * as web from "./drivesend.js?v=20261231n";
+import * as rev from "./review.js?v=20261231n";
+import * as rep from "./repdf.js?v=20261231n";
+import { paintChain } from "./chain.js?v=20261231n";
+import * as ticks from "./ticks.js?v=20261231n";   // «قريته»: his own green tick
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231n";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231m";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231n";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -842,7 +842,7 @@ async function build(stem, anyway, only) {
   if (only) {   // 3.46: the PDF alone; its finished audio stays and only learns where the new pages start
     setLive(stem, "ملف الـPDF بس: أطابق صفحاته مع الصوت الموجود…", 0.97);
     const fin = await sub(root, FINAL), vn = stem + core.SHORT_SUFFIX + ".vrbook", vf = await read(fin, vn), head = await rep.readHead(vf), doc = await openPdf(bytes.slice());
-    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20261231m")); await doc.destroy();
+    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20261231n")); await doc.destroy();
     const said = `كلام الصوت في الملف الجديد ${(m.share * 100).toFixed(1)}%، والجمل تنلقى في صفحاتها ${(f.share * 100).toFixed(1)}% من ${f.all}`;
     if (m.share < 0.97 || f.share < 0.93) throw new Error("الملف الجديد ما يمشي مع صوته، فخليت القديم. " + said + (f.bad.length ? ` [${f.bad.slice(0, 12).join(" ")}]` : ""));
     await write(fin, name, bytes); await write(fin, vn, await rep.withPages(vf, m.pages));
@@ -924,7 +924,7 @@ async function onRun(p) {
 async function endRun(p, run) {
   const stem = p.stem, s = await loadState(stem), dir = await workDir(stem); if (!s || !s.run || s.run.id !== run.id) return;
   const got = await repliesOf(dir), before = { ...got }, log = [], say1 = p.state === "failed" ? p.note || "جيميناي ما كمّل" : "";
-  let touched = false;
+  let touched = false; const cut = new Set();
   for (const [i, v] of Object.entries(p.got || {})) {
     const k = run.map[i - 1], t = v && v.text; if (!k || !t) continue;
     if (run.kind === "sum") {
@@ -944,7 +944,10 @@ async function endRun(p, run) {
         if (next == null) { bad++; c.left.push(`صفحة ${e.p}: ${e.why}`); } else { text = next; c.fixed++; (c.done = c.done || []).push({ was: e.was, now: e.now }); touched = true; }
         log.push(`الجزء ${k}، صفحة ${e.p}، مرة ${c.round}${next == null ? (back ? " (رجع عن تصحيح قبله)" : harm ? ` (ما حطيته، ${harm})` : " (ما قدرت أحطه)") : ""}\nكان: ${e.was}\nصار: ${e.now}\nالسبب: ${e.why}\n`);
       }
-      c.found += r.errors.length; c.last = r.errors.length; c.bad = bad; got[k] = text;
+      c.found += r.errors.length; c.last = r.errors.length; c.bad = bad;
+      const past = bad > 2 && got[k + 1] && rev.overrun(text, r.errors);   // 3.48: the part ran on into the next one's pages: that end goes, the next part tells it
+      if (past) { text = past.text; c.last -= past.n; c.bad -= past.n; c.fixed += past.n; c.left = c.bad > 0 ? c.left.slice(0, c.bad) : []; cut.add(String(k)); touched = true; log.push(`الجزء ${k}: شلت آخره، لأنه كان يحكي عن صفحات الجزء ${k + 1} وهي مشروحة هناك\n`); }
+      got[k] = text;
     } else if (run.kind === "settle") {
       // 3.30: the whole part comes back written right; it is taken only when it is still the same summary
       const c = s.check.parts[k], pl = s.plan.find((x) => x.index === k), one = splitByPart(t)[i], why = one ? rev.sameSummary(got[k] || "", one) : "الرد ناقص";
@@ -963,7 +966,7 @@ async function endRun(p, run) {
   }
   // 3.35: a correction that broke its part is taken back, so no slip of this tool can send a part to be written again
   if (run.kind !== "sum") for (const k of Object.keys(got)) {
-    const why = before[k] && got[k] !== before[k] && rev.broken(before[k], got[k], k); if (!why) continue;
+    const why = before[k] && got[k] !== before[k] && !cut.has(k) && rev.broken(before[k], got[k], k); if (!why) continue;
     got[k] = before[k]; log.push(`الجزء ${k}: رجّعته مثل ما كان، لأن التصحيح خربه (${why})\n`); await cause(stem, "تصحيح خرب جزء، رجّعته", `الجزء ${k}: ${why}`);
   }
   if (FAKE === "lose" && !window.__lost) { window.__lost = 1; delete got[2]; touched = true; }

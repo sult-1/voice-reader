@@ -116,6 +116,22 @@ export function swapEq(text, was, now) {
   const out = text.replace(/\$\$([\s\S]+?)\$\$/g, (m, x) => (flat(x) !== w ? m : (hit++, `$$${now} ${(x.match(/\\tag\*?\{[^}]*\}/g) || []).slice(0, 1).join("")}$$`)));
   return hit ? out : null;
 }
+/**
+ * 3.48 (book 11, part 5): a reply can run on past its own pages into what the next part tells. The check then calls
+ * every sentence of that end unsupported and has nothing to put in its place. When those sentences are the part's own
+ * end, nearly all of it, the end goes; anything else stays for his eye. -> {text, n: how many of `errors` it settles} or null
+ */
+export function overrun(text, errors) {
+  const own = errors.filter((e) => !e.now).map((e) => spot(text, e.was)).filter(Boolean).sort((a, b) => a[0] - b[0]); if (own.length < 3) return null;
+  const m = /\[\[\s*END\s+PART\b[^\]]*\]\]\s*$/i.exec(text), end = m ? m.index : text.length, plain = (a, z) => text.slice(a, z).replace(/^#{1,4}\s.*$/gm, "").replace(/\s+/g, "").length;
+  for (let i = 0; i <= own.length - 3; i++) {
+    const from = own[i][0], hit = own.slice(i).reduce((n, [a, z]) => n + plain(a, z), 0), all = plain(from, end);
+    if (hit < 0.85 * all || end - from > 0.4 * end) continue;
+    let before = text.slice(0, from).trimEnd(); while (/(?:^|\n)#{1,4}\s[^\n]*$/.test(before)) before = before.replace(/(?:^|\n)#{1,4}\s[^\n]*$/, "").trimEnd(); if (/\[FIGURE/i.test(text.slice(before.length, end))) return null;
+    return odd(before) !== odd(text) ? null : { text: before + "\n\n" + text.slice(end), n: own.length - i };
+  }
+  return null;
+}
 /** 3.35: null when a part is still whole after its corrections; else what broke. Then the part stays as it was, so a slip here never costs a part. */
 export function broken(was, now, k) {
   const head = (t) => new RegExp(`\\[\\[\\s*PART\\s+${k}\\b[^\\]]*\\]\\]`, "i").test(t), tail = (t) => /\[\[\s*END\s+PART\b[^\]]*\]\]/i.test(t), len = (t) => body(t).length;
