@@ -388,6 +388,11 @@ export async function rescue(needs, found, book, env) {
   }
   return out;
 }
+/** Paints a page of the book small and gives its pixels. */
+export const pageLook = (pdf, canvas) => async (p) => {
+  const page = await pdf.getPage(p + 1), vp = page.getViewport({ scale: DETECT }), cv = canvas(Math.ceil(vp.width), Math.ceil(vp.height)), ctx = cv.getContext("2d", { willReadFrequently: true });
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height); await page.render({ canvasContext: ctx, viewport: vp, intent: "print" }).promise; page.cleanup(); return ctx.getImageData(0, 0, cv.width, cv.height);
+};
 
 /** Find every figure on the given pages and cut it out as PNG.
  *  env: { canvas(w, h) -> canvas, png(canvas) -> Promise<Uint8Array>, onPage(i, n) } */
@@ -415,8 +420,7 @@ export async function findFigures(pdf, book, pages, env) {
     found = found.filter((f) => f.caption || env.asked.has(f.page) || real(f));
   }
   if (env.needs) {   // 3.52: what the summary names and isn't here is looked for once more, from its caption
-    const look = async (p) => { const page = await pdf.getPage(p + 1), vp = page.getViewport({ scale: DETECT }), cv = env.canvas(Math.ceil(vp.width), Math.ceil(vp.height)), ctx = cv.getContext("2d", { willReadFrequently: true }); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height); await page.render({ canvasContext: ctx, viewport: vp, intent: "print" }).promise; page.cleanup(); return ctx.getImageData(0, 0, cv.width, cv.height); };
-    found.push(...await rescue(env.needs, found, book, { look }));
+    found.push(...await rescue(env.needs, found, book, { look: pageLook(pdf, env.canvas) }));
   }
   // the same drawing in the same place on many pages is decoration (logo, border)
   const key = (f) => [f.rect.x0, f.rect.y0, f.rect.x1, f.rect.y1].map((v) => Math.round(v / 10)).join(",");
