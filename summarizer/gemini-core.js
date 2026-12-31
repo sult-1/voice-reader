@@ -480,6 +480,8 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   }
   /** true = on, false = off. */
   function tempState() {
+    // 3.8.8 (Dec 31): in a minimized window Gemini turns it on but never draws its notice; the button that turns it off says so
+    if ($$("button, [role=button]").some((b) => /^\s*(?:turn off|إيقاف|ايقاف|إطفاء) (?:temporary chat|المحادثة (?:المؤقتة|العابرة))/i.test(label(b)) && outsideChat(b) && shown(b))) return true;
     const b = tempButton();
     if (b) {
       const v = b.getAttribute("aria-pressed") || b.getAttribute("aria-checked") || b.getAttribute("aria-selected");
@@ -2166,21 +2168,22 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       upload: async (size, shown) => {
         if (shown) tellShown();
         const log = [], t = Date.now(), say = (x) => log.push(((Date.now() - t) / 1000).toFixed(0) + ":" + x);
-        await typeText("Reply with the single word OK."); say("typed " + now());
-        const text = "=== PAGE 1 ===\n" + "lab words here ".repeat(Math.ceil((size || 20000) / 15)), ed = editor();
+        await typeText("Reply with only the secret word written in the attached file. If no file is attached, reply NOFILE."); say("typed " + now());
+        const text = "=== PAGE 1 ===\nThe secret word is ZEBRA" + Math.floor(1000 + Math.random() * 9000) + ".\n" + "lab words here ".repeat(Math.ceil((size || 20000) / 15)), ed = editor();
         const inp = $$("input[type=file]").filter((i) => !inHistory(i)), d = new DataTransfer(); d.items.add(new File([text], "lab file - 1.txt", { type: "text/plain" })); say("inputs " + inp.length);
         if (inp[0]) { inp[0].files = d.files; inp[0].dispatchEvent(new Event("change", { bubbles: true })); } else ed.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: d }));
         let last = ""; const wait = async (n) => { for (let i = 0; i < n; i++) { await sleep(1000); const x = now(); if (x !== last) { say(x); last = x; } if (/n1 up0 son/.test(x)) return true; } return false; };
         if (await wait(20)) return log;
-        say(chipLook());
+        say(/ZEBRA\d+/.exec(text)[0]);
         say("net " + performance.getEntriesByType("resource").filter((r) => /upload|ProcessFile|batchexecute/i.test(r.name)).slice(-6).map((r) => (/upload/i.test(r.name) ? "upload" : (/rpcids.([^&]*)/.exec(r.name) || [0, "x"])[1]) + (r.responseEnd ? "" : "!") + ((performance.now() - r.startTime) / 1000 | 0)).join(","));
+        return log;
         document.getAnimations().forEach((a) => { try { a.finish(); } catch (e) { try { a.cancel(); } catch (x) { /* */ } } }); say("nudge: animations"); if (await wait(4)) return log;
         for (const e of $$("*", composer())) { e.dispatchEvent(new AnimationEvent("animationend", { bubbles: true })); e.dispatchEvent(new TransitionEvent("transitionend", { bubbles: true })); } say("nudge: end events"); if (await wait(4)) return log;
         W.dispatchEvent(new Event("resize")); W.dispatchEvent(new Event("focus")); document.dispatchEvent(new Event("visibilitychange")); say("nudge: resize, focus"); if (await wait(4)) return log;
         ed.click(); ed.dispatchEvent(new InputEvent("input", { bubbles: true })); composer().dispatchEvent(new MouseEvent("mousemove", { bubbles: true })); say("nudge: click, input"); if (await wait(5)) return log;
         return log;
       },
-      send: async () => { const r = await typeAndSend("Reply with the single word OK."); const t = Date.now(); while (Date.now() - t < 25000 && (!responses().length || busy())) await sleep(500); const x = responses()[responses().length - 1]; return { r, q: $$("user-query").length, a: x ? fullText(x).slice(0, 80) : "", s: Date.now() - t }; },
+      send: async () => { const r = await typeAndSend("Reply with only the secret word written in the attached file. If no file is attached, reply NOFILE."); const t = Date.now(); while (Date.now() - t < 25000 && (!responses().length || busy())) await sleep(500); const x = responses()[responses().length - 1]; return { r, q: $$("user-query").length, a: x ? fullText(x).slice(0, 80) : "", s: Date.now() - t }; },
       look: async () => ({ now: now(), chip: chipLook(), temp: tempState(), model: modelName(), hidden: isHidden() }),
       html: async (sel, from, n) => { const e = document.querySelector(sel); return e ? e.outerHTML.replace(/<!--[\s\S]*?-->/g, "").replace(/_ng(content|host)-[\w-]+(="")?/g, "").replace(/<svg[\s\S]*?<\/svg>/g, "<svg>").replace(/\s+/g, " ").slice(from || 0, (from || 0) + (n || 900)) : "none"; },
       buttons: async () => $$("button, [role=button]").filter((b) => !b.closest("#bsum-panel")).map((b) => (label(b).trim() || iconOf(b) || (b.innerText || "").trim()).slice(0, 28) + (b.getBoundingClientRect().width ? "" : "(0)")).join(" | "),
