@@ -347,16 +347,16 @@ function spots(n, book) {
  */
 function inLine(n, book) {
   const id = n.id && n.id.replace(/(\d)[A-Ha-h]$/, "$1"); if (!id || !/\./.test(id)) return [];
-  const num = id.replace(/\./g, "\\s?[.–-]\\s?"), named = new RegExp(`(?:^|[^(\\w]\\s*)(${FWORD}\\s*${num})(?=\\s*[.:|]?\\s+[A-Z(“"])`), bare = new RegExp(`(?:^|\\s)(${num})(?=\\s+[A-Z][a-z’' -])`), said = new RegExp(FWORD + "\\s*" + num + "(?![\\d])"), out = [];
+  const num = id.replace(/\./g, "\\s?[.–-]\\s?"), named = new RegExp(`(?:^|[^(\\w]\\s*)(${FWORD}\\s*${num})(?=\\s*[.:|]?\\s+[A-Z(“"])`), bare = new RegExp(`(?:^|\\s)(${num})(?=\\s+[A-Z][a-z’' -])`), lower = new RegExp(`(^\\s*)(${num})(?=\\s+[a-z]{3})`), said = new RegExp(FWORD + "\\s*" + num + "(?![\\d])"), out = [];
   for (let p = Math.max(0, n.lo - 1); p < Math.min(book.boxes.length, n.hi); p++) {
     const B = book.boxes[p], sizes = B.filter((b) => b.text.length > 50).map((b) => b.size).sort((a, b) => a - b), body = sizes[sizes.length >> 1] || 0;
     for (let i = 0; i < B.length; i++) {
       const b = B[i]; let m = named.exec(b.text); if (m && /(?:in|see|of|and|from|to|by)\s*$/i.test(b.text.slice(0, m.index + m[0].length - m[1].length))) m = null;
-      if (!m) { m = bare.exec(b.text); if (m && !(b.size < 0.97 * body || [p - 1, p, p + 1].some((q) => (book.boxes[q] || []).some((x) => said.test(x.text))))) m = null; }
+      if (!m) { m = bare.exec(b.text) || (b.text.length < 70 && lower.exec(b.text)); if (m && SENTENCE.test(b.text.slice(m.index + m[0].length))) m = null; if (m && !(b.size < 0.97 * body || [p - 1, p, p + 1].some((q) => (book.boxes[q] || []).some((x) => said.test(x.text))))) m = null; }
       if (!m) continue;
-      const at = m.index + m[0].length - m[1].length, k = W(b) / Math.max(1, b.text.length), rest = b.text.slice(at + m[1].length), next = /\s\d+\.\d+\s+[A-Z]/.exec(rest);
-      const rect = { x0: b.x0 + at * k, y0: b.y0, x1: next ? b.x0 + (at + m[1].length + next.index) * k : b.x1, y1: b.y1 };
-      out.push({ p, rect, text: "Figure " + b.text.slice(at, next ? at + m[1].length + next.index : undefined).replace(new RegExp("^" + FWORD + "\\s*"), "").trim() });
+      const num0 = m[2] || m[1], at = m.index + m[0].length - num0.length, k = W(b) / Math.max(1, b.text.length), rest = b.text.slice(at + num0.length), next = /\s\d+\.\d+\s+[A-Z]/.exec(rest);
+      const rect = { x0: b.x0 + at * k, y0: b.y0, x1: next ? b.x0 + (at + num0.length + next.index) * k : b.x1, y1: b.y1 };
+      out.push({ p, rect, text: "Figure " + b.text.slice(at, next ? at + num0.length + next.index : undefined).replace(new RegExp("^" + FWORD + "\\s*"), "").trim() });
     }
   }
   return out;
