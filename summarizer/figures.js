@@ -280,9 +280,210 @@ function oneArea(pno, img, pw, ph, boxes, { top, mask = [], only = null }) {
   return out;
 }
 
+// ------------------------------------------------------------ the rule --
+// 3.52 (his rule, Dec 31: "the pictures must be there; an author only puts one in to explain something on it"):
+// every figure the summary names must be in its PDF. One that the finder above didn't get is looked for again from
+// its caption: the caption may stand at the top of the page after its picture (books 14, 20), under a line of
+// licence text (book 44), or beside it. Last resort is the whole page of the book, so the picture is there in any case.
+const FWORD = "(?:Figures?|FIGURES?|Figs?\\.?|FIGS?\\.?|Plate|PLATE|الشكل|شكل)";
+const tight = (s) => String(s).replace(/\s+/g, "").replace(/[–—-]/g, ".").replace(/\.+$/, "");
+const NUM = "(?:[A-Z]{1,2}[.\\-–]?)?\\d+[A-Z]?(?:\\s?[.\\-–]\\s?(?:\\d+[A-Z]?|[A-Z]\\d*(?![A-Za-z]))|\\.[a-z](?![A-Za-z0-9]))*[a-h]?(?![A-Za-z0-9])";
+
+/** A hyphen has several characters ("Fig. 2‐1" in book 13): all read as the plain one. */
+const plain = (t) => String(t).replace(/[\u2010\u2011\u2012\u2212\u00ad]/g, "-");
+export const plainBook = (book) => book.plain ? book : { ...book, plain: true, boxes: book.boxes.map((B) => {
+  const L = B.map((b) => ({ ...b, text: plain(b.text) })), half = new RegExp("^\\s*" + FWORD + "\\s*[A-Z]?\\d*$");
+  // "Fig. 2" + "-2. Large scale": the hyphen came from another font, so the line was read in two
+  for (let i = 0; i < L.length; i++) if (half.test(L[i].text)) { const j = L.findIndex((c, k) => k !== i && Math.abs(c.y1 - L[i].y1) < 0.6 * L[i].size && c.x0 >= L[i].x1 - 2 && c.x0 - L[i].x1 < 1.2 * L[i].size && /^\s*[-–—.\d]/.test(c.text)); if (j >= 0) { const c = L[j]; L[i] = { ...L[i], ...union(L[i], c), text: L[i].text.trimEnd() + (/\d$/.test(L[i].text) ? "" : " ") + c.text.trimStart() }; L.splice(j, 1); if (j < i) i--; i--; } }
+  return L;
+}) };
+/** One marker can name several figures ("1.7, 1.8", "12.9–12.11"): -> the markers one by one. */
+export function splitMarker(raw) {
+  const t = plain(raw).trim(); if (/^p(?:age|\.)?\s*\d/i.test(t)) return [t];
+  const ids = [...t.matchAll(new RegExp(NUM, "g"))].map((m) => m[0].trim()); if (ids.length < 2 && !/\d\s*[–-]\s*\d/.test(t)) return [t];
+  if (t.replace(new RegExp(NUM, "g"), " ").replace(/\b(?:and|to|or|figures?|figs?|panels?)\b|[\s,،;&.()–-]/gi, "")) return [t];
+  // "12.9–12.11" reads as one number: both ends share what stands before the last dot
+  const out = []; for (const id of ids) {
+    const m = /^(.*?[.])(\d+)\s?[–-]\s?(?:\1)?(\d+)$/.exec(id), n = m && +m[3] - +m[2];
+    const two = !m && /^((?:[A-Z]{1,2}\.?)?\d+[A-Z]?)\.(\d+)\s?[–-]\s?\1\.(\d+)$/.exec(id);
+    if (two && +two[3] > +two[2] && +two[3] - +two[2] < 30) for (let i = +two[2]; i <= +two[3]; i++) out.push(`${two[1]}.${i}`);
+    else if (m && n > 0 && n < 30 && id.includes("–")) for (let i = +m[2]; i <= +m[3]; i++) out.push(m[1] + i);
+    else out.push(id);
+  }
+  return out;
+}
+/** "5.20 (again)", "13.23 (part 2)", "9.21-i" -> the number itself; "2 Ozone, O3" stays a label. */
+export const coreId = (raw) => { const m = new RegExp("^\\s*(" + NUM + ")(?=\\s*\\(|\\s+[a-h]\\b|-[a-z])").exec(String(raw)); return m && /\./.test(tight(m[1])) ? tight(m[1]) : null; };
+/** What a summary needs: [{raw, id | page | label, lo, hi, said}]; said = only spoken of in the text, no marker. Pages are 1-based. */
+export function needsOf(parts) {
+  const out = [], seen = new Set();
+  const add = (n) => { const k = (n.id || n.raw) + (n.page || n.label || !/\./.test(n.id || "") ? "@" + n.lo : ""); if (!seen.has(k)) { seen.add(k); out.push(n); } };
+  for (const p of parts) {
+    if (!p.clean) continue; const said = plain(p.clean), lo = p.start + 1, hi = p.end + 1, mk = /\[\s*(?:FIGURE|FIG\.?|الشكل|شكل)\s*[:#]?\s*([^\]\n]{1,90}?)\s*\]/gi;
+    for (const m of said.matchAll(mk)) for (const raw of splitMarker(m[1])) {
+      const pg = /^p(?:age|\.)?\s*(\d+)/i.exec(raw);
+      if (pg) add({ raw, page: +pg[1], lo, hi }); else if (new RegExp("^" + NUM + "$").test(raw.trim())) add({ raw, id: tight(raw), lo, hi }); else if (coreId(raw)) add({ raw, id: coreId(raw), lo, hi }); else add({ raw, label: raw.trim(), lo, hi });
+    }
+    for (const m of said.replace(mk, " ").matchAll(new RegExp(`\\b(?:Figures?|Figs?\\.?|FIGURE)\\s*(${NUM})`, "g"))) { const id = tight(m[1]); if (/\./.test(id) && !seen.has(id)) add({ raw: id, id, lo, hi, said: true }); }
+  }
+  return out;
+}
+export const sameFig = (id, k) => { const a = k.split("-")[0]; return a === id || k === id || a === id.replace(/(\d)[A-Ha-h]$/, "$1") || a.startsWith(id) && /^[A-Ha-h]$/.test(a.slice(id.length)); };
+
+/** Where the book writes this figure's caption: [{p (0-based), rect, text}], the part's own pages first. */
+function spots(n, book) {
+  const out = [], base = n.id && n.id.replace(/(\d)[A-Ha-h]$/, "$1"), lab = n.label && tight(n.label.split(",")[0]).toLowerCase(), head = new RegExp("^\\s*[\\[(]?\\s*" + FWORD + "\\s*");
+  for (let p = 0; p < book.boxes.length; p++) {
+    const L = book.boxes[p]; let on = 0; const here = [];
+    for (let i = 0; i < L.length; i++) {
+      const t = L[i].text, m = head.exec(t); if (m) on++;
+      let ok = false;
+      if (base && m) { const r = tight(t.slice(m[0].length)); ok = r.startsWith(base) && !/^(?:\d|\.\d)/.test(r.slice(base.length)) && !SENTENCE.test(t.slice(m[0].length).replace(new RegExp("^\\s*" + NUM), "")); }
+      else if (lab && lab.length > 4) ok = tight(t).toLowerCase().startsWith(lab);
+      if (!ok) continue;
+      let rect = { x0: L[i].x0, y0: L[i].y0, x1: L[i].x1, y1: L[i].y1 }, text = t;
+      const only = new RegExp("^\\s*" + FWORD + "\\s*" + NUM + "\\s*$").test(t);
+      for (let j = i + 1; j < Math.min(L.length, i + 14); j++) { const b = L[j]; if (only && (/^[a-z]/.test(b.text) || b.x0 > rect.x1 + 20) || b.y0 - rect.y1 > b.size * 0.5 || b.y0 < rect.y0 || head.test(b.text) || Math.abs(b.size - L[i].size) > 0.6) break; rect = union(rect, b); text += " " + b.text; }
+      here.push({ p, line: t, rect, text: text.replace(/\s+/g, " ").trim() });
+    }
+    if (on < 9 || here.length && p + 1 >= n.lo && p + 1 <= n.hi) out.push(...here);   // a list of figures at the front is not the place
+  }
+  const real = (s) => (/^\s*[\[(]?\s*(?:FIG|PLATE)/.test(s.line) || new RegExp("^\\s*[\\[(]?\\s*" + FWORD + "\\s*" + NUM + "(?:\\s*[.:|—–-]|\\s+[A-Z(“\"]|\\s*$)").test(s.line) ? 0 : 1); out.sort((a, b) => real(a) - real(b));   // «Figure 2 traces …» is a sentence, «FIGURE 2 Orbit» a caption
+  if (out.length && !real(out[0])) while (real(out[out.length - 1])) out.pop();   // a caption anywhere beats a sentence that happens to begin with the number
+  const own = out.filter((s) => s.p + 1 >= n.lo && s.p + 1 <= n.hi); return own.length ? own : n.label || !/\./.test(n.id || "") ? [] : out;
+}
+/**
+ * Captions that don't begin their line with the word: "5.45 Double refraction by calcite" (book 58), two on one line
+ * ("6.102 Granite 6.103 Granodiorite"), or a label of the drawing before it ("legs Figure 1–43 Drosophila", book 38).
+ */
+function inLine(n, book, loose) {
+  const id = n.id && n.id.replace(/(\d)[A-Ha-h]$/, "$1"); if (!id || !/\./.test(id)) return [];
+  const num = id.replace(/\./g, "\\s?[.–-]\\s?"), named = new RegExp(`(?:^|[^(\\w]\\s*)(${FWORD}\\s*${num})(?=\\s*[.:|]?(?:\\s+[A-Z(“"]|\\s*$))`), bare = new RegExp(`(?:^|\\s)(${num}[a-h]?)(?=\\s+[A-Z][a-z’' -])`), lower = new RegExp(`(^\\s*)(${num})(?=\\s+[a-z]{3})`), said = new RegExp(FWORD + "\\s*" + num + "(?![\\d])"), out = [];
+  let tl = null; const told = () => { if (tl === null) { tl = false; for (let q = n.lo - 1; q < n.hi && !tl; q++) tl = (book.boxes[q] || []).some((x) => said.test(x.text)); } return tl; };   // the part's text speaks of this figure
+  for (let p = Math.max(0, n.lo - 1); p < Math.min(book.boxes.length, n.hi); p++) {
+    const B = book.boxes[p], sizes = B.filter((b) => b.text.length > 50).map((b) => b.size).sort((a, b) => a - b), body = sizes[sizes.length >> 1] || 0;
+    for (let i = 0; i < B.length; i++) {
+      const b = B[i]; let m = named.exec(b.text); if (m && /(?:in|see|of|and|from|to|by|use|using|with|on|or|the)\s*$/i.test(b.text.slice(0, m.index + m[0].length - m[1].length))) m = null;
+      if (!m && loose) { m = bare.exec(b.text) || (b.text.length < 70 && lower.exec(b.text)); const end = m && b.text.slice(m.index + m[0].length); if (m && (body && b.size > 1.1 * body || b.y0 > 0.92 * book.sizes[p][1] || b.y1 < 0.09 * book.sizes[p][1] || /\|\s*\d+\s*$/.test(end) || end === end.toUpperCase())) m = null; /* a heading or the line at the page's edge */ if (m && SENTENCE.test(b.text.slice(m.index + m[0].length))) m = null; if (m && !(b.size < 0.97 * body || told() || book.bare >= 3)) m = null; else if (m) book.bare = (book.bare || 0) + (tl ? 1 : 0); }
+      if (!m) continue;
+      const num0 = m[2] || m[1], at = m.index + m[0].length - num0.length, k = W(b) / Math.max(1, b.text.length), rest = b.text.slice(at + num0.length), next = /\s\d+\.\d+\s+[A-Z]/.exec(rest);
+      const rect = { x0: b.x0 + at * k, y0: b.y0, x1: next ? b.x0 + (at + num0.length + next.index) * k : b.x1, y1: b.y1 };
+      out.push({ p, rect, text: "Figure " + b.text.slice(at, next ? at + num0.length + next.index : undefined).replace(new RegExp("^" + FWORD + "\\s*"), "").trim() });
+    }
+  }
+  return out;
+}
+/** Some books start their figures again in every chapter ("FIGURE 8") and the summary says 2.8: figure 8 inside this part, on a page of chapter 2. */
+function inChapter(n, book) {
+  const m = /^([A-Z]?\d*)\.(\d+[a-h]?)$/.exec(n.id || ""); if (!m || !m[1]) return [];
+  const ch = new RegExp(`(?:^|[^\\d.])${m[1]}\\s?[-–.]\\s?\\d+(?![\\d.])`), sign = (p) => [p - 1, p, p + 1].reduce((a, q) => a + (book.boxes[q] || []).filter((b) => b.text.length < 70 && ch.test(b.text)).length, 0);
+  return spots({ ...n, id: m[2] }, book).map((s) => ({ s, v: sign(s.p) })).filter((x) => x.v).map((x) => x.s);
+}
+/** The pictures of a page whatever is known of them: big ink, near pieces joined. */
+function pictures(img, pw, ph, boxes, taken) {
+  let r = inkRegions(img, pw, ph, boxes).filter((x) => W(x) >= 24 && H(x) >= 18 && !(x.y1 < 0.09 * ph) && (x.lineish < 0.97 || x.fill > 0.45) && !(W(x) > 0.85 * pw && H(x) < 8)).map((x) => ({ x0: x.x0, y0: x.y0, x1: x.x1, y1: x.y1 }));
+  const wordy = (a) => boxes.some((b) => b.text.length > 55 && inter(b, a));
+  for (let i = 0; i < r.length; i++) for (let j = 0; j < r.length; j++) if (i !== j && inter(grow(r[i], 14), r[j]) && !(wordy(union(r[i], r[j])) && !wordy(r[i]) && !wordy(r[j]))) { r[i] = union(r[i], r[j]); r.splice(j, 1); i = -1; break; }
+  const part = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)) / (W(a) * H(a));
+  const free = r.filter((x) => !taken.some((t) => part(x, t) > 0.3)), big = free.filter((x) => W(x) >= 40 && H(x) >= 30 && W(x) * H(x) > 1800);
+  big.small = free.filter((x) => !big.includes(x)); return big;   // a small piece only comes along with a big one beside it
+}
+/**
+ * Looks again for every needed figure that isn't among `found`. env.look(p) paints a page and gives its pixels.
+ * Each need gets .state: "ok" (there), "again" (found now), "page" (the whole page), "gone" (the book itself has no picture there),
+ * "none" (the book never shows such a figure) or "missing". Returns the new figures.
+ */
+export async function rescue(needs, found, book, env) {
+  book = plainBook(book);
+  const out = [], cache = new Map(), all = () => [...found, ...out], look = async (p) => { if (p < 0 || p >= book.boxes.length) return null; if (!cache.has(p)) { if (cache.size > 6) cache.delete(cache.keys().next().value); cache.set(p, await env.look(p)); } return cache.get(p); };
+  const pics = async (p) => { const img = await look(p); if (!img) return []; const [pw, ph] = book.sizes[p]; return pictures(img, pw, ph, book.boxes[p], all().filter((f) => f.page === p + 1 && (f.caption || f.again)).map((f) => f.rect)); };
+  const labels = (p, r, c) => { const r0 = r; for (let t = 0; t < 3; t++) { let more = false; for (const b of book.boxes[p]) if (b.text.length < 40 && inter(grow(r, 14), b) && !contains(r, b) && !(c && inter(b, c))) { r = union(r, b); more = true; } if (!more) break; } const [pw, ph] = book.sizes[p]; r = grow(r, 4); if (c) { if (c.y0 >= r0.y1 - 8) r.y1 = Math.max(r0.y1, Math.min(r.y1, c.y0 - 1)); if (c.y1 <= r0.y0 + 8) r.y0 = Math.min(r0.y0, Math.max(r.y0, c.y1 + 1)); } return { x0: Math.max(0, r.x0), y0: Math.max(0, r.y0), x1: Math.min(pw, r.x1), y1: Math.min(ph, r.y1) }; };
+  const wholePage = (p) => { const [pw, ph] = book.sizes[p], b = book.boxes[p]; const y0 = Math.max(0, Math.min(...b.map((x) => x.y0), 0.06 * ph) - 4); return { x0: 0.03 * pw, y0, x1: 0.97 * pw, y1: Math.min(ph, 0.97 * ph) }; };
+  const whole = new Set();   // pages already given whole: never twice
+  const caps = (p) => captions(book.boxes[p]).map((c) => c.rect), over = (a, b) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 0;
+  /** all pieces that belong with the first one: next to it, no caption or running text between */
+  const chain = (p, list, first, cs) => { let r = first; const rest = [...list, ...(list.small || [])].filter((x) => x !== first); for (let more = true; more;) { more = false; for (const x of rest) { const u = union(r, x); if (contains(r, x) || Math.max(r.y0 - x.y1, x.y0 - r.y1) > 30 || Math.max(r.x0 - x.x1, x.x0 - r.x1) > 60 || cs.some((c) => inter(c, u)) || book.boxes[p].some((b) => b.text.length > 60 && inter(b, u) && !inter(b, r) && !inter(b, x))) continue; r = u; more = true; } } return r; };
+  /** What stands right over (or under) a caption, up to the running text, whatever it is made of: thin drawings, tables in letters. null = an empty place. */
+  const LICENCE = /©|licen[cs]e|creative\s*commons|rights reserved|fair use|copyright|courtesy of|ocw\.mit/i;
+  const strip = async (p, c, up, cs, far = 60) => {
+    const img = await look(p), [pw, ph] = book.sizes[p], B = book.boxes[p].filter((b) => !inter(b, c));
+    // a caption in the margin has its own column: the running text beside it is not over it
+    let cl = 0, cr = pw; for (const b of B) if (b.text.length > 30 && b.y1 > c.y0 - 160 && b.y0 < c.y1 + 160) { if (b.x1 <= c.x0 + 4) cl = Math.max(cl, b.x1); else if (b.x0 >= c.x1 - 4) cr = Math.min(cr, b.x0); }
+    const side = cl > 0 || cr < pw, wide = side ? { x0: Math.max(cl, c.x0 - 20), x1: Math.min(cr, c.x1 + 20) } : { x0: Math.min(c.x0, 0.3 * pw), x1: Math.max(c.x1, 0.7 * pw) };
+    let lim = up ? 0 : ph; for (const b of B) { const cap = cs.some((o) => inter(o, b)); if (!(b.text.length > (side ? 28 : 60) || cap) || !over(b, wide)) continue; if (up ? b.y1 <= c.y0 + 3 && b.y1 > lim : b.y0 >= c.y1 - 3 && b.y0 < lim) lim = up ? b.y1 : b.y0; }
+    const y0 = up ? lim : c.y1, y1 = up ? c.y0 : lim; if (y1 - y0 < 14) return null;
+    const ok = (x) => x.y0 >= y0 - 3 && x.y1 <= y1 + 3 && x.y1 > 0.06 * ph && x.y0 < 0.94 * ph && x.x1 > 0.05 * pw && x.x0 < 0.95 * pw && x.x0 >= cl - 2 && x.x1 <= cr + 2;
+    const ink = inkRegions(img, pw, ph, book.boxes[p]).filter((x) => ok(x) && W(x) >= 10 && H(x) >= 2 && !(H(x) < 8 && W(x) > 0.6 * pw)), txt = B.filter((b) => ok(b) && !LICENCE.test(b.text));
+    // from the caption outward, as long as the pieces follow one another
+    const L = [...ink.map((x) => ({ x, i: 1 })), ...txt.map((x) => ({ x, i: 0 }))].sort((a, b) => up ? b.x.y1 - a.x.y1 : a.x.y0 - b.x.y0); let rect = null, e = up ? c.y0 : c.y1, n = 0, k = 0, thin = 0;
+    for (const { x, i } of L) { if ((up ? e - x.y1 : x.y0 - e) > (rect ? 30 : far)) break; const u = { x0: x.x0, y0: x.y0, x1: x.x1, y1: x.y1 }; rect = rect ? union(rect, u) : u; e = up ? Math.min(e, x.y0) : Math.max(e, x.y1); if (!i) n++; else if (H(x) >= 8) k++; else thin++; }
+    return rect && (k || n >= 4 || thin && n >= 2) && H(rect) >= 10 && W(rect) >= 40 ? rect : null;
+  };
+  /** A table or listing between ruled lines over (or under) the caption, whatever the length of its rows. */
+  const ruled = async (p, c, up) => {
+    const img = await look(p), [pw, ph] = book.sizes[p], R = inkRegions(img, pw, ph, book.boxes[p]).filter((x) => W(x) > 0.35 * pw && (x.lineish > 0.6 || H(x) < 8) && x.y0 > 0.09 * ph && x.y1 < 0.95 * ph && over(x, c) && (up ? x.y1 <= c.y0 + 3 : x.y0 >= c.y1 - 3)).sort((a, b) => up ? b.y1 - a.y1 : a.y0 - b.y0);
+    if (!R.length || (up ? c.y0 - R[0].y1 : R[0].y0 - c.y1) > 40) return null; let u = null; for (const x of R) { if (u && (up ? u.y0 - x.y1 : x.y0 - u.y1) > 260) break; u = u ? union(u, x) : { x0: x.x0, y0: x.y0, x1: x.x1, y1: x.y1 }; }
+    for (const b of book.boxes[p]) if (inter(b, u) && b.x0 > 0.05 * pw && b.x1 < 0.95 * pw) u = { ...u, x0: Math.min(u.x0, b.x0), x1: Math.max(u.x1, b.x1) };
+    return H(u) > 24 ? u : null;
+  };
+  /** Is there an empty place by the caption where a picture stood? (a book that lost its pictures) */
+  const empty = async (p, c) => {
+    const img = await look(p), [pw, ph] = book.sizes[p], all = [...inkRegions(img, pw, ph, book.boxes[p]).filter((x) => H(x) < 0.8 * ph), ...book.boxes[p].filter((b) => !LICENCE.test(b.text))].filter((x) => !inter(x, c) && over(x, c));
+    const a = Math.max(0.09 * ph, ...all.filter((x) => x.y1 <= c.y0 + 3).map((x) => x.y1)), z = Math.min(0.93 * ph, ...all.filter((x) => x.y0 >= c.y1 - 3).map((x) => x.y0)); return c.y0 - a > 40 || z - c.y1 > 40 && c.y0 < 0.13 * ph || c.y0 < 0.13 * ph && !book.boxes[p].some((b) => inter(b, { x0: 0, x1: pw, y0: 0, y1: c.y0 - 2 }) && b.y1 > 0.09 * ph);
+  };
+  for (let round = 0; round < 2; round++) for (const n of needs) {   // twice: how this book writes its captions is known better after the first round
+    if (round && !(n.state === "missing" && book.bare >= 3)) continue;
+    if (n.page) {
+      if (all().some((f) => f.page === n.page || f.forPage === n.page)) { n.state = "ok"; continue; }
+      const p = n.page - 1, l = await pics(p); if (!l.length) {   // the text about a picture that fills the page beside it (book 39)
+        n.state = "none"; for (const q of [p - 1, p + 1]) { const big = (await pics(q)).filter((x) => W(x) * H(x) > 0.12 * book.sizes[q][0] * book.sizes[q][1] && !caps(q).some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 90)); if (!big.length) continue; big.sort((a, b) => W(b) * H(b) - W(a) * H(a)); const r = labels(q, chain(q, big, big[0], [])); out.push({ id: `p${n.page}-1`, page: q + 1, forPage: n.page, rect: r, y: r.y0, caption: "", again: true }); n.state = "again"; break; }
+        continue; }
+      l.sort((a, b) => W(b) * H(b) - W(a) * H(a)); const r = labels(p, chain(p, l, l[0], [])); out.push({ id: `p${n.page}-1`, page: n.page, rect: r, y: r.y0, caption: "", again: true }); n.state = "again"; continue;
+    }
+    const key = n.id || tight(n.label); if (all().some((f) => sameFig(key, f.id))) { n.state = "ok"; continue; }
+    let at = spots(n, book); if (!at.length) at = inLine(n, book); if (!at.length) at = inChapter(n, book); if (!at.length) at = inLine(n, book, true); if (!at.length) {
+      n.state = n.said || n.label ? "none" : "missing"; if (n.state === "none" || !n.id) continue;
+      // its caption can't be read (letters inside the picture): the part's page that names it and holds pictures
+      const num = new RegExp("(?:^|[^\\d.])" + n.id.replace(/(\d)[A-Ha-h]$/, "$1").replace(/\./g, "\\s?[.–-]\\s?") + "(?!\\d|[.–-]\\d)"), on = []; for (let q = n.lo - 1; q < Math.min(n.hi, book.boxes.length); q++) { const h = book.boxes[q].filter((b) => num.test(b.text)); if (h.length) on.push({ q, v: Math.min(...h.map((b) => b.text.search(num) + b.text.length / 100)) }); }
+      for (const { q } of on.sort((a, b) => a.v - b.v).slice(0, 4)) if ((await pics(q)).length) { n.state = "page"; n.at = q + 1; if (whole.has(q)) { n.twin = true; break; } whole.add(q); out.push({ id: n.id.replace(/(\d)[A-Ha-h]$/, "$1"), page: q + 1, rect: wholePage(q), y: 0, caption: `Figure ${n.id}`, again: true }); break; }
+      if (n.state === "missing" && on.length) n.at = on[0].q + 1;
+      if (n.state === "missing" && !on.length && !book.boxes.some((B) => B.some((b) => num.test(b.text)))) n.state = "none";   // the book has no such number anywhere: a slip of the summary
+      continue; }
+    let best = null, ink = false; const head = new RegExp("^\\s*" + FWORD + "\\s*\\d");
+    for (const s of at.slice(0, 3)) {
+      const { p, rect: c } = s, [, ph] = book.sizes[p], cs = caps(p).filter((x) => !inter(x, c)), l = await pics(p), put = (q, r, how) => { best = { s, p: q, r: labels(q, r, q === p ? c : null), how }; };
+      if (l.some((x) => !cs.some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 70))) ink = true;
+      const up = l.filter((x) => x.y1 <= c.y0 + 8 && over(x, c) && !cs.some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y1 <= c.y0 + 4)).sort((a, b) => b.y1 - a.y1)[0]; if (up) { put(p, chain(p, l, up, cs), "again"); break; }
+      const sUp = await strip(p, c, true, cs); if (sUp) { put(p, sUp, "again"); break; }
+      const rUp = await ruled(p, c, true); if (rUp) { put(p, rUp, "again"); break; }
+      const nothingOver = !book.boxes[p].some((b) => b.text.length > 45 && b.y1 < c.y0 - 2 && b.y0 > 0.09 * ph);
+      if (nothingOver) { const q = p - 1, lp = await pics(q), cq = q >= 0 ? caps(q) : []; const last = lp.filter((x) => !cq.some((o) => over(o, x) && o.y0 >= x.y1 - 6)).sort((a, b) => b.y1 - a.y1)[0]; if (last) { put(q, chain(q, lp, last, cq), "again"); break; } if (q >= 0) { const [qw, qh] = book.sizes[q], foot = await strip(q, { x0: 0.2 * qw, x1: 0.8 * qw, y0: 0.94 * qh, y1: 0.95 * qh }, true, cq, 0.8 * qh); if (foot && H(foot) > 14) { put(q, foot, "again"); break; } } }
+      const beside = l.filter((x) => x.y0 < c.y1 && x.y1 > c.y0 && !over(x, c)).sort((a, b) => W(b) * H(b) - W(a) * H(a))[0]; if (beside) { put(p, chain(p, l, beside, cs), "again"); break; }
+      const down = l.filter((x) => book.boxes[p].filter((b) => b.text.length > 45 && inter(b, x)).length < 4 && x.y0 >= c.y1 - 8 && over(x, c) && !cs.some((o) => over(o, x) && (o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 70 || o.y0 >= c.y1 - 4 && o.y1 <= x.y0 + 6))).sort((a, b) => a.y0 - b.y0)[0]; if (down) { put(p, chain(p, l, down, cs), "again"); break; }
+      if (c.y1 > 0.75 * ph && p + 1 < book.boxes.length) { const q = p + 1, ln = await pics(q), cq = caps(q), first = ln.filter((x) => x.y0 < 0.4 * book.sizes[q][1] && !cq.some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 70)).sort((a, b) => a.y0 - b.y0)[0]; if (first) { put(q, chain(q, ln, first, cq), "again"); break; } }
+      // a table or listing set in letters: many short lines right over or under the caption
+      const sDown = await strip(p, c, false, cs); if (sDown) { put(p, sDown, "again"); break; }
+      const rDown = await ruled(p, c, false); if (rDown) { put(p, rDown, "again"); break; }
+      if (l.some((x) => !cs.some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 70)) || !await empty(p, c)) { best = { s, p, r: wholePage(p), how: "page" }; break; }   // something is there: the page itself, so it is never missed
+    }
+    if (!best) { n.state = ink ? "missing" : "gone"; n.at = at[0].p + 1; continue; }
+    n.state = best.how; n.at = best.p + 1;
+    if (best.how === "page") { if (whole.has(best.p)) { n.twin = true; continue; } whole.add(best.p); }
+    if (best.how === "again") for (let i = found.length - 1; i >= 0; i--) { const f = found[i]; if (f.page === best.p + 1 && !f.caption && inter(f.rect, best.r)) found.splice(i, 1); }   // it was there without its name: now it has one
+    out.push({ id: n.id ? key.replace(/(\d)[A-Ha-h]$/, "$1") : key, page: best.p + 1, rect: best.r, y: best.r.y0, caption: best.s.text, again: true });
+  }
+  return out;
+}
+/** Paints a page of the book small and gives its pixels. */
+export const pageLook = (pdf, canvas) => async (p) => {
+  const page = await pdf.getPage(p + 1), vp = page.getViewport({ scale: DETECT }), cv = canvas(Math.ceil(vp.width), Math.ceil(vp.height)), ctx = cv.getContext("2d", { willReadFrequently: true });
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height); await page.render({ canvasContext: ctx, viewport: vp, intent: "print" }).promise; page.cleanup(); return ctx.getImageData(0, 0, cv.width, cv.height);
+};
+
 /** Find every figure on the given pages and cut it out as PNG.
  *  env: { canvas(w, h) -> canvas, png(canvas) -> Promise<Uint8Array>, onPage(i, n) } */
 export async function findFigures(pdf, book, pages, env) {
+  book = plainBook(book);
   let found = [];
   let i = 0; const guts = bookGutter(book, pages);
   for (const p of pages) {
@@ -305,12 +506,15 @@ export async function findFigures(pdf, book, pages, env) {
     const real = (f) => { const [w, h] = book.sizes[f.page - 1]; return W(f.rect) * H(f.rect) > 0.03 * w * h && H(f.rect) > 60 && !book.boxes[f.page - 1].some((b) => b.text.length > 45 && inter(b, f.rect)); };
     found = found.filter((f) => f.caption || env.asked.has(f.page) || real(f));
   }
+  if (env.needs) {   // 3.52: what the summary names and isn't here is looked for once more, from its caption
+    found.push(...await rescue(env.needs, found, book, { look: pageLook(pdf, env.canvas) }));
+  }
   // the same drawing in the same place on many pages is decoration (logo, border)
   const key = (f) => [f.rect.x0, f.rect.y0, f.rect.x1, f.rect.y1].map((v) => Math.round(v / 10)).join(",");
   const freq = new Map();
   for (const f of found) if (!f.caption) freq.set(key(f), (freq.get(key(f)) || 0) + 1);
   const limit = Math.max(3, 0.3 * pages.length);
-  const kept = found.filter((f) => f.caption || freq.get(key(f)) <= limit).sort((a, b) => a.page - b.page || a.y - b.y);
+  const kept = found.filter((f) => f.caption || f.again || freq.get(key(f)) <= limit).sort((a, b) => a.page - b.page || a.y - b.y);
   // one id per figure (a figure number can repeat if a caption is split)
   const used = new Set();
   for (const f of kept) {

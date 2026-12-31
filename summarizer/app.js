@@ -11,23 +11,23 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231q";
-import { marked } from "./vendor/marked.esm.js?v=20261231q";
-import * as core from "./core.js?v=20261231q";
-import { readBook } from "./pdftext.js?v=20261231q";
-import { findFigures } from "./figures.js?v=20261231q";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231q";
-import { svgToPng } from "./mathsvg.js?v=20261231q";
-import * as tts from "./tts.js?v=20261231q";
-import * as web from "./drivesend.js?v=20261231q";
-import * as rev from "./review.js?v=20261231q";
-import * as rep from "./repdf.js?v=20261231q";
-import { paintChain } from "./chain.js?v=20261231q";
-import * as ticks from "./ticks.js?v=20261231q";   // «قريته»: his own green tick
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231q";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231r";
+import { marked } from "./vendor/marked.esm.js?v=20261231r";
+import * as core from "./core.js?v=20261231r";
+import { readBook, textLines } from "./pdftext.js?v=20261231r";
+import { findFigures, needsOf, sameFig, rescue, pageLook } from "./figures.js?v=20261231r";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231r";
+import { svgToPng } from "./mathsvg.js?v=20261231r";
+import * as tts from "./tts.js?v=20261231r";
+import * as web from "./drivesend.js?v=20261231r";
+import * as rev from "./review.js?v=20261231r";
+import * as rep from "./repdf.js?v=20261231r";
+import { paintChain } from "./chain.js?v=20261231r";
+import * as ticks from "./ticks.js?v=20261231r";   // «قريته»: his own green tick
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231r";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231q";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231r";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -808,7 +808,8 @@ async function build(stem, anyway, only) {
   const pages = new Set();
   for (const p of parts) if (p.clean) for (let q = p.start; q <= p.end; q++) if (!w.skip[q]) pages.add(q);
   const asked = new Set([...text.matchAll(/\[\s*(?:FIGURE|FIG\.?)\s*[:#]?\s*p(?:age|\.)?\s*(\d+)/gi)].map((m) => +m[1]));
-  const figures = await findFigures(pdf, book, [...pages].sort((a, b) => a - b), { asked,
+  const needs = needsOf(parts);   // 3.52 (his rule, Dec 31): every figure the summary explains is in its PDF
+  const figures = await findFigures(pdf, book, [...pages].sort((a, b) => a - b), { asked, needs,
     canvas: (a, b) => el("canvas", { width: a, height: b }), png: pngOf,
     onPage: (i, n) => setLive(stem, `أبني الـPDF: أدوّر على صور الكتاب (${i} من ${n} صفحة)`, 0.4 + 0.25 * i / n),
     onCut: (i, n) => setLive(stem, `أبني الـPDF: أقص صور الكتاب (${i} من ${n})`, 0.65 + 0.15 * i / n),
@@ -828,6 +829,11 @@ async function build(stem, anyway, only) {
     setLive(stem, null);
     return named(report.mathFailed, parts);
   }
+  // 3.52: a figure that is in the book and didn't come out stops this book before its audio and Drive; one the book itself lacks doesn't
+  const absent = needs.filter((n) => n.state === "missing"), gone = needs.filter((n) => n.state === "gone"), noFig = new Set(needs.filter((n) => n.twin || ["gone", "none"].includes(n.state)).map((n) => n.raw));
+  report.unknown = report.unknown.filter((u) => !noFig.has(u));
+  if (absent.length && !anyway) throw Object.assign(new Error(`ناقصته ${absent.length} صورة يشرح عليها: ${absent.slice(0, 12).map((n) => n.raw + (n.at ? ` (صفحة ${n.at} في الكتاب)` : "")).join("، ")}`), { figs: true });
+  const figNote = async (did) => { const l = (await kv("figBooks").catch(() => null)) || {}; l[numOf(stem)] = { ...(did === "audio" && (l[numOf(stem)] || {}).sound ? { sound: true } : {}), at: Date.now(), did, again: needs.filter((n) => n.state === "again" || n.state === "page").length, gone: gone.map((n) => n.raw).slice(0, 40) }; await kv("figBooks", l); };
   // 3.39: a new PDF that lost much of what the last one had does not take its place
   // 3.42: only figures with a number count: the scraps that used to come along by the hundred (book 41) are no loss
   const isNum = (id) => !/^p\d+-\d+$/.test(id), numbered = report.placed.filter(isNum).length, was = s.report, lostWas = +((/ما عرفت (\d+) علامة/.exec(await readText(dir, REPORT) || "") || [])[1] || 0);
@@ -837,12 +843,12 @@ async function build(stem, anyway, only) {
   if (only) {   // 3.46: the PDF alone; its finished audio stays and only learns where the new pages start
     setLive(stem, "ملف الـPDF بس: أطابق صفحاته مع الصوت الموجود…", 0.97);
     const fin = await sub(root, FINAL), vn = stem + core.SHORT_SUFFIX + ".vrbook", vf = await read(fin, vn), head = await rep.readHead(vf), doc = await openPdf(bytes.slice());
-    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20261231q")); await doc.destroy();
+    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20261231r")); await doc.destroy();
     const said = `كلام الصوت في الملف الجديد ${(m.share * 100).toFixed(1)}%، والجمل تنلقى في صفحاتها ${(f.share * 100).toFixed(1)}% من ${f.all}`;
     if (m.share < 0.97 || f.share < 0.93) throw new Error("الملف الجديد ما يمشي مع صوته، فخليت القديم. " + said + (f.bad.length ? ` [${f.bad.slice(0, 12).join(" ")}]` : ""));
     await write(fin, name, bytes); await write(fin, vn, await rep.withPages(vf, m.pages));
     await update(stem, (x) => { x.report = { ...x.report, pages: report.pages, figures: figures.length, placed: report.placed.length, named: numbered }; x.repdf = Date.now(); });
-    await driveForce(name); await driveForce(vn); syncDrive(); setLive(stem, null);
+    await driveForce(name); await driveForce(vn); syncDrive(); setLive(stem, null); await figNote("pdf");
     return { said: said + `، الصور ${numbered} مرقمة من ${report.placed.length}، وما انلقى ${report.unknown.length}` + (f.bad.length ? ` [${f.bad.slice(0, 12).join(" ")}]` : "") };
   }
   await write(await sub(root, FINAL), name, bytes);
@@ -851,7 +857,7 @@ async function build(stem, anyway, only) {
   // 3.42: audio that is being made from the PDF this one replaces stops and starts over: the reading page needs the two to match page by page
   { const a = await kv("audio").catch(() => null); if (a && a.stem === stem) { stale.add(stem); if (!audioBusy) { stale.delete(stem); await dropAudio(stem); } } else await dropAudio(stem); }
   await driveForce(name);
-  syncDrive();
+  syncDrive(); await figNote("audio");
   const missing = parts.filter((p) => !p.clean).map((p) => p.index);
   const lines = [
     `الملخص: ${FINAL}/${name}`, `الصفحات: ${report.pages}`,
@@ -1030,7 +1036,7 @@ async function finishReplies(stem) {
 async function buildNow(stem) {
   const s = await loadState(stem);
   if (s.mode === "audio" || s.force || s.noCheck) return void await build(stem, true);
-  const bad = await build(stem);
+  let bad; try { bad = await build(stem); } catch (e) { if (e && e.figs) return hold(stem, "صورة ناقصة", e.message); throw e; }
   if (!bad.length) return;
   const n = (s.mathTry || 0) + 1, by = {}; for (const b of bad) if (b.k) (by[b.k] = by[b.k] || []).push(b.tex);
   const say = (b) => { const no = rev.blankEq(b.tex); return no != null ? `معادلة رقم ${no} فاضية في الملخص` : b.tex.replace(/\s+/g, " "); };
@@ -1076,6 +1082,11 @@ async function paintHeld(books) {
   const all = (await kv("checkStats").catch(() => null)) || {}; await paintReviewed(books, all).catch((e) => console.warn(e));
   const st = Object.values(all), sum = (f) => st.reduce((a, x) => a + (x[f] || 0), 0), cs = (await kv("causes").catch(() => null)) || [];
   $("checked").textContent = st.length ? `راجعت محتوى ${st.length} كتاب مع صفحاته: لقيت ${sum("found")} غلط وصلّحت ${sum("fixed")}. متوسط المراجعة ${Math.round(sum("min") / st.length)} دقيقة للكتاب.` : "";
+  {   // 3.52: where the figures stand
+    const f = (await kv("figBooks").catch(() => null)) || {}, e = Object.entries(f), l = (d, t) => { const g = e.filter(([n, x]) => d(x, n)).map(([n]) => n); return g.length ? `${t}: ${g.join("، ")}.` : ""; };
+    const lines = e.length ? [`صور الكتب: تأكدت من ${e.length} كتاب إن كل صورة يشرح عليها موجودة.`, l((x) => ["pdf", "audio"].includes(x.did) && x.again, "رجعت لها صور كانت ناقصة"), l((x, n) => x.sound && books.some((b) => b.num === +n && b.s && b.s.status !== "done"), "صوتها ينعاد مع صورها"), ...e.filter(([, x]) => x.did === "missing").map(([n, x]) => `كتاب ${n} للحين ناقصه: ${(x.out || []).join("، ") || x.why}`), l((x) => (x.gone || []).length, "فيها أرقام صور الكتاب الأصلي نفسه ما فيه رسمتها")].filter(Boolean) : [];
+    $("figSaid").classList.toggle("hide", !lines.length); $("figSaid").replaceChildren(...lines.map((t) => el("div", { className: /للحين ناقصه/.test(t) ? "bad" : "muted", textContent: t })));
+  }
   $("causesBox").classList.toggle("hide", !cs.length); $("causesN").textContent = `(${cs.length})`;
   $("causes").replaceChildren(...cs.slice(-40).reverse().map((c) => el("div", { className: "muted", textContent: `${new Date(c.t).toLocaleString("ar", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}، ${c.stem}، ${c.at}: ${c.why}` })));
 }
@@ -1334,11 +1345,46 @@ async function onlyPdf() {
   else try { const o = await doing("pdf", notStuck(b.stem, build(b.stem, false, true))); said[l[0]] = Array.isArray(o) ? "معادلة ما انرسمت، فخليته مثل ما هو: " + o.map((x) => x.tex.slice(0, 60)).join(" | ").slice(0, 200) : "تم. " + o.said; } catch (e) { setLive(b.stem, null); said[l[0]] = "ما تغيّر: " + ((e && e.message) || e); }
   await kv("repdfSaid", said); await kv("repdf", ((await kv("repdf").catch(() => null)) || []).filter((n) => n !== l[0])); poke(); return true;
 }
+/**
+ * 3.52 (his rule, Dec 31: a picture the author explains on must be there): finished books are gone through once, by number, when
+ * nothing else is being built. Only the figures their PDF lacks are looked for; when the book has them the PDF is made again, and
+ * its audio too when the old one doesn't fit any more. What came out stands in kv «figBooks» = {number: {did, again, gone}}.
+ */
+async function figLack(b) {
+  const dir = await workDir(b.stem, false).catch(() => null), text = dir && (await readText(dir, DRAFT) || await readText(dir, REPLIES)); if (!text) return null;
+  const has = new Set(), old = (/ما عرفت \d+ علامة: ([^\n]*)/.exec(await readText(dir, REPORT) || "") || [])[1] || "", unk = new Set(old.split("، "));
+  const done = await openPdf(new Uint8Array(await (await read(await sub(root, FINAL), b.stem + core.SHORT_SUFFIX + ".pdf")).arrayBuffer()));
+  for (let p = 1; p <= done.numPages; p++) { const g = await done.getPage(p); for (const l of textLines((await g.getTextContent()).items, 842, g.view)) { const m = l.size > 8.6 && l.size < 10.4 && /^\s*[\[(]?\s*(?:Figure|FIGURE|Fig\.?|FIG\.?|Plate|PLATE)?\s*((?:[A-Z]{1,2}[.\-–]?)?\d+[A-Z]?(?:\s?[.\-–]\s?(?:\d+[A-Z]?|[A-Z]\d*(?![A-Za-z]))|\.[a-z](?![A-Za-z0-9]))*[a-h]?)/.exec(l.text); if (m) has.add(m[1].replace(/\s/g, "").replace(/[–-]/g, ".")); } g.cleanup(); }
+  await done.destroy();
+  const pdf = await openPdf(await bookData(b.s.book || b.stem + ".pdf")); try {
+    const book = await readBook(pdf), needs = needsOf(core.resolvePages(core.splitReplies(text), book).map((p) => ({ ...p, clean: p.clean || core.cleanReply(p.text, b.stem + ".pdf") })));
+    const lack = needs.filter((n) => (n.id ? ![...has].some((h) => sameFig(n.id, h)) : unk.has(n.raw))); if (!lack.length) return [];
+    await rescue(lack, [], book, { look: pageLook(pdf, (a, c) => el("canvas", { width: a, height: c })) }); return lack;
+  } finally { await pdf.destroy(); }
+}
+async function figNext() {
+  const seen = (await kv("figBooks").catch(() => null)) || {}, first = (await kv("audioFirst").catch(() => null)) || []; await ticks.load();
+  const books = await queue().catch(() => []); if (first.length && books.some((x) => first.includes(x.num) && x.s && !["done", "failed"].includes(x.s.status))) return false;
+  const titles = new Map((((await kv("chainList").catch(() => null)) || {}).rows || []).map((r) => [r.n, r.t]));
+  const now = await kv("audio").catch(() => null);   // the book being read out now is left alone; its turn comes when its audio is whole
+  const b = books.find((x) => x.s && !(now && now.stem === x.stem) && ["built", "done"].includes(x.s.status) && x.s.mode !== "audio" && x.num !== Infinity && !seen[x.num] && !ticks.isRead(x.num, titles.get(x.num) || titleOf(x.stem))); if (!b) return false;
+  const note = async (o) => { const l = (await kv("figBooks").catch(() => null)) || {}; l[b.num] = { at: Date.now(), ...o }; await kv("figBooks", l); };
+  try {
+    const lack = await doing("pdf", notStuck(b.stem, figLack(b))); if (!lack) { await note({ did: "none" }); return true; }
+    const can = lack.filter((n) => n.state === "again" || n.state === "page"), out = lack.filter((n) => n.state === "missing").map((n) => n.raw + (n.at ? ` (صفحة ${n.at})` : "")), gone = lack.filter((n) => n.state === "gone").map((n) => n.raw).slice(0, 40);
+    if (!can.length) { await note({ did: out.length ? "missing" : "ok", out, gone }); return true; }
+    if (b.s.status === "built") { await update(b.stem, (x) => { x.status = "replies"; x.toBuild = Date.now(); }); await note({ did: "audio", again: can.length, gone }); return true; }   // its audio isn't made yet: the PDF first
+    const o = await doing("pdf", notStuck(b.stem, build(b.stem, false, true))).catch((e) => e);
+    if (o instanceof Error && /ما يمشي مع صوته/.test(o.message)) { setLive(b.stem, null); await update(b.stem, (x) => { x.status = "replies"; x.toBuild = Date.now(); }); await note({ did: "audio", again: can.length, gone, sound: true }); }
+    else if (o instanceof Error || Array.isArray(o)) { setLive(b.stem, null); await note({ did: "missing", out: o.figs ? out.length ? out : [o.message.slice(0, 200)] : can.map((n) => n.raw), why: Array.isArray(o) ? "معادلة ما انرسمت" : o.message.slice(0, 200) }); }
+  } catch (e) { console.warn("figNext:", e); setLive(b.stem, null); await note({ did: "missing", out: [], why: String((e && e.message) || e).slice(0, 200) }); }
+  poke(); return true;
+}
 async function buildLane() {
   while (factoryOn) {
     if (selfUpd) { await nap(5000); continue; }
     const b = (await queue().catch(() => [])).find((x) => x.s && x.s.status === "replies" && x.s.toBuild);
-    if (!b) { if (!await onlyPdf()) await nap(30000); continue; }
+    if (!b) { if (!await onlyPdf() && !await figNext()) await nap(30000); continue; }
     try { await doing("pdf", notStuck(b.stem, buildNow(b.stem))); } catch (e) { await fail(b.stem, "build", e); }
     poke();
   }

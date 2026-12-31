@@ -5,7 +5,8 @@
 // env = { PDFLib, fontkit, marked, fonts: {regular, bold, italic, bolditalic, mono, sans, sansbold},
 //         renderMath(tex, display, sizePt) -> Promise<{png, w, h, depth} | null> }
 
-const MARKER = /\[\s*(?:FIGURE|FIG\.?|الشكل|شكل)\s*[:#]?\s*([^\]\n]{1,30}?)\s*\]/gi;
+import { splitMarker, sameFig, coreId } from "./figures.js?v=20261231r";
+const MARKER = /\[\s*(?:FIGURE|FIG\.?|الشكل|شكل)\s*[:#]?\s*([^\]\n]{1,90}?)\s*\]/gi;
 const ARABIC = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
 const RTL_CHAR = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
 const LATIN = /[A-Za-z]/;
@@ -31,11 +32,12 @@ export function resolveMarker(raw, figs, lo, hi, edges, placed) {
       page = (inside.length ? inside : hits.length ? hits : [null])[0];
     }
     if (page === null) { const [a, b] = token.split("-"); page = +a; if (b) k = +b; }
-    const on = [...figs.values()].filter((f) => f.page === page).sort((a, b) => a.y - b.y);
+    const on = [...figs.values()].filter((f) => (f.forPage || f.page) === page).sort((a, b) => a.y - b.y);
     return on.length ? on[Math.min(k, on.length) - 1].id : null;
   }
   s = s.replace(/[–-]/g, ".").replace(/\s/g, "");
   let c = [...figs.keys()].filter((id) => id === s || id.split("-")[0] === s);
+  if (!c.length && s) c = [...figs.keys()].filter((id) => sameFig(coreId(raw) || s, id));   // 3.52: "31.2a" is part of 31.2
   if (lo != null) { const inside = c.filter((id) => figs.get(id).page >= lo && figs.get(id).page <= hi); if (inside.length) c = inside; }
   const fresh = c.filter((id) => !placed.includes(id));
   return (fresh.length ? fresh : c.length ? c : [null])[0];
@@ -103,7 +105,7 @@ function protect(text, store) {
   text = text.replace(/(?<![\\$\w])\$(?!\s)([^$\n]{301,2500}?)(?<![\s\\])\$(?![\w$])/g, (m, t) => ((t.match(/\\[a-zA-Z]+/g) || []).length > 3 ? `\n\n${keep("D", inRows(t))}\n\n` : m));
   // 3.45: lines of LaTeX that stand in the text with no dollar signs at all (book 66: the LU algorithm) are one block, a row each
   text = text.replace(BARE, (m) => { const rows = m.trim().split(/\n/).map((r) => r.trim()); return rows.every((r) => { let d = 0; for (const c of r.replace(/\\[{}]/g, "")) { if (c === "{") d++; else if (c === "}" && --d < 0) return false; } return !d; }) ? `\n\n${keep("D", rows.length > 1 ? `\\begin{array}{l}${rows.join(" \\\\ ")}\\end{array}` : rows[0])}\n\n` : m; });
-  text = text.replace(MARKER, (_, t) => `\n\n${keep("F", t)}\n\n`);
+  text = text.replace(MARKER, (_, t) => `\n\n${splitMarker(t).map((x) => keep("F", x)).join("\n\n")}\n\n`);   // 3.52: a marker can name several
   // what's left of equation numbering outside any math would print as code (and be read aloud)
   text = text.replace(/\\eqref\{([^}\n]*)\}/g, "($1)").replace(/\\ref\{([^}\n]*)\}/g, "$1")
     .replace(/[ \t]*\\(?:tag\*?|label)\{[^}\n]*\}/g, "").replace(/[ \t]*\\(?:nonumber|notag)\b/g, "");
