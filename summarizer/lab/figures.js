@@ -291,7 +291,12 @@ const NUM = "(?:[A-Z]{1,2}[.\\-–]?)?\\d+[A-Z]?(?:\\s?[.\\-–]\\s?(?:\\d+[A-Z]
 
 /** A hyphen has several characters ("Fig. 2‐1" in book 13): all read as the plain one. */
 const plain = (t) => String(t).replace(/[\u2010\u2011\u2012\u2212\u00ad]/g, "-");
-export const plainBook = (book) => book.plain ? book : { ...book, plain: true, boxes: book.boxes.map((B) => B.map((b) => ({ ...b, text: plain(b.text) }))) };
+export const plainBook = (book) => book.plain ? book : { ...book, plain: true, boxes: book.boxes.map((B) => {
+  const L = B.map((b) => ({ ...b, text: plain(b.text) })), half = new RegExp("^\\s*" + FWORD + "\\s*[A-Z]?\\d*$");
+  // "Fig. 2" + "-2. Large scale": the hyphen came from another font, so the line was read in two
+  for (let i = 0; i < L.length; i++) if (half.test(L[i].text)) { const j = L.findIndex((c, k) => k !== i && Math.abs(c.y1 - L[i].y1) < 0.6 * L[i].size && c.x0 >= L[i].x1 - 2 && c.x0 - L[i].x1 < 1.2 * L[i].size && /^\s*[-–—.\d]/.test(c.text)); if (j >= 0) { const c = L[j]; L[i] = { ...L[i], ...union(L[i], c), text: L[i].text.trimEnd() + (/\d$/.test(L[i].text) ? "" : " ") + c.text.trimStart() }; L.splice(j, 1); if (j < i) i--; i--; } }
+  return L;
+}) };
 /** One marker can name several figures ("1.7, 1.8", "12.9–12.11"): -> the markers one by one. */
 export function splitMarker(raw) {
   const t = plain(raw).trim(); if (/^p(?:age|\.)?\s*\d/i.test(t)) return [t];
@@ -351,7 +356,7 @@ function spots(n, book) {
  * Captions that don't begin their line with the word: "5.45 Double refraction by calcite" (book 58), two on one line
  * ("6.102 Granite 6.103 Granodiorite"), or a label of the drawing before it ("legs Figure 1–43 Drosophila", book 38).
  */
-function inLine(n, book) {
+function inLine(n, book, loose) {
   const id = n.id && n.id.replace(/(\d)[A-Ha-h]$/, "$1"); if (!id || !/\./.test(id)) return [];
   const num = id.replace(/\./g, "\\s?[.–-]\\s?"), named = new RegExp(`(?:^|[^(\\w]\\s*)(${FWORD}\\s*${num})(?=\\s*[.:|]?(?:\\s+[A-Z(“"]|\\s*$))`), bare = new RegExp(`(?:^|\\s)(${num}[a-h]?)(?=\\s+[A-Z][a-z’' -])`), lower = new RegExp(`(^\\s*)(${num})(?=\\s+[a-z]{3})`), said = new RegExp(FWORD + "\\s*" + num + "(?![\\d])"), out = [];
   let tl = null; const told = () => { if (tl === null) { tl = false; for (let q = n.lo - 1; q < n.hi && !tl; q++) tl = (book.boxes[q] || []).some((x) => said.test(x.text)); } return tl; };   // the part's text speaks of this figure
@@ -359,7 +364,7 @@ function inLine(n, book) {
     const B = book.boxes[p], sizes = B.filter((b) => b.text.length > 50).map((b) => b.size).sort((a, b) => a - b), body = sizes[sizes.length >> 1] || 0;
     for (let i = 0; i < B.length; i++) {
       const b = B[i]; let m = named.exec(b.text); if (m && /(?:in|see|of|and|from|to|by|use|using|with|on|or|the)\s*$/i.test(b.text.slice(0, m.index + m[0].length - m[1].length))) m = null;
-      if (!m) { m = bare.exec(b.text) || (b.text.length < 70 && lower.exec(b.text)); if (body && b.size > 1.1 * body) m = null; if (m && SENTENCE.test(b.text.slice(m.index + m[0].length))) m = null; if (m && !(b.size < 0.97 * body || told() || book.bare >= 3)) m = null; else if (m) book.bare = (book.bare || 0) + (tl ? 1 : 0); }
+      if (!m && loose) { m = bare.exec(b.text) || (b.text.length < 70 && lower.exec(b.text)); const end = m && b.text.slice(m.index + m[0].length); if (m && (body && b.size > 1.1 * body || b.y0 > 0.92 * book.sizes[p][1] || b.y1 < 0.09 * book.sizes[p][1] || /\|\s*\d+\s*$/.test(end) || end === end.toUpperCase())) m = null; /* a heading or the line at the page's edge */ if (m && SENTENCE.test(b.text.slice(m.index + m[0].length))) m = null; if (m && !(b.size < 0.97 * body || told() || book.bare >= 3)) m = null; else if (m) book.bare = (book.bare || 0) + (tl ? 1 : 0); }
       if (!m) continue;
       const num0 = m[2] || m[1], at = m.index + m[0].length - num0.length, k = W(b) / Math.max(1, b.text.length), rest = b.text.slice(at + num0.length), next = /\s\d+\.\d+\s+[A-Z]/.exec(rest);
       const rect = { x0: b.x0 + at * k, y0: b.y0, x1: next ? b.x0 + (at + num0.length + next.index) * k : b.x1, y1: b.y1 };
@@ -394,12 +399,13 @@ export async function rescue(needs, found, book, env) {
   const pics = async (p) => { const img = await look(p); if (!img) return []; const [pw, ph] = book.sizes[p]; return pictures(img, pw, ph, book.boxes[p], all().filter((f) => f.page === p + 1 && (f.caption || f.again)).map((f) => f.rect)); };
   const labels = (p, r, c) => { const r0 = r; for (let t = 0; t < 3; t++) { let more = false; for (const b of book.boxes[p]) if (b.text.length < 40 && inter(grow(r, 14), b) && !contains(r, b) && !(c && inter(b, c))) { r = union(r, b); more = true; } if (!more) break; } const [pw, ph] = book.sizes[p]; r = grow(r, 4); if (c) { if (c.y0 >= r0.y1 - 8) r.y1 = Math.max(r0.y1, Math.min(r.y1, c.y0 - 1)); if (c.y1 <= r0.y0 + 8) r.y0 = Math.min(r0.y0, Math.max(r.y0, c.y1 + 1)); } return { x0: Math.max(0, r.x0), y0: Math.max(0, r.y0), x1: Math.min(pw, r.x1), y1: Math.min(ph, r.y1) }; };
   const wholePage = (p) => { const [pw, ph] = book.sizes[p], b = book.boxes[p]; const y0 = Math.max(0, Math.min(...b.map((x) => x.y0), 0.06 * ph) - 4); return { x0: 0.03 * pw, y0, x1: 0.97 * pw, y1: Math.min(ph, 0.97 * ph) }; };
+  const whole = new Set();   // pages already given whole: never twice
   const caps = (p) => captions(book.boxes[p]).map((c) => c.rect), over = (a, b) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 0;
   /** all pieces that belong with the first one: next to it, no caption or running text between */
   const chain = (p, list, first, cs) => { let r = first; const rest = [...list, ...(list.small || [])].filter((x) => x !== first); for (let more = true; more;) { more = false; for (const x of rest) { const u = union(r, x); if (contains(r, x) || Math.max(r.y0 - x.y1, x.y0 - r.y1) > 30 || Math.max(r.x0 - x.x1, x.x0 - r.x1) > 60 || cs.some((c) => inter(c, u)) || book.boxes[p].some((b) => b.text.length > 60 && inter(b, u) && !inter(b, r) && !inter(b, x))) continue; r = u; more = true; } } return r; };
   /** What stands right over (or under) a caption, up to the running text, whatever it is made of: thin drawings, tables in letters. null = an empty place. */
   const LICENCE = /©|licen[cs]e|creative\s*commons|rights reserved|fair use|copyright|courtesy of|ocw\.mit/i;
-  const strip = async (p, c, up, cs) => {
+  const strip = async (p, c, up, cs, far = 60) => {
     const img = await look(p), [pw, ph] = book.sizes[p], B = book.boxes[p].filter((b) => !inter(b, c));
     // a caption in the margin has its own column: the running text beside it is not over it
     let cl = 0, cr = pw; for (const b of B) if (b.text.length > 30 && b.y1 > c.y0 - 160 && b.y0 < c.y1 + 160) { if (b.x1 <= c.x0 + 4) cl = Math.max(cl, b.x1); else if (b.x0 >= c.x1 - 4) cr = Math.min(cr, b.x0); }
@@ -410,7 +416,7 @@ export async function rescue(needs, found, book, env) {
     const ink = inkRegions(img, pw, ph, book.boxes[p]).filter((x) => ok(x) && W(x) >= 10 && H(x) >= 2 && !(H(x) < 8 && W(x) > 0.6 * pw)), txt = B.filter((b) => ok(b) && !LICENCE.test(b.text));
     // from the caption outward, as long as the pieces follow one another
     const L = [...ink.map((x) => ({ x, i: 1 })), ...txt.map((x) => ({ x, i: 0 }))].sort((a, b) => up ? b.x.y1 - a.x.y1 : a.x.y0 - b.x.y0); let rect = null, e = up ? c.y0 : c.y1, n = 0, k = 0, thin = 0;
-    for (const { x, i } of L) { if ((up ? e - x.y1 : x.y0 - e) > (rect ? 30 : 60)) break; const u = { x0: x.x0, y0: x.y0, x1: x.x1, y1: x.y1 }; rect = rect ? union(rect, u) : u; e = up ? Math.min(e, x.y0) : Math.max(e, x.y1); if (!i) n++; else if (H(x) >= 8) k++; else thin++; }
+    for (const { x, i } of L) { if ((up ? e - x.y1 : x.y0 - e) > (rect ? 30 : far)) break; const u = { x0: x.x0, y0: x.y0, x1: x.x1, y1: x.y1 }; rect = rect ? union(rect, u) : u; e = up ? Math.min(e, x.y0) : Math.max(e, x.y1); if (!i) n++; else if (H(x) >= 8) k++; else thin++; }
     return rect && (k || n >= 4 || thin && n >= 2) && H(rect) >= 10 && W(rect) >= 40 ? rect : null;
   };
   /** A table or listing between ruled lines over (or under) the caption, whatever the length of its rows. */
@@ -435,11 +441,11 @@ export async function rescue(needs, found, book, env) {
       l.sort((a, b) => W(b) * H(b) - W(a) * H(a)); const r = labels(p, chain(p, l, l[0], [])); out.push({ id: `p${n.page}-1`, page: n.page, rect: r, y: r.y0, caption: "", again: true }); n.state = "again"; continue;
     }
     const key = n.id || tight(n.label); if (all().some((f) => sameFig(key, f.id))) { n.state = "ok"; continue; }
-    let at = spots(n, book); if (!at.length) at = inLine(n, book); if (!at.length) at = inChapter(n, book); if (!at.length) {
+    let at = spots(n, book); if (!at.length) at = inLine(n, book); if (!at.length) at = inChapter(n, book); if (!at.length) at = inLine(n, book, true); if (!at.length) {
       n.state = n.said || n.label ? "none" : "missing"; if (n.state === "none" || !n.id) continue;
       // its caption can't be read (letters inside the picture): the part's page that names it and holds pictures
       const num = new RegExp("(?:^|[^\\d.])" + n.id.replace(/(\d)[A-Ha-h]$/, "$1").replace(/\./g, "\\s?[.–-]\\s?") + "(?!\\d|[.–-]\\d)"), on = []; for (let q = n.lo - 1; q < Math.min(n.hi, book.boxes.length); q++) { const h = book.boxes[q].filter((b) => num.test(b.text)); if (h.length) on.push({ q, v: Math.min(...h.map((b) => b.text.search(num) + b.text.length / 100)) }); }
-      for (const { q } of on.sort((a, b) => a.v - b.v).slice(0, 4)) if ((await pics(q)).length) { n.state = "page"; n.at = q + 1; out.push({ id: n.id.replace(/(\d)[A-Ha-h]$/, "$1"), page: q + 1, rect: wholePage(q), y: 0, caption: `Figure ${n.id}`, again: true }); break; }
+      for (const { q } of on.sort((a, b) => a.v - b.v).slice(0, 4)) if ((await pics(q)).length) { n.state = "page"; n.at = q + 1; if (whole.has(q)) { n.twin = true; break; } whole.add(q); out.push({ id: n.id.replace(/(\d)[A-Ha-h]$/, "$1"), page: q + 1, rect: wholePage(q), y: 0, caption: `Figure ${n.id}`, again: true }); break; }
       if (n.state === "missing" && !on.length && !book.boxes.some((B) => B.some((b) => num.test(b.text)))) n.state = "none";   // the book has no such number anywhere: a slip of the summary
       continue; }
     let best = null, ink = false; const head = new RegExp("^\\s*" + FWORD + "\\s*\\d");
@@ -450,7 +456,7 @@ export async function rescue(needs, found, book, env) {
       const sUp = await strip(p, c, true, cs); if (sUp) { put(p, sUp, "again"); break; }
       const rUp = await ruled(p, c, true); if (rUp) { put(p, rUp, "again"); break; }
       const nothingOver = !book.boxes[p].some((b) => b.text.length > 45 && b.y1 < c.y0 - 2 && b.y0 > 0.09 * ph);
-      if (nothingOver) { const q = p - 1, lp = await pics(q), cq = q >= 0 ? caps(q) : []; const last = lp.filter((x) => !cq.some((o) => over(o, x) && o.y0 >= x.y1 - 6)).sort((a, b) => b.y1 - a.y1)[0]; if (last) { put(q, chain(q, lp, last, cq), "again"); break; } }
+      if (nothingOver) { const q = p - 1, lp = await pics(q), cq = q >= 0 ? caps(q) : []; const last = lp.filter((x) => !cq.some((o) => over(o, x) && o.y0 >= x.y1 - 6)).sort((a, b) => b.y1 - a.y1)[0]; if (last) { put(q, chain(q, lp, last, cq), "again"); break; } if (q >= 0) { const [qw, qh] = book.sizes[q], foot = await strip(q, { x0: 0.2 * qw, x1: 0.8 * qw, y0: 0.94 * qh, y1: 0.95 * qh }, true, cq, 0.8 * qh); if (foot && H(foot) > 14) { put(q, foot, "again"); break; } } }
       const beside = l.filter((x) => x.y0 < c.y1 && x.y1 > c.y0 && !over(x, c)).sort((a, b) => W(b) * H(b) - W(a) * H(a))[0]; if (beside) { put(p, chain(p, l, beside, cs), "again"); break; }
       const down = l.filter((x) => book.boxes[p].filter((b) => b.text.length > 45 && inter(b, x)).length < 4 && x.y0 >= c.y1 - 8 && over(x, c) && !cs.some((o) => over(o, x) && (o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 70 || o.y0 >= c.y1 - 4 && o.y1 <= x.y0 + 6))).sort((a, b) => a.y0 - b.y0)[0]; if (down) { put(p, chain(p, l, down, cs), "again"); break; }
       if (c.y1 > 0.75 * ph && p + 1 < book.boxes.length) { const q = p + 1, ln = await pics(q), cq = caps(q), first = ln.filter((x) => x.y0 < 0.4 * book.sizes[q][1] && !cq.some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 70)).sort((a, b) => a.y0 - b.y0)[0]; if (first) { put(q, chain(q, ln, first, cq), "again"); break; } }
@@ -461,6 +467,7 @@ export async function rescue(needs, found, book, env) {
     }
     if (!best) { n.state = ink ? "missing" : "gone"; n.at = at[0].p + 1; continue; }
     n.state = best.how; n.at = best.p + 1;
+    if (best.how === "page") { if (whole.has(best.p)) { n.twin = true; continue; } whole.add(best.p); }
     if (best.how === "again") for (let i = found.length - 1; i >= 0; i--) { const f = found[i]; if (f.page === best.p + 1 && !f.caption && inter(f.rect, best.r)) found.splice(i, 1); }   // it was there without its name: now it has one
     out.push({ id: n.id ? key.replace(/(\d)[A-Ha-h]$/, "$1") : key, page: best.p + 1, rect: best.r, y: best.r.y0, caption: best.s.text, again: true });
   }
