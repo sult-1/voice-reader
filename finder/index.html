@@ -39,12 +39,13 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
 .book .row{margin-top:6px}.book .row button{min-height:36px;font-size:14px;padding:0 12px}
 .bar{height:8px;background:var(--line);border-radius:6px;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;background:var(--acc);width:0;transition:width .4s}
 #tally{font-variant-numeric:tabular-nums}
+.rrow{display:flex;align-items:center;padding:7px 0;border-top:1px solid var(--line)}.rrow b{margin-inline-end:6px}.rrow .en{direction:ltr;unicode-bidi:isolate;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
 <div id="fail" class="panel bad hide" style="margin:12px"></div>
 <div class="top">
-  <h1>باحث الكتب <small id="ver">نسخة 5.5</small></h1>
+  <h1>باحث الكتب <small id="ver">نسخة 5.6</small></h1>
   <a href="../summarizer/">← مصنع الكتب</a>
 </div>
 <div class="wrap">
@@ -115,6 +116,12 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
   </section>
 
   <section class="panel hide" data-pane="mine">
+    <h2>كتب لستتك</h2>
+    <div class="ok" id="readN"></div>
+    <div class="muted">اضغط الدائرة جنب الكتاب إذا خلصت قراءته، ومرة ثانية تشيل الصح. وتطلع نفسها في المصنع.</div>
+    <div class="chips" id="readF" style="margin-top:8px"><button data-r="all" aria-pressed="true">الكل</button><button data-r="read" aria-pressed="false">اللي قريتها</button><button data-r="left" aria-pressed="false">الباقي</button></div>
+    <div id="readL" style="margin-top:6px"></div>
+    <details style="margin-top:12px"><summary>نص اللستة، والإضافة لها</summary>
     <h2>لستتك <span class="muted" id="listInfo"></span></h2>
     <div class="muted">عشان ما أقترح كتاب عندك. إذا غيّرت المستند، انسخه كله والصقه هنا.</div>
     <textarea dir="ltr" id="list" style="min-height:300px"></textarea>
@@ -124,6 +131,7 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
     <textarea dir="ltr" id="adds"></textarea>
     <div class="row"><button id="addNum">أضفها ورقّمها</button><span class="ok" id="addSaid"></span></div>
     <label class="muted">الترقيم الجديد يبدأ من <input type="number" id="next" min="1"></label>
+    </details>
   </section>
 
   <section class="panel hide" id="work">
@@ -143,6 +151,6 @@ summary{cursor:pointer;min-height:36px;font-weight:600}
 window.bfFail=function(e){if(window.bfOK)return;var b=document.getElementById('fail');b.classList.remove('hide');b.textContent='الصفحة ما اشتغلت: '+(e&&e.message||e)+'. حدّث الصفحة، وإذا تكرر صوّر هالسطر.'};
 addEventListener('error',function(e){bfFail(e.error||e.message)});addEventListener('unhandledrejection',function(e){bfFail(e.reason)});
 </script>
-<script type="module">import("./app.js?v=68").catch(bfFail)</script>
+<script type="module">import("./app.js?v=69").catch(bfFail)</script>
 </body>
 </html>

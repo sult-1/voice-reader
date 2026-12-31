@@ -1,5 +1,6 @@
 // «سير الكتب»: one line per number, from the finder's list (its file in «تحت الشغل») and the
-// factory's own books. It only shows; it changes nothing.
+// factory's own books. It only shows; the round tick beside a number is his own («قريته») and changes only itself.
+import * as ticks from "./ticks.js?v=20261231m";
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const STEPS = ["الملف", "التلخيص", "الصوت", "الدرايف"];
 
@@ -30,7 +31,7 @@ export function rowsOf({ books, list, fin, left, now, err, linked, numOf, titleO
 
 function line(r) {
   const d = el("div", "crow"), s = el("div", "s");
-  d.append(el("div", "t", (r.n != null ? r.n + ". " : "") + r.t));
+  if (r.n != null) d.append(ticks.button(r.n, r.t)); d.append(el("div", "t", (r.n != null ? r.n + ". " : "") + r.t));
   if (!r.bare) STEPS.forEach((x, i) => s.append(el("span", i < r.at ? "y" : i === r.at ? (r.bad ? "x" : r.now ? "n" : "") : "", x + (i < r.at ? " ✓" : i === r.at && r.bad ? " !" : i === r.at && r.now ? " …" : ""))));
   if (!r.bare) d.append(s); if (r.why) d.append(el("div", "w " + (r.bad ? "bad" : "muted"), r.why));
   return d;
@@ -41,7 +42,7 @@ const openNow = {};
 export function paintChain(box, data) {
   const rows = rowsOf(data), by = (g) => rows.filter((r) => r.group === g);
   const top = el("div", "", `${rows.length - by("own").length - by("later").length} كتاب: ${by("done").length} وصلت الدرايف، ${by("now").length} شغالة، ${by("wait").length} تنتظر دورها، ${by("next").length} ينزل ملفها لحاله، ${by("need").length} تحتاج منك شي.`);
-  const out = [top];
+  const out = [top, el("div", "ok", `✓ قريت ${rows.filter((r) => r.n != null && ticks.isRead(r.n, r.t)).length} من ${rows.length}. الدائرة الخضراء جنب الرقم لك أنت: اضغطها إذا خلصت قراءة الكتاب.`)];
   if (data.list && data.list.auto && !data.finder && by("next").length) { const p = el("div", "muted", "صفحة باحث الكتب مو مفتوحة، وهي اللي تنزّل ملفات الكتب الجاية. "), a = el("a", "", "افتحها"); a.href = "../finder/"; a.target = "_blank"; p.append(a); out.push(p); }
   for (const [g, title, open] of GROUPS) {
     const l = by(g); if (!l.length) continue;

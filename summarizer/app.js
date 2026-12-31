@@ -11,22 +11,23 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231l";
-import { marked } from "./vendor/marked.esm.js?v=20261231l";
-import * as core from "./core.js?v=20261231l";
-import { readBook } from "./pdftext.js?v=20261231l";
-import { findFigures } from "./figures.js?v=20261231l";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231l";
-import { svgToPng } from "./mathsvg.js?v=20261231l";
-import * as tts from "./tts.js?v=20261231l";
-import * as web from "./drivesend.js?v=20261231l";
-import * as rev from "./review.js?v=20261231l";
-import * as rep from "./repdf.js?v=20261231l";
-import { paintChain } from "./chain.js?v=20261231l";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231l";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231m";
+import { marked } from "./vendor/marked.esm.js?v=20261231m";
+import * as core from "./core.js?v=20261231m";
+import { readBook } from "./pdftext.js?v=20261231m";
+import { findFigures } from "./figures.js?v=20261231m";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231m";
+import { svgToPng } from "./mathsvg.js?v=20261231m";
+import * as tts from "./tts.js?v=20261231m";
+import * as web from "./drivesend.js?v=20261231m";
+import * as rev from "./review.js?v=20261231m";
+import * as rep from "./repdf.js?v=20261231m";
+import { paintChain } from "./chain.js?v=20261231m";
+import * as ticks from "./ticks.js?v=20261231m";   // «قريته»: his own green tick
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231m";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231l";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231m";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -356,10 +357,11 @@ async function keepOpen() {
 setInterval(() => { keepOpen().catch((e) => console.warn("keepOpen:", e)); }, 60000);
 let painting = null, paintAgain = false;
 function paintSoon() { if (painting) { paintAgain = true; return; } painting = setTimeout(async () => { await paintQueue().catch(() => {}); if (Date.now() - chainT > 4000) await chainNow().catch((e) => console.warn("chain:", e)); else chainSoon(4500); painting = null; if (paintAgain) { paintAgain = false; paintSoon(); } }, 150); }
+ticks.onChange(() => { chainT = 0; paintSoon(); });
 async function paintQueue() {
-  if (!root) return;
+  if (!root) return; await ticks.load();
   const list = $("queue");
-  const books = await queue();
+  const books = await queue(), names = new Map((((await kv("chainList").catch(() => null)) || {}).rows || []).map((r) => [r.n, r.t]));   // his list's own titles: a file may be called anything
   const modes = (await kv("modes").catch(() => null)) || {}, sugg = (await kv("suggest").catch(() => null)) || {};
   list.replaceChildren();
   if (!books.length) { list.className = "muted"; list.textContent = `ما فيه كتب. اجمعها من صفحة باحث الكتب، أو حط ملفات PDF في مجلد «${IN}» (يبدأ اسم كل كتاب برقمه)، أو أضفها من فوق.`; return; }
@@ -374,7 +376,7 @@ async function paintQueue() {
     const line = el("div", { className: st.cls || "" }, st.text);
     delete liveEls[b.stem];
     if (st.until) { const c = el("span", { className: "count", textContent: countdown(st.until) }); c.dataset.until = st.until; line.append(c); }
-    card.append(el("b", { textContent: b.stem }), line);
+    const name = el("b", { textContent: b.stem }); if (b.num !== Infinity) card.append(ticks.button(b.num, names.get(b.num) || titleOf(b.stem))); card.append(name, line);
     if (b.s && b.s.plan && b.s.status !== "done") card.append(el("div", { className: "muted", textContent: b.s.mode === "audio"
       ? `${b.s.pages} صفحة، صوت مباشر بدون جيميناي، حوالي ${core.fmt(b.s.total)} كلمة`
       : `${b.s.pages} صفحة، ${b.s.plan.length} ردود من جيميناي، ${b.s.mode === "full" ? "النسخة المبسطة" : "الملخص"} حوالي ${core.fmt(b.s.total)} كلمة` }));
@@ -840,7 +842,7 @@ async function build(stem, anyway, only) {
   if (only) {   // 3.46: the PDF alone; its finished audio stays and only learns where the new pages start
     setLive(stem, "ملف الـPDF بس: أطابق صفحاته مع الصوت الموجود…", 0.97);
     const fin = await sub(root, FINAL), vn = stem + core.SHORT_SUFFIX + ".vrbook", vf = await read(fin, vn), head = await rep.readHead(vf), doc = await openPdf(bytes.slice());
-    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20261231l")); await doc.destroy();
+    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20261231m")); await doc.destroy();
     const said = `كلام الصوت في الملف الجديد ${(m.share * 100).toFixed(1)}%، والجمل تنلقى في صفحاتها ${(f.share * 100).toFixed(1)}% من ${f.all}`;
     if (m.share < 0.97 || f.share < 0.93) throw new Error("الملف الجديد ما يمشي مع صوته، فخليت القديم. " + said + (f.bad.length ? ` [${f.bad.slice(0, 12).join(" ")}]` : ""));
     await write(fin, name, bytes); await write(fin, vn, await rep.withPages(vf, m.pages));

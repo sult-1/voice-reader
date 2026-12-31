@@ -8,7 +8,8 @@ const { SCIENCES, START_OFF } = await import("./sciences.js" + Q);
 const C = await import("./check.js" + Q);
 const J = await import("./merge.js" + Q);
 const F = await import("./shelf.js" + Q);
-export const VERSION = "5.5", NEED_CORE = "1.1";
+const T = await import("./ticks.js" + Q);   // 5.6: «قريته», his own green tick
+export const VERSION = "5.6", NEED_CORE = "1.1";
 const $ = (id) => document.getElementById(id);
 const KEY = "bf.v1";
 const S = Object.assign({ list: "", doc: "", next: 0, sci: SCIENCES.map((s) => s.id).filter((x) => !START_OFF.includes(x)), per: 2, minYear: 2015, swaps: "", batch: 3, joins: "", src: {}, lib: {}, mark: {}, sought: {}, fields: {}, open: {}, nope: [], keep: {}, auto: false, tab: "new", books: [], run: null, alt: { books: [], run: null } }, JSON.parse(localStorage.getItem(KEY) || "{}"));
@@ -581,13 +582,23 @@ async function sweep(a) {
 const odd = new Map(), sizes = new Map();
 const mb = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + " قيقا" : Math.max(1, Math.round(n / 1e6)) + " ميقا");
 /** One book of the list with its buttons; `ask` is the question it stands with at the top of the page. */
-const rowCard = (r, ask) => { const d = el("details", "book"), w = el("div", "row"), top = el("summary"); top.append(el("b", "", r.n + ". "), el("b", "en", r.t)); if (r.st === "done") top.append(" ", el("span", "facts ok", r.mine ? "خلصته أنت ✓" : "تلخص ✓")); d.append(top); if (typeof ask === "string") { d.open = true; d.append(el("div", "", ask)); } else fold(d, "f" + r.n, r.st !== "done" && r.st !== "later"); if (r.why) d.append(el("div", "facts " + (r.next ? "" : r.tried ? "bad" : "warn"), r.why)); else if (r.file) d.append(el("div", "facts", [r.pages && r.pages + " صفحة", mb(r.file.size)].filter(Boolean).join("، ")));
+const rowCard = (r, ask) => { const d = el("details", "book"), w = el("div", "row"), top = el("summary"); top.append(el("b", "", r.n + ". "), el("b", "en", r.t)); if (r.st === "done") top.append(" ", el("span", "facts ok", r.mine ? "خلصته قبل المصنع ✓" : "تلخص ✓")); d.append(top); if (typeof ask === "string") { d.open = true; d.append(el("div", "", ask)); } else fold(d, "f" + r.n, r.st !== "done" && r.st !== "later"); if (r.why) d.append(el("div", "facts " + (r.next ? "" : r.tried ? "bad" : "warn"), r.why)); else if (r.file) d.append(el("div", "facts", [r.pages && r.pages + " صفحة", mb(r.file.size)].filter(Boolean).join("، ")));
   if (r.st === "miss" && r.page && !r.next) { const x = el("a", "", "صفحة الكتاب"); x.href = r.page; x.target = "_blank"; x.rel = "noopener noreferrer"; w.append(x); }
   if (r.hold) { const x = el("button", "", "أبيه كذا، نزّله"); x.disabled = running || !link || !S.allow2; x.onclick = () => collect({ only: [r.n], force: true }); w.append(x); }
   if (r.st === "work") { const x = el("button", "", "تمام كذا، انقله للكتب"); x.disabled = running; x.onclick = async () => { x.disabled = true; try { await F.accept(await F.where(true, true), r.file); S.lib[r.n] = { ...(S.lib[r.n] || {}), st: "ready", why: "" }; save(); } catch (e) { say("ما انتقل: " + e.message); } paintFiles(); }; w.append(x); }
   
   if ((r.st === "miss" && !r.next) || r.st === "later") { const y = el("button", "", "خلصته"), z = el("button", "", r.st === "later" ? "رجّعه" : "أجّله"); y.onclick = () => { S.mark[r.n] = "done"; save(); paintFiles().then(share); }; z.onclick = () => { if (r.st === "later") delete S.mark[r.n]; else S.mark[r.n] = "later"; save(); paintFiles().then(share); }; w.append(y, z); if (!r.prop) { const o = el("button", "", "هات بداله كتاب بموضوع ثاني"); o.disabled = running || !link || !S.allow2; o.onclick = () => another(r); w.append(o); } }
   if (w.childNodes.length) d.append(w); return d; };
+// 5.6 (his ask, Dec 31): his whole list by number, each with a tick he puts on when he has read it
+let readShow = "all";
+function paintRead() {
+  const l = books(), got = l.filter((b) => T.isRead(b.n, b.t)), show = readShow === "read" ? got : readShow === "left" ? l.filter((b) => !T.isRead(b.n, b.t)) : l;
+  $("readN").textContent = `✓ قريت ${got.length} من ${l.length}`; for (const b of $("readF").children) { const on = b.dataset.r === readShow, n = b.dataset.r === "read" ? got.length : b.dataset.r === "left" ? l.length - got.length : l.length; b.setAttribute("aria-pressed", String(on)); b.textContent = { all: "الكل", read: "اللي قريتها", left: "الباقي" }[b.dataset.r] + ` (${n})`; }
+  $("readL").replaceChildren(...show.map((b) => { const d = el("div", "rrow"); d.append(T.button(b.n, b.t), el("b", "", b.n + ". "), el("span", "en", b.t)); return d; }));
+}
+for (const b of $("readF").children) b.onclick = () => { readShow = b.dataset.r; paintRead(); };
+T.onChange(paintRead); T.load().then(() => T.first(books(), [1, 2, 3, 4, 5, 6, 7, 8, 9])).then(paintRead).catch((e) => console.warn("ticks:", e));
+$("list").addEventListener("change", () => setTimeout(paintRead, 300));
 let painted = 0;
 async function paintFiles() {
   const turn = ++painted, a = await account(); if (turn !== painted) return a; const gaps = a.rows.filter((r) => r.gap), later = a.rows.filter((r) => r.st === "later"); const st = a.st, box = (id, n) => $(id).classList.toggle("hide", !n);

@@ -1,7 +1,7 @@
 // Hands a finished file to Google Drive through Drive's own web page, in a background tab the
 // installed helper (drive/drive.user.js) opens and closes. This side feeds the file in pieces and
 // says what became of it. One file at a time; nothing is ever deleted or renamed over there.
-import { setTimeout, clearTimeout, sleep } from "./timers.js?v=20261231l";
+import { setTimeout, clearTimeout, sleep } from "./timers.js?v=20261231m";
 
 const PIECE = 3 * 1024 * 1024, SLOTS = 3;
 let helper = null, beat = null, onHello = () => {}, onPeek = () => {};
