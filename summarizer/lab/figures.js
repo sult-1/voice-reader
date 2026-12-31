@@ -402,6 +402,18 @@ export async function rescue(needs, found, book, env) {
     for (const { x, i } of L) { if ((up ? e - x.y1 : x.y0 - e) > (rect ? 30 : 60)) break; const u = { x0: x.x0, y0: x.y0, x1: x.x1, y1: x.y1 }; rect = rect ? union(rect, u) : u; e = up ? Math.min(e, x.y0) : Math.max(e, x.y1); if (i) k++; else n++; }
     return rect && (k || n >= 4) && H(rect) >= 12 && W(rect) >= 40 ? rect : null;
   };
+  /** A table or listing between ruled lines over (or under) the caption, whatever the length of its rows. */
+  const ruled = async (p, c, up) => {
+    const img = await look(p), [pw, ph] = book.sizes[p], R = inkRegions(img, pw, ph, book.boxes[p]).filter((x) => W(x) > 0.35 * pw && (x.lineish > 0.6 || H(x) < 8) && x.y0 > 0.09 * ph && x.y1 < 0.95 * ph && over(x, c) && (up ? x.y1 <= c.y0 + 3 : x.y0 >= c.y1 - 3)).sort((a, b) => up ? b.y1 - a.y1 : a.y0 - b.y0);
+    if (!R.length || (up ? c.y0 - R[0].y1 : R[0].y0 - c.y1) > 40) return null; let u = null; for (const x of R) { if (u && (up ? u.y0 - x.y1 : x.y0 - u.y1) > 260) break; u = u ? union(u, x) : { x0: x.x0, y0: x.y0, x1: x.x1, y1: x.y1 }; }
+    for (const b of book.boxes[p]) if (inter(b, u) && b.x0 > 0.05 * pw && b.x1 < 0.95 * pw) u = { ...u, x0: Math.min(u.x0, b.x0), x1: Math.max(u.x1, b.x1) };
+    return H(u) > 24 ? u : null;
+  };
+  /** Is there an empty place by the caption where a picture stood? (a book that lost its pictures) */
+  const empty = async (p, c) => {
+    const img = await look(p), [pw, ph] = book.sizes[p], all = [...inkRegions(img, pw, ph, book.boxes[p]).filter((x) => H(x) < 0.8 * ph), ...book.boxes[p].filter((b) => !LICENCE.test(b.text))].filter((x) => !inter(x, c) && over(x, c));
+    const a = Math.max(0.09 * ph, ...all.filter((x) => x.y1 <= c.y0 + 3).map((x) => x.y1)), z = Math.min(0.93 * ph, ...all.filter((x) => x.y0 >= c.y1 - 3).map((x) => x.y0)); return c.y0 - a > 40 || z - c.y1 > 40 || c.y0 < 0.13 * ph;
+  };
   for (const n of needs) {
     if (n.page) {
       if (all().some((f) => f.page === n.page || f.forPage === n.page)) { n.state = "ok"; continue; }
@@ -418,6 +430,7 @@ export async function rescue(needs, found, book, env) {
       if (l.some((x) => !cs.some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 70))) ink = true;
       const up = l.filter((x) => x.y1 <= c.y0 + 8 && over(x, c) && !cs.some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y1 <= c.y0 + 4)).sort((a, b) => b.y1 - a.y1)[0]; if (up) { put(p, chain(p, l, up, cs), "again"); break; }
       const sUp = await strip(p, c, true, cs); if (sUp) { put(p, sUp, "again"); break; }
+      const rUp = await ruled(p, c, true); if (rUp) { put(p, rUp, "again"); break; }
       const nothingOver = !book.boxes[p].some((b) => b.text.length > 45 && b.y1 < c.y0 - 2 && b.y0 > 0.09 * ph);
       if (nothingOver) { const q = p - 1, lp = await pics(q), cq = q >= 0 ? caps(q) : []; const last = lp.filter((x) => !cq.some((o) => over(o, x) && o.y0 >= x.y1 - 6)).sort((a, b) => b.y1 - a.y1)[0]; if (last) { put(q, chain(q, lp, last, cq), "again"); break; } }
       const beside = l.filter((x) => x.y0 < c.y1 && x.y1 > c.y0 && !over(x, c)).sort((a, b) => W(b) * H(b) - W(a) * H(a))[0]; if (beside) { put(p, chain(p, l, beside, cs), "again"); break; }
@@ -425,8 +438,8 @@ export async function rescue(needs, found, book, env) {
       if (c.y1 > 0.75 * ph && p + 1 < book.boxes.length) { const q = p + 1, ln = await pics(q), cq = caps(q), first = ln.filter((x) => x.y0 < 0.4 * book.sizes[q][1] && !cq.some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 70)).sort((a, b) => a.y0 - b.y0)[0]; if (first) { put(q, chain(q, ln, first, cq), "again"); break; } }
       // a table or listing set in letters: many short lines right over or under the caption
       const sDown = await strip(p, c, false, cs); if (sDown) { put(p, sDown, "again"); break; }
-      const free = l.some((x) => !cs.some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 70));   // a picture no other caption claims
-      if (free) { best = { s, p, r: wholePage(p), how: "page" }; break; }
+      const rDown = await ruled(p, c, false); if (rDown) { put(p, rDown, "again"); break; }
+      if (l.some((x) => !cs.some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 70)) || !await empty(p, c)) { best = { s, p, r: wholePage(p), how: "page" }; break; }   // something is there: the page itself, so it is never missed
     }
     if (!best) { n.state = ink ? "missing" : "gone"; n.at = at[0].p + 1; continue; }
     n.state = best.how; n.at = best.p + 1;
