@@ -337,13 +337,14 @@ function spots(n, book) {
     }
     if (on < 9 || here.length && p + 1 >= n.lo && p + 1 <= n.hi) out.push(...here);   // a list of figures at the front is not the place
   }
+  const real = (s) => (/^\s*[\[(]?\s*(?:FIG|PLATE)/.test(s.text) || new RegExp("^\\s*[\\[(]?\\s*" + FWORD + "\\s*" + NUM + "(?:\\s*[.:|—–-]|\\s+[A-Z(“\"]|\\s*$)").test(s.text) ? 0 : 1); out.sort((a, b) => real(a) - real(b));   // «Figure 2 traces …» is a sentence, «FIGURE 2 Orbit» a caption
   const own = out.filter((s) => s.p + 1 >= n.lo && s.p + 1 <= n.hi); return own.length ? own : n.label || !/\./.test(n.id || "") ? [] : out;
 }
 /** Some books start their figures again in every chapter ("FIGURE 8") and the summary says 2.8: figure 8 inside this part, on a page of chapter 2. */
 function inChapter(n, book) {
   const m = /^([A-Z]?\d*)\.(\d+[a-h]?)$/.exec(n.id || ""); if (!m || !m[1]) return [];
   const ch = new RegExp(`(?:^|[^\\d.])${m[1]}\\s?[-–.]\\s?\\d+(?![\\d.])`), sign = (p) => [p - 1, p, p + 1].reduce((a, q) => a + (book.boxes[q] || []).filter((b) => b.text.length < 70 && ch.test(b.text)).length, 0);
-  return spots({ ...n, id: m[2] }, book).map((s) => ({ s, v: sign(s.p) })).filter((x) => x.v).sort((a, b) => b.v - a.v).map((x) => x.s);
+  return spots({ ...n, id: m[2] }, book).map((s) => ({ s, v: sign(s.p) })).filter((x) => x.v).map((x) => x.s);
 }
 /** The pictures of a page whatever is known of them: big ink, near pieces joined. */
 function pictures(img, pw, ph, boxes, taken) {
@@ -351,7 +352,8 @@ function pictures(img, pw, ph, boxes, taken) {
   const wordy = (a) => boxes.some((b) => b.text.length > 55 && inter(b, a));
   for (let i = 0; i < r.length; i++) for (let j = 0; j < r.length; j++) if (i !== j && inter(grow(r[i], 14), r[j]) && !(wordy(union(r[i], r[j])) && !wordy(r[i]) && !wordy(r[j]))) { r[i] = union(r[i], r[j]); r.splice(j, 1); i = -1; break; }
   const part = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)) / (W(a) * H(a));
-  return r.filter((x) => W(x) >= 40 && H(x) >= 30 && W(x) * H(x) > 1800 && !taken.some((t) => part(x, t) > 0.3));
+  const free = r.filter((x) => !taken.some((t) => part(x, t) > 0.3)), big = free.filter((x) => W(x) >= 40 && H(x) >= 30 && W(x) * H(x) > 1800);
+  big.small = free.filter((x) => !big.includes(x)); return big;   // a small piece only comes along with a big one beside it
 }
 /**
  * Looks again for every needed figure that isn't among `found`. env.look(p) paints a page and gives its pixels.
@@ -365,7 +367,7 @@ export async function rescue(needs, found, book, env) {
   const wholePage = (p) => { const [pw, ph] = book.sizes[p], b = book.boxes[p]; const y0 = Math.max(0, Math.min(...b.map((x) => x.y0), 0.06 * ph) - 4); return { x0: 0.03 * pw, y0, x1: 0.97 * pw, y1: Math.min(ph, 0.97 * ph) }; };
   const caps = (p) => captions(book.boxes[p]).map((c) => c.rect), over = (a, b) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 0;
   /** all pieces that belong with the first one: next to it, no caption or running text between */
-  const chain = (p, list, first, cs) => { let r = first; const rest = list.filter((x) => x !== first); for (let more = true; more;) { more = false; for (const x of rest) { const u = union(r, x); if (contains(r, x) || Math.max(r.y0 - x.y1, x.y0 - r.y1) > 30 || Math.max(r.x0 - x.x1, x.x0 - r.x1) > 60 || cs.some((c) => inter(c, u)) || book.boxes[p].some((b) => b.text.length > 60 && inter(b, u) && !inter(b, r) && !inter(b, x))) continue; r = u; more = true; } } return r; };
+  const chain = (p, list, first, cs) => { let r = first; const rest = [...list, ...(list.small || [])].filter((x) => x !== first); for (let more = true; more;) { more = false; for (const x of rest) { const u = union(r, x); if (contains(r, x) || Math.max(r.y0 - x.y1, x.y0 - r.y1) > 30 || Math.max(r.x0 - x.x1, x.x0 - r.x1) > 60 || cs.some((c) => inter(c, u)) || book.boxes[p].some((b) => b.text.length > 60 && inter(b, u) && !inter(b, r) && !inter(b, x))) continue; r = u; more = true; } } return r; };
   for (const n of needs) {
     if (n.page) {
       if (all().some((f) => f.page === n.page)) { n.state = "ok"; continue; }
