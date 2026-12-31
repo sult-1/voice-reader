@@ -89,6 +89,7 @@ function inRows(t) {
   rows.push(t.slice(from));
   return depth || rows.length < 2 || /\\begin\{|&|\\left(?![a-z])/.test(t) ? t : `\\begin{aligned} & ${rows.map((r) => r.trim()).filter(Boolean).join(" \\\\ & ")} \\end{aligned}`;
 }
+export const BARE = /(?:^[ \t]*\\(?:langle|text|quad|qquad|mathbf|mathrm|frac|sum|int|partial|left|nabla)(?![a-zA-Z])[^\n$#%&`]*(?:\n|$)){2,}/gm;
 function protect(text, store) {
   const keep = (kind, payload) => { if (kind !== "F" && !payload.trim()) return ""; store.push([kind, payload]); return `ZZ${kind}${store.length - 1}QQ`; };
   text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, t) => `\n\n${keep("D", t)}\n\n`);
@@ -100,6 +101,8 @@ function protect(text, store) {
   text = text.replace(/(?<![\\$\w])\$(?!\s)([^$\n]{1,300}?)(?<![\s\\])\$(?![\w$])/g, (_, t) => keep("I", t));
   // 3.40: a long one on one line (a whole algorithm) counts when it holds LaTeX; it used to be printed as code
   text = text.replace(/(?<![\\$\w])\$(?!\s)([^$\n]{301,2500}?)(?<![\s\\])\$(?![\w$])/g, (m, t) => ((t.match(/\\[a-zA-Z]+/g) || []).length > 3 ? `\n\n${keep("D", inRows(t))}\n\n` : m));
+  // 3.45: lines of LaTeX that stand in the text with no dollar signs at all (book 66: the LU algorithm) are one block, a row each
+  text = text.replace(BARE, (m) => { const rows = m.trim().split(/\n/).map((r) => r.trim()); return rows.every((r) => { let d = 0; for (const c of r.replace(/\\[{}]/g, "")) { if (c === "{") d++; else if (c === "}" && --d < 0) return false; } return !d; }) ? `\n\n${keep("D", rows.length > 1 ? `\\begin{array}{l}${rows.join(" \\\\ ")}\\end{array}` : rows[0])}\n\n` : m; });
   text = text.replace(MARKER, (_, t) => `\n\n${keep("F", t)}\n\n`);
   // what's left of equation numbering outside any math would print as code (and be read aloud)
   text = text.replace(/\\eqref\{([^}\n]*)\}/g, "($1)").replace(/\\ref\{([^}\n]*)\}/g, "$1")
