@@ -223,6 +223,22 @@ function oneArea(pno, img, pw, ph, boxes, { top, mask = [], only = null }) {
       }
     }
   }
+  // 3.41: a drawing in two or three pieces one over the other, with one caption under the last (book 41: 10A.7, 18E.2; book 66: 8.8 kept only its part b)
+  const texts = (r) => boxes.filter((b) => b.text.length > 45 && inter(b, r)).length, wordy = (r) => boxes.filter((b) => inter(b, r)).reduce((n, b) => n + b.text.split(/\s+/).length, 0) > 60;
+  for (const f of figs) {
+    if (!f.cap || f.whole || f.merged || f.rect.y1 > f.cap.rect.y0 + 6) continue;
+    for (let more = true; more;) {
+      more = false;
+      for (const o of figs) {
+        if (o === f || o.cap || o.merged || o.rect.y0 >= f.rect.y0 || o.reg.lineish > 0.85 || o.reg.inner < 6 || wordy(o.rect)) continue;
+        const gap = f.rect.y0 - o.rect.y1, ov = Math.min(o.rect.x1, f.rect.x1) - Math.max(o.rect.x0, f.rect.x0), r = union(f.rect, o.rect);
+        if (gap > 32 || ov < 0.5 * Math.min(W(o.rect), W(f.rect)) || H(r) > 0.8 * ph) continue;
+        const own = texts(f.rect) + texts(o.rect);
+        if (texts(r) > own || caps.some((c) => c !== f.cap && inter(c.rect, r)) || figs.some((g) => g !== f && g.cap && !g.merged && inter(g.rect, r))) continue;
+        f.rect = r; o.merged = true; more = true;
+      }
+    }
+  }
   const out = [];
   for (const f of figs.filter((f) => !f.merged).sort((a, b) => a.rect.y0 - b.rect.y0 || a.rect.x0 - b.rect.x0)) {
     let r = f.rect;
