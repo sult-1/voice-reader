@@ -2096,6 +2096,42 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
   }
   // the lab (Dec 31): a check tab opened with #bsum-check-lab does what another check tab asks, so a tab nobody looks at can be measured. Off everywhere else.
   if (DEBUG) {
+    const chipLook = () => { const b = composer(); return b ? $$("*", b).filter((e) => !inHistory(e) && /chip|preview|upload|spinner|progress|attach|loading/i.test(String(e.className && e.className.baseVal != null ? e.className.baseVal : e.className) + e.tagName)).slice(0, 14).map((e) => e.tagName.toLowerCase() + "." + String(e.className && e.className.baseVal != null ? e.className.baseVal : e.className).slice(0, 70)).join(" > ") : "no box"; };
+    const now = () => { const b = sendButton(); return "n" + attachedCount(["lab file - 1.txt"]) + " up" + (uploading() ? 1 : 0) + " s" + (b ? (b.disabled || b.getAttribute("aria-disabled") === "true" ? "off" : "on") : "-") + " an" + document.getAnimations().length; };
+    const LABS = {
+      probe: async () => {
+        const o = { hidden: isHidden(), focus: document.hasFocus() }, d = document.createElement("div"); d.style.cssText = "position:fixed;left:0;top:0;width:10px;height:10px;opacity:1;transition:opacity .2s"; document.body.append(d);
+        let fr = 0, nfr = 0, nt = 0; const F = () => { fr++; W.requestAnimationFrame(F); }; W.requestAnimationFrame(F);
+        const I = document.createElement("iframe"); document.body.append(I); const iw = I.contentWindow, N = () => { nfr++; iw.requestAnimationFrame(N); }, NT = () => { nt++; iw.setTimeout(NT, 0); }; iw.requestAnimationFrame(N); NT();
+        Object.assign(o, { io: 0, ro: 0, te: 0, af: 0, vt: 0, idle: 0 }); new W.IntersectionObserver(() => o.io++).observe(d); new W.ResizeObserver(() => o.ro++).observe(d);
+        d.addEventListener("transitionend", () => o.te++); d.offsetWidth; d.style.opacity = "0.3"; d.style.width = "50px";
+        const an = d.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200 }); an.finished.then(() => o.af++); an.onfinish = () => { o.aof = 1; };
+        try { const v = document.startViewTransition(() => { o.vt++; }); v.finished.then(() => { o.vf = 1; }).catch((e) => { o.vf = e.name; }); } catch (e) { o.vt = e.message; }
+        iw.requestIdleCallback(() => o.idle++);
+        await sleep(5000); o.fr = fr; o.nfr = nfr; o.nt = nt; o.op = W.getComputedStyle(d).opacity; o.zone = Object.keys(W).filter((k) => /zone|ng/i.test(k)).slice(0, 8).join(" "); o.ng = (document.querySelector("[ng-version]") || { getAttribute: () => "" }).getAttribute("ng-version"); d.remove(); I.remove(); return o;
+      },
+      temp: async () => { const t = Date.now(), log = [], a = await newChat(true); log.push("new " + a + " " + (Date.now() - t)); const b = tempState() || await tempOn(); log.push("temp " + b + " " + (Date.now() - t) + " " + tempSaid); return log; },
+      upload: async (size, shown) => {
+        if (shown) tellShown();
+        const log = [], t = Date.now(), say = (x) => log.push(((Date.now() - t) / 1000).toFixed(0) + ":" + x);
+        await typeText("Reply with the single word OK."); say("typed " + now());
+        const text = "=== PAGE 1 ===\n" + "lab words here ".repeat(Math.ceil((size || 20000) / 15)), ed = editor();
+        const inp = $$("input[type=file]").filter((i) => !inHistory(i)), d = new DataTransfer(); d.items.add(new File([text], "lab file - 1.txt", { type: "text/plain" })); say("inputs " + inp.length);
+        if (inp[0]) { inp[0].files = d.files; inp[0].dispatchEvent(new Event("change", { bubbles: true })); } else ed.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: d }));
+        let last = ""; const wait = async (n) => { for (let i = 0; i < n; i++) { await sleep(1000); const x = now(); if (x !== last) { say(x); last = x; } if (/n1 up0 son/.test(x)) return true; } return false; };
+        if (await wait(20)) return log;
+        say(chipLook());
+        say("net " + performance.getEntriesByType("resource").filter((r) => /upload|ProcessFile|batchexecute/i.test(r.name)).slice(-6).map((r) => (/upload/i.test(r.name) ? "upload" : (/rpcids.([^&]*)/.exec(r.name) || [0, "x"])[1]) + (r.responseEnd ? "" : "!") + ((performance.now() - r.startTime) / 1000 | 0)).join(","));
+        document.getAnimations().forEach((a) => { try { a.finish(); } catch (e) { try { a.cancel(); } catch (x) { /* */ } } }); say("nudge: animations"); if (await wait(4)) return log;
+        for (const e of $$("*", composer())) { e.dispatchEvent(new AnimationEvent("animationend", { bubbles: true })); e.dispatchEvent(new TransitionEvent("transitionend", { bubbles: true })); } say("nudge: end events"); if (await wait(4)) return log;
+        W.dispatchEvent(new Event("resize")); W.dispatchEvent(new Event("focus")); document.dispatchEvent(new Event("visibilitychange")); say("nudge: resize, focus"); if (await wait(4)) return log;
+        ed.click(); ed.dispatchEvent(new InputEvent("input", { bubbles: true })); composer().dispatchEvent(new MouseEvent("mousemove", { bubbles: true })); say("nudge: click, input"); if (await wait(5)) return log;
+        return log;
+      },
+      send: async () => { const r = await typeAndSend("Reply with the single word OK."); const t = Date.now(); while (Date.now() - t < 25000 && (!responses().length || busy())) await sleep(500); const x = responses()[responses().length - 1]; return { r, q: $$("user-query").length, a: x ? fullText(x).slice(0, 80) : "", s: Date.now() - t }; },
+      look: async () => ({ now: now(), chip: chipLook(), temp: tempState(), model: modelName(), hidden: isHidden() }),
+      reload: async () => { setTimeout(() => location.reload(), 500); return "reloading"; },
+    };
     const LAB = /bsum-check-lab/.test(location.href) || sessionStorage.getItem("bsum_lab") === "1";
     if (LAB) {
       sessionStorage.setItem("bsum_lab", "1"); GM_setValue("lab_res", JSON.stringify({ id: "hello", t: Date.now(), hidden: isHidden() }));
@@ -2103,10 +2139,10 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       setInterval(async () => {
         const c = GM_getValue("lab_cmd", ""); if (!c || c === last || running) return; last = c; running = true;
         const q = JSON.parse(c); let out;
-        try { out = await new Function("W", "B", "T", "return (async()=>{" + q.code + "})()")(W, W.__bsum, { sleep, isHidden, composer, boxSize, uploading, attachedCount, sendButton, editor, typeText, attachFiles, typeAndSend, tempState, seenFrames, tellShown, native: { raf: W.requestAnimationFrame } }); } catch (e) { out = "ERR " + (e && e.stack || e); }
+        try { out = await LABS[q.code](...(q.args || [])); } catch (e) { out = "ERR " + (e && e.stack || e); }
         GM_setValue("lab_res", JSON.stringify({ id: q.id, t: Date.now(), hidden: isHidden(), out })); running = false;
       }, 400);
-    } else W.__bsum.lab = async (code, ms) => { const id = Math.random().toString(36).slice(2); GM_setValue("lab_cmd", JSON.stringify({ id, code })); const t = Date.now(); while (Date.now() - t < (ms || 40000)) { await sleep(300); const r = GM_getValue("lab_res", ""); if (r && JSON.parse(r).id === id) return JSON.parse(r); } return "no answer: " + GM_getValue("lab_res", "").slice(0, 200); };
+    } else W.__bsum.lab = async (code, ms, ...args) => { const id = Math.random().toString(36).slice(2); GM_setValue("lab_cmd", JSON.stringify({ id, code, args })); const t = Date.now(); while (Date.now() - t < (ms || 40000)) { await sleep(300); const r = GM_getValue("lab_res", ""); if (r && JSON.parse(r).id === id) return JSON.parse(r); } return "no answer: " + GM_getValue("lab_res", "").slice(0, 200); };
     W.__bsum.owners = () => LANES.map((x) => { const o = ownerOf(x) || {}; return x + ":" + (o.h ? "hidden" : "shown") + " " + (o.st || "") + " " + Math.round((Date.now() - (o.t || 0)) / 1000) + "s"; }).join(", ");
   }
   mount();
