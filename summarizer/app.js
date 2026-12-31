@@ -11,21 +11,21 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231c";
-import { marked } from "./vendor/marked.esm.js?v=20261231c";
-import * as core from "./core.js?v=20261231c";
-import { readBook } from "./pdftext.js?v=20261231c";
-import { findFigures } from "./figures.js?v=20261231c";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231c";
-import { svgToPng } from "./mathsvg.js?v=20261231c";
-import * as tts from "./tts.js?v=20261231c";
-import * as web from "./drivesend.js?v=20261231c";
-import * as rev from "./review.js?v=20261231c";
-import { paintChain } from "./chain.js?v=20261231c";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231c";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231d";
+import { marked } from "./vendor/marked.esm.js?v=20261231d";
+import * as core from "./core.js?v=20261231d";
+import { readBook } from "./pdftext.js?v=20261231d";
+import { findFigures } from "./figures.js?v=20261231d";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231d";
+import { svgToPng } from "./mathsvg.js?v=20261231d";
+import * as tts from "./tts.js?v=20261231d";
+import * as web from "./drivesend.js?v=20261231d";
+import * as rev from "./review.js?v=20261231d";
+import { paintChain } from "./chain.js?v=20261231d";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231d";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231c";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231d";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -869,7 +869,7 @@ async function startRun(stem, kind, ks, extra) {
     msgs = core.messages(stem, pls.map((p, i) => ({ ...p, index: i + 1 })), s.total, 1, core.cfgFor(s.mode), s.mode);
     files = rev.fileFor(stem, texts, pls);
   } else {
-    msgs = pls.map((p, i) => (kind === "settle" ? rev.settleAsk(i + 1, stem, p.start + 1, p.end + 1, s.check.parts[p.index].left || []) : kind === "check" ? rev.checkAsk(i + 1, stem, p.start + 1, p.end + 1, ((s.check && s.check.parts[p.index]) || {}).round || 0) : rev.mathAsk(i + 1, stem, p.start + 1, p.end + 1, extra[p.index])));
+    msgs = pls.map((p, i) => (kind === "settle" ? rev.settleAsk(i + 1, stem, p.start + 1, p.end + 1, s.check.parts[p.index].left || []) : kind === "check" ? rev.checkAsk(i + 1, stem, p.start + 1, p.end + 1, ((s.check && s.check.parts[p.index]) || {}).round || 0) : rev.mathAsk(i + 1, stem, p.start + 1, p.end + 1, extra[p.index], got[p.index] || "")));
     files = rev.fileFor(stem, texts, pls.map((p) => ({ ...p, add: kind === "math" ? "" : rev.summaryBlock(got[p.index]) })));
   }
   if (!files[0].text.trim()) throw new Error("ملفات نص الكتاب مو موجودة في «" + WORK + "»");
@@ -927,11 +927,7 @@ async function endRun(p, run) {
     } else {
       const ans = rev.readMath(t); await loadMath();
       for (const [n, tex] of (run.eqs[k] || []).entries()) {
-        const now = ans[n + 1], no = rev.blankEq(tex); let none = no != null && /^NONE\b/i.test(now || "");
-        if (none && (s.mathTry || 0) < TRIES) {   // 3.37: the pages do number something so (book 66: a table): asked again before the blank is taken out
-          const texts = []; for (const f of s.files) texts.push(await readText(dir, f) || "");
-          if (rev.fileFor(stem, texts, [s.plan.find((x) => x.index === k)])[0].text.includes(`(${no})`)) continue;
-        } if (!now || !none && !(await drawsMath(now))) continue;
+        const now = ans[n + 1], none = rev.blankEq(tex) != null && /^NONE\b/i.test(now || ""); if (!now || !none && !(await drawsMath(now))) continue;
         const next = rev.swapEq(got[k] || "", tex, now); if (next != null) { got[k] = next; touched = true; log.push(`الجزء ${k}: معادلة ما كانت تنرسم\nكان: ${tex}\nصار: ${now}\n`); }
       }
     }

@@ -85,10 +85,12 @@ export function mend(text, e) {
   return text.slice(0, at[0]) + e.now + text.slice(at[1]);
 }
 
-export function mathAsk(i, stem, a, z, eqs) {
+export function mathAsk(i, stem, a, z, eqs, text = "") {
+  // what stands just before a blank: often the table that the number belongs to (book 66), and then nothing is missing
+  const before = (t) => { const at = text.search(new RegExp("(?:\\$\\$|\\\\\\[)\\s*" + esc(t.trim()))); return at > 0 ? body(text.slice(0, at)).slice(-700).trim() : ""; };
   return askFor(i, a, z, [
     `These equations of a summary of the attached pages of "${stem}" do not draw in MathJax 3:`,
-    ...eqs.map((t, n) => { const no = blankEq(t); return no != null ? `EQ ${n + 1}: left blank in the summary, only its number (${no}) is there. Write what the pages number (${no}): an equation, or, when it is a small table or a list of values, a LaTeX array with its column heads in \\text{}. Only if (${no}) is nowhere in the pages, write NONE.` : `EQ ${n + 1}: ${t.replace(/\s+/g, " ").trim()}`; }),
+    ...eqs.map((t, n) => { const no = blankEq(t); return no != null ? `EQ ${n + 1}: left blank in the summary, only its number (${no}) is there. Write what the pages number (${no}): an equation, or, when it is a small table or a list of values, a LaTeX array with its column heads in \\text{}. If what stands just before the blank already is what the pages number (${no}), or (${no}) is nowhere in the pages, write NONE.` + (before(t) ? ` Just before the blank the summary has:\n<<<\n${before(t)}\n>>>` : "") : `EQ ${n + 1}: ${t.replace(/\s+/g, " ").trim()}`; }),
     "Write each one again so that it is right by the pages and draws: plain LaTeX and amsmath only, no \\label, no \\ref, no own commands, braces closed, no $ signs around it.",
     `First line of your reply: [[PART ${i} | PAGES ${a}-${z}]]. Then one line for each, as EQ n: the LaTeX. Last line: [[END PART ${i} | CHECKED]]`].join("\n"));
 }
