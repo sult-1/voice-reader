@@ -436,6 +436,7 @@ export async function rescue(needs, found, book, env) {
       // its caption can't be read (letters inside the picture): the part's page that names it and holds pictures
       const num = new RegExp("(?:^|[^\\d.])" + n.id.replace(/(\d)[A-Ha-h]$/, "$1").replace(/\./g, "\\s?[.–-]\\s?") + "(?!\\d|[.–-]\\d)"), on = []; for (let q = n.lo - 1; q < Math.min(n.hi, book.boxes.length); q++) { const h = book.boxes[q].filter((b) => num.test(b.text)); if (h.length) on.push({ q, v: Math.min(...h.map((b) => b.text.search(num) + b.text.length / 100)) }); }
       for (const { q } of on.sort((a, b) => a.v - b.v).slice(0, 4)) if ((await pics(q)).length) { n.state = "page"; n.at = q + 1; out.push({ id: n.id.replace(/(\d)[A-Ha-h]$/, "$1"), page: q + 1, rect: wholePage(q), y: 0, caption: `Figure ${n.id}`, again: true }); break; }
+      if (n.state === "missing" && !on.length && !book.boxes.some((B) => B.some((b) => num.test(b.text)))) n.state = "none";   // the book has no such number anywhere: a slip of the summary
       continue; }
     let best = null, ink = false; const head = new RegExp("^\\s*" + FWORD + "\\s*\\d");
     for (const s of at.slice(0, 3)) {
