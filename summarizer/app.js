@@ -11,23 +11,23 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231o";
-import { marked } from "./vendor/marked.esm.js?v=20261231o";
-import * as core from "./core.js?v=20261231o";
-import { readBook } from "./pdftext.js?v=20261231o";
-import { findFigures } from "./figures.js?v=20261231o";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231o";
-import { svgToPng } from "./mathsvg.js?v=20261231o";
-import * as tts from "./tts.js?v=20261231o";
-import * as web from "./drivesend.js?v=20261231o";
-import * as rev from "./review.js?v=20261231o";
-import * as rep from "./repdf.js?v=20261231o";
-import { paintChain } from "./chain.js?v=20261231o";
-import * as ticks from "./ticks.js?v=20261231o";   // «قريته»: his own green tick
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231o";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231p";
+import { marked } from "./vendor/marked.esm.js?v=20261231p";
+import * as core from "./core.js?v=20261231p";
+import { readBook } from "./pdftext.js?v=20261231p";
+import { findFigures } from "./figures.js?v=20261231p";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231p";
+import { svgToPng } from "./mathsvg.js?v=20261231p";
+import * as tts from "./tts.js?v=20261231p";
+import * as web from "./drivesend.js?v=20261231p";
+import * as rev from "./review.js?v=20261231p";
+import * as rep from "./repdf.js?v=20261231p";
+import { paintChain } from "./chain.js?v=20261231p";
+import * as ticks from "./ticks.js?v=20261231p";   // «قريته»: his own green tick
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231p";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231o";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231p";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -66,12 +66,14 @@ async function kv(key, value) {
 // The audio job keeps each finished piece under its own key, written once (the job used to be
 // saved whole with all its audio every 150 sentences, so each save wrote the book's audio again).
 const partKey = (stem, n) => `audio-part:${stem}:${String(n).padStart(5, "0")}`;
-async function dropAudio() {
-  await kv("audio", null).catch(() => {});
-  const db = await idb();
+/** Half-made audio thrown away: this book's, or everything when no book is named. */
+async function dropAudio(stem) {
+  const now = await kv("audio").catch(() => null); if (!stem || !now || now.stem === stem) await kv("audio", null).catch(() => {});
+  const aside = (await kv("audioAside").catch(() => null)) || {}; if (!stem) await kv("audioAside", {}).catch(() => {}); else if (aside[stem]) { delete aside[stem]; await kv("audioAside", aside); }
+  const own = stem ? `audio-part:${stem}:` : "audio-part:", db = await idb();
   await new Promise((res) => {
     const tx = db.transaction("kv", "readwrite");
-    tx.objectStore("kv").delete(IDBKeyRange.bound((TEST ? "test:" : "") + "audio-part:", (TEST ? "test:" : "") + "audio-part:\uffff"));
+    tx.objectStore("kv").delete(IDBKeyRange.bound((TEST ? "test:" : "") + own, (TEST ? "test:" : "") + own + "\uffff"));
     tx.oncomplete = tx.onerror = tx.onabort = () => res();
   });
 }
@@ -422,8 +424,7 @@ async function openSummary(stem) {
 async function retry(stem) {
   const held = (await loadState(stem) || {}).failedAt === "hold";
   await update(stem, (s) => { s.status = s.failedAt === "audio" ? "built" : ["build", "hold"].includes(s.failedAt) || (s.failedAt === "gemini" && Object.keys(s.got || {}).length) ? "replies" : "planned"; Object.assign(s, { note: "", gem: null, missTry: 0, mathTry: 0, checkTry: 0, notBefore: 0, runs: 0, lost: 0 }); if (s.check && !s.check.done) for (const c of Object.values(s.check.parts)) if (!c.ok) Object.assign(c, { round: 0, left: [], done: [], settled: 0 }); s.toBuild = 0; });
-  const a = await kv("audio").catch(() => null);
-  if (!held && a && a.stem === stem) await dropAudio();   // 3.34: only this book's own half-made audio (it used to wipe whatever book was being read)
+  if (!held) await dropAudio(stem);   // 3.34: only this book's own half-made audio (it used to wipe whatever book was being read)
   poke(); paintSoon();
 }
 
@@ -435,8 +436,7 @@ async function redoBook(stem) {
   const redo = new Set((await kv("redo").catch(() => null)) || []);
   redo.add(stem);
   await kv("redo", [...redo]);
-  const a = await kv("audio").catch(() => null);
-  if (a && a.stem === stem) await dropAudio();
+  await dropAudio(stem);
   await locked(async () => { try { await (await sub(root, WORK)).removeEntry(stem, { recursive: true }); } catch (e) { /* no work files */ } });
   const shelved = ((await kv("shelved").catch(() => null)) || []).filter((x) => x !== stem + core.SHORT_SUFFIX + ".vrbook");
   await kv("shelved", shelved);   // the new audio goes on the reader's shelf in place of the old one
@@ -458,8 +458,7 @@ async function rebuildPdf(stem) {
   }
   if (!confirm(`أعيد بناء ملخص «${stem}» من ردود جيميناي المحفوظة، بدون ما أرسل شيء لجيميناي؟
 بعدها أحوّل صوته من جديد. الملخص الجديد ياخذ مكان القديم لما يخلص بناؤه، والصوت القديم يبقى لين يخلص الجديد.`)) return;
-  const a = await kv("audio").catch(() => null);
-  if (a && a.stem === stem) await dropAudio();
+  await dropAudio(stem);
   const shelved = ((await kv("shelved").catch(() => null)) || []).filter((x) => x !== stem + core.SHORT_SUFFIX + ".vrbook");
   await kv("shelved", shelved);   // the new audio goes on the reader's shelf in place of the old one
   await update(stem, (x) => { x.status = "replies"; x.note = ""; x.failedAt = null; x.noCheck = true; });   // nothing goes to Gemini for this one
@@ -842,7 +841,7 @@ async function build(stem, anyway, only) {
   if (only) {   // 3.46: the PDF alone; its finished audio stays and only learns where the new pages start
     setLive(stem, "ملف الـPDF بس: أطابق صفحاته مع الصوت الموجود…", 0.97);
     const fin = await sub(root, FINAL), vn = stem + core.SHORT_SUFFIX + ".vrbook", vf = await read(fin, vn), head = await rep.readHead(vf), doc = await openPdf(bytes.slice());
-    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20261231o")); await doc.destroy();
+    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20261231p")); await doc.destroy();
     const said = `كلام الصوت في الملف الجديد ${(m.share * 100).toFixed(1)}%، والجمل تنلقى في صفحاتها ${(f.share * 100).toFixed(1)}% من ${f.all}`;
     if (m.share < 0.97 || f.share < 0.93) throw new Error("الملف الجديد ما يمشي مع صوته، فخليت القديم. " + said + (f.bad.length ? ` [${f.bad.slice(0, 12).join(" ")}]` : ""));
     await write(fin, name, bytes); await write(fin, vn, await rep.withPages(vf, m.pages));
@@ -854,7 +853,7 @@ async function build(stem, anyway, only) {
   if (report.unknown.length) await cause(stem, "صور ما لقيتها في الكتاب", `${report.unknown.length} من ${report.unknown.length + report.placed.length}: ${report.unknown.slice(0, 12).join("، ")}`);
   if (draft) { await write(dir, REPLIES, draft); await dir.removeEntry(DRAFT).catch(() => {}); }   // the corrected replies take the old ones' place only now
   // 3.42: audio that is being made from the PDF this one replaces stops and starts over: the reading page needs the two to match page by page
-  { const a = await kv("audio").catch(() => null); if (a && a.stem === stem) { stale.add(stem); if (!audioBusy) { stale.delete(stem); await dropAudio(); } } }
+  { const a = await kv("audio").catch(() => null); if (a && a.stem === stem) { stale.add(stem); if (!audioBusy) { stale.delete(stem); await dropAudio(stem); } } else await dropAudio(stem); }
   await driveForce(name);
   syncDrive();
   const missing = parts.filter((p) => !p.clean).map((p) => p.index);
@@ -940,11 +939,12 @@ async function endRun(p, run) {
       let text = got[k] || "", bad = 0;
       for (const e of r.errors) {
         // two looks that undo each other don't settle anything: that one is left for him
-        const back = (c.done || []).some((d) => d.was === e.now && d.now === e.was), fixed = back ? null : rev.mend(text, e), harm = fixed != null ? rev.broken(text, fixed, k) : null, next = harm ? null : fixed;   // 3.39: a correction that would take a figure, a marker or half the part with it does not go in
+        const back = (c.done || []).some((d) => d.was === e.now && d.now === e.was), fixed = back || /^#{1,4}\s[^\n]*$/.test(e.was.trim()) ? null : rev.mend(text, e), harm = fixed != null ? rev.broken(text, fixed, k) : null, next = harm ? null : fixed;   // 3.39: a correction that would take a figure, a marker or half the part with it does not go in
+        if (/^#{1,4}\s[^\n]*$/.test(e.was.trim())) continue;   // 3.50: a heading alone is no error (book 11 had six turned into the same one)
         if (next == null) { bad++; c.left.push(`صفحة ${e.p}: ${e.why}`); } else { text = next; c.fixed++; (c.done = c.done || []).push({ was: e.was, now: e.now }); touched = true; }
         log.push(`الجزء ${k}، صفحة ${e.p}، مرة ${c.round}${next == null ? (back ? " (رجع عن تصحيح قبله)" : harm ? ` (ما حطيته، ${harm})` : " (ما قدرت أحطه)") : ""}\nكان: ${e.was}\nصار: ${e.now}\nالسبب: ${e.why}\n`);
       }
-      c.found += r.errors.length; c.last = r.errors.length; c.bad = bad;
+      const heads = r.errors.filter((e) => /^#{1,4}\s[^\n]*$/.test(e.was.trim())).length; c.found += r.errors.length - heads; c.last = r.errors.length - heads; c.bad = bad; if (!c.last) c.ok = true;
       const past = bad > 2 && got[k + 1] && rev.overrun(text, r.errors);   // 3.48: the part ran on into the next one's pages: that end goes, the next part tells it
       if (past) { text = past.text; c.last -= past.n; c.bad -= past.n; c.fixed += past.n; c.left = c.bad > 0 ? c.left.slice(0, c.bad) : []; cut.add(String(k)); touched = true; log.push(`الجزء ${k}: شلت آخره، لأنه كان يحكي عن صفحات الجزء ${k + 1} وهي مشروحة هناك\n`); }
       got[k] = text;
@@ -1027,7 +1027,7 @@ async function finishReplies(stem) {
     if (s.audit && numOf(stem) <= AUDIT_FIRST) tellHim(stem, sum("fixed") ? `راجعته كله وصلّحت ${sum("fixed")}. أجهّز نسخته المصححة، والتفاصيل في صفحة المصنع.` : "راجعته كله وما فيه غلط. ملفاته مثل ما هي.", "كتاب خلصت مراجعته");
     if (s.audit && !sum("fixed")) { await update(stem, (x) => { Object.assign(x, { status: "done", audit: false }); }); return; }   // an old summary with nothing wrong stays as it is
   }
-  if (s.audit) { const shelved = ((await kv("shelved").catch(() => null)) || []).filter((x) => x !== stem + core.SHORT_SUFFIX + ".vrbook"); await kv("shelved", shelved); const a = await kv("audio").catch(() => null); if (a && a.stem === stem) await dropAudio(); }
+  if (s.audit) { const shelved = ((await kv("shelved").catch(() => null)) || []).filter((x) => x !== stem + core.SHORT_SUFFIX + ".vrbook"); await kv("shelved", shelved); await dropAudio(stem); }
   await ready();
 }
 /** The PDF itself. 3.30: in a lane of its own, so a big book being built never keeps Gemini waiting. */
@@ -1120,14 +1120,23 @@ let audioBusy = false;
 async function makeAudio(stem) {
   audioBusy = true;
   try {
-    return await makeAudio0(stem).catch(async (e) => { if (!/^audio piece \d+ missing/.test((e && e.message) || "")) throw e; await dropAudio(); return makeAudio0(stem); });   // 3.34: a piece that is gone means this audio starts over, not that the book stops
+    return await makeAudio0(stem).catch(async (e) => { if (!/^audio piece \d+ missing/.test((e && e.message) || "")) throw e; await dropAudio(stem); return makeAudio0(stem); });   // 3.34: a piece that is gone means this audio starts over, not that the book stops
   } finally { audioBusy = false; }
 }
 const stale = new Set();
 async function makeAudio0(stem) {
   const short = stem + core.SHORT_SUFFIX;
   let j = await kv("audio").catch(() => null);
-  if (!j || j.stem !== stem) {
+  if (j && j.stem !== stem) {   // 3.50: another book's audio is put aside with its pieces and goes on later from the same sentence
+    const aside = (await kv("audioAside").catch(() => null)) || {};
+    if (j.next > 0) { aside[j.stem] = j; await kv("audioAside", aside); await kv("audio", null); } else await dropAudio(j.stem);
+    j = null;
+  }
+  if (!j) {
+    const aside = (await kv("audioAside").catch(() => null)) || {};
+    if (aside[stem]) { j = aside[stem]; await kv("audio", j); delete aside[stem]; await kv("audioAside", aside); }
+  }
+  if (!j) {
     setLive(stem, "أجهّز نص الصوت…", 0);
     const data = new Uint8Array(await (await read(await sub(root, FINAL), short + ".pdf")).arrayBuffer());
     const pdf = await openPdf(data);
@@ -1137,7 +1146,7 @@ async function makeAudio0(stem) {
       await update(stem, (s) => { s.status = "done"; s.note = "بدون صوت: الملخص عربي والصوت الطبيعي إنجليزي بس"; });
       return setLive(stem, null);
     }
-    await dropAudio();   // pieces of an earlier book's audio, if any
+    await dropAudio(stem);
     j = tts.newJob(stem, titleOf(stem) + core.SHORT_SUFFIX, text, pages);
     await kv("audio", j);
   }
@@ -1150,11 +1159,11 @@ async function makeAudio0(stem) {
     onStatus: (t, f) => setLive(stem, t, f),
     shouldStop: () => !factoryOn || audioMode() !== mode || !!selfUpd || stale.has(stem) || giveWay === stem,
   });
-  if (stale.delete(stem)) { await dropAudio(); return setLive(stem, null); }
+  if (stale.delete(stem)) { await dropAudio(stem); return setLive(stem, null); }
   if (!blob) { giveWay = ""; return setLive(stem, null); }       // factory stopped, or it gave way; carries on later
   await write(await sub(root, FINAL), short + ".vrbook", blob);
   await driveForce(short + ".vrbook");
-  await dropAudio();
+  await dropAudio(stem);
   await update(stem, (s) => { s.status = "done"; s.audioMB = +(blob.size / 1048576).toFixed(1); });
   setLive(stem, null);
   libraryBackfill().then(syncDrive).catch((e) => console.error(e));
@@ -1424,15 +1433,14 @@ async function handLane() {
 async function firstBooks(books) { const l = (await kv("audioFirst").catch(() => null)) || []; return l.map((n) => books.find((x) => x.num === n)).filter((x) => x && x.s && x.s.status === "built"); }
 /** One of them became ready while another book's audio runs: that one stops after its sentence. */
 let giveWay = "";
-setInterval(async () => { try { const a = audioBusy && await kv("audio"); if (!a) return; const l = (await kv("audioFirst")) || []; if (!l.length || l.includes(numOf(a.stem))) return; if ((await firstBooks(await queue())).length) giveWay = a.stem; } catch (e) { /* next time */ } }, 30000);
+setInterval(async () => { try { const a = audioBusy && await kv("audio"); if (!a) return; const l = (await kv("audioFirst")) || []; if (!l.length) return; const f = (await firstBooks(await queue()))[0], at = l.indexOf(numOf(a.stem)); if (f && f.stem !== a.stem && (at < 0 || l.indexOf(f.num) < at)) giveWay = a.stem; } catch (e) { /* next time */ } }, 30000);
 async function audioLane() {
   while (factoryOn) {
     if (selfUpd) { await nap(5000); continue; }
     const books = await queue().catch(() => []);
     const saved = await kv("audio").catch(() => null);             // a book whose audio was half done goes first
     // 3.49 (his ask, Dec 31: the ones he reads next are to be ready when he gets to them): kv «audioFirst» = numbers whose audio comes before all others, in that order
-    const first = await firstBooks(books), mine = saved && saved.next > 0 && first.find((x) => x.stem === saved.stem);
-    const b = mine || first[0] || books.find((x) => saved && x.stem === saved.stem && x.s && x.s.status === "built") || books.find((x) => x.s && x.s.status === "built");
+    const b = (await firstBooks(books))[0] || books.find((x) => saved && x.stem === saved.stem && x.s && x.s.status === "built") || books.find((x) => x.s && x.s.status === "built");
     if (!b) { await nap(30000); continue; }
     try { await makeAudio(b.stem); } catch (e) { await fail(b.stem, "audio", e); }
   }
