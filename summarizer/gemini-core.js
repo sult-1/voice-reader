@@ -2094,5 +2094,20 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       },
     };
   }
+  // the lab (Dec 31): a check tab opened with #bsum-check-lab does what another check tab asks, so a tab nobody looks at can be measured. Off everywhere else.
+  if (DEBUG) {
+    const LAB = /bsum-check-lab/.test(location.href) || sessionStorage.getItem("bsum_lab") === "1";
+    if (LAB) {
+      sessionStorage.setItem("bsum_lab", "1"); GM_setValue("lab_res", JSON.stringify({ id: "hello", t: Date.now(), hidden: isHidden() }));
+      let last = GM_getValue("lab_cmd", ""), running = false;
+      setInterval(async () => {
+        const c = GM_getValue("lab_cmd", ""); if (!c || c === last || running) return; last = c; running = true;
+        const q = JSON.parse(c); let out;
+        try { out = await new Function("W", "B", "T", "return (async()=>{" + q.code + "})()")(W, W.__bsum, { sleep, isHidden, composer, boxSize, uploading, attachedCount, sendButton, editor, typeText, attachFiles, typeAndSend, tempState, seenFrames, tellShown, native: { raf: W.requestAnimationFrame } }); } catch (e) { out = "ERR " + (e && e.stack || e); }
+        GM_setValue("lab_res", JSON.stringify({ id: q.id, t: Date.now(), hidden: isHidden(), out })); running = false;
+      }, 400);
+    } else W.__bsum.lab = async (code, ms) => { const id = Math.random().toString(36).slice(2); GM_setValue("lab_cmd", JSON.stringify({ id, code })); const t = Date.now(); while (Date.now() - t < (ms || 40000)) { await sleep(300); const r = GM_getValue("lab_res", ""); if (r && JSON.parse(r).id === id) return JSON.parse(r); } return "no answer: " + GM_getValue("lab_res", "").slice(0, 200); };
+    W.__bsum.owners = () => LANES.map((x) => { const o = ownerOf(x) || {}; return x + ":" + (o.h ? "hidden" : "shown") + " " + (o.st || "") + " " + Math.round((Date.now() - (o.t || 0)) / 1000) + "s"; }).join(", ");
+  }
   mount();
 };
