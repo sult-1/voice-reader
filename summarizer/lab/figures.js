@@ -354,7 +354,7 @@ function pictures(img, pw, ph, boxes, taken) {
  */
 export async function rescue(needs, found, book, env) {
   const out = [], cache = new Map(), all = () => [...found, ...out], look = async (p) => { if (p < 0 || p >= book.boxes.length) return null; if (!cache.has(p)) { if (cache.size > 6) cache.delete(cache.keys().next().value); cache.set(p, await env.look(p)); } return cache.get(p); };
-  const pics = async (p) => { const img = await look(p); if (!img) return []; const [pw, ph] = book.sizes[p]; return pictures(img, pw, ph, book.boxes[p], all().filter((f) => f.page === p + 1).map((f) => f.rect)); };
+  const pics = async (p) => { const img = await look(p); if (!img) return []; const [pw, ph] = book.sizes[p]; return pictures(img, pw, ph, book.boxes[p], all().filter((f) => f.page === p + 1 && (f.caption || f.again)).map((f) => f.rect)); };
   const labels = (p, r) => { for (let t = 0; t < 3; t++) { let more = false; for (const b of book.boxes[p]) if (b.text.length < 40 && inter(grow(r, 14), b) && !contains(r, b)) { r = union(r, b); more = true; } if (!more) break; } const [pw, ph] = book.sizes[p]; r = grow(r, 4); return { x0: Math.max(0, r.x0), y0: Math.max(0, r.y0), x1: Math.min(pw, r.x1), y1: Math.min(ph, r.y1) }; };
   const wholePage = (p) => { const [pw, ph] = book.sizes[p], b = book.boxes[p]; const y0 = Math.max(0, Math.min(...b.map((x) => x.y0), 0.06 * ph) - 4); return { x0: 0.03 * pw, y0, x1: 0.97 * pw, y1: Math.min(ph, 0.97 * ph) }; };
   const caps = (p) => captions(book.boxes[p]).map((c) => c.rect), over = (a, b) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 0;
@@ -383,6 +383,7 @@ export async function rescue(needs, found, book, env) {
     }
     if (!best) { n.state = ink ? "missing" : "gone"; n.at = at[0].p + 1; continue; }
     n.state = best.how; n.at = best.p + 1;
+    if (best.how === "again") for (let i = found.length - 1; i >= 0; i--) { const f = found[i]; if (f.page === best.p + 1 && !f.caption && inter(f.rect, best.r)) found.splice(i, 1); }   // it was there without its name: now it has one
     out.push({ id: n.id ? key.replace(/([.\d])[a-h]$/, "$1") : key, page: best.p + 1, rect: best.r, y: best.r.y0, caption: best.s.text, again: true });
   }
   return out;
