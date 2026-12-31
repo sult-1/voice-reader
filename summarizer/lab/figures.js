@@ -287,7 +287,7 @@ function oneArea(pno, img, pw, ph, boxes, { top, mask = [], only = null }) {
 // licence text (book 44), or beside it. Last resort is the whole page of the book, so the picture is there in any case.
 const FWORD = "(?:Figures?|FIGURES?|Figs?\\.?|FIGS?\\.?|Plate|PLATE|الشكل|شكل)";
 const tight = (s) => String(s).replace(/\s+/g, "").replace(/[–—-]/g, ".").replace(/\.+$/, "");
-const NUM = "(?:[A-Z]{1,2}[.\\-–]?)?\\d+[A-Z]?(?:\\s?[.\\-–]\\s?(?:\\d+[A-Z]?|[A-Z]\\d*(?![A-Za-z])))*[a-h]?(?![A-Za-z0-9])";
+const NUM = "(?:[A-Z]{1,2}[.\\-–]?)?\\d+[A-Z]?(?:\\s?[.\\-–]\\s?(?:\\d+[A-Z]?|[A-Z]\\d*(?![A-Za-z]))|\\.[a-z](?![A-Za-z0-9]))*[a-h]?(?![A-Za-z0-9])";
 
 /** One marker can name several figures ("1.7, 1.8", "12.9–12.11"): -> the markers one by one. */
 export function splitMarker(raw) {
@@ -322,7 +322,7 @@ export const sameFig = (id, k) => { const a = k.split("-")[0]; return a === id |
 
 /** Where the book writes this figure's caption: [{p (0-based), rect, text}], the part's own pages first. */
 function spots(n, book) {
-  const out = [], base = n.id && n.id.replace(/(\d)[A-Ha-h]$/, "$1"), lab = n.label && tight(n.label).toLowerCase(), head = new RegExp("^\\s*[\\[(]?\\s*" + FWORD + "\\s*");
+  const out = [], base = n.id && n.id.replace(/(\d)[A-Ha-h]$/, "$1"), lab = n.label && tight(n.label.split(",")[0]).toLowerCase(), head = new RegExp("^\\s*[\\[(]?\\s*" + FWORD + "\\s*");
   for (let p = 0; p < book.boxes.length; p++) {
     const L = book.boxes[p]; let on = 0; const here = [];
     for (let i = 0; i < L.length; i++) {
@@ -347,11 +347,11 @@ function spots(n, book) {
  */
 function inLine(n, book) {
   const id = n.id && n.id.replace(/(\d)[A-Ha-h]$/, "$1"); if (!id || !/\./.test(id)) return [];
-  const num = id.replace(/\./g, "\\s?[.–-]\\s?"), named = new RegExp(`(?:^|[^(\\w]\\s*)(${FWORD}\\s*${num})(?=\\s*[.:|]?\\s+[A-Z(“"])`), bare = new RegExp(`(?:^|\\s)(${num})(?=\\s+[A-Z][a-z’' -])`), lower = new RegExp(`(^\\s*)(${num})(?=\\s+[a-z]{3})`), said = new RegExp(FWORD + "\\s*" + num + "(?![\\d])"), out = [];
+  const num = id.replace(/\./g, "\\s?[.–-]\\s?"), named = new RegExp(`(?:^|[^(\\w]\\s*)(${FWORD}\\s*${num})(?=\\s*[.:|]?(?:\\s+[A-Z(“"]|\\s*$))`), bare = new RegExp(`(?:^|\\s)(${num})(?=\\s+[A-Z][a-z’' -])`), lower = new RegExp(`(^\\s*)(${num})(?=\\s+[a-z]{3})`), said = new RegExp(FWORD + "\\s*" + num + "(?![\\d])"), out = [];
   for (let p = Math.max(0, n.lo - 1); p < Math.min(book.boxes.length, n.hi); p++) {
     const B = book.boxes[p], sizes = B.filter((b) => b.text.length > 50).map((b) => b.size).sort((a, b) => a - b), body = sizes[sizes.length >> 1] || 0;
     for (let i = 0; i < B.length; i++) {
-      const b = B[i]; let m = named.exec(b.text); if (m && /(?:in|see|of|and|from|to|by)\s*$/i.test(b.text.slice(0, m.index + m[0].length - m[1].length))) m = null;
+      const b = B[i]; let m = named.exec(b.text); if (m && /(?:in|see|of|and|from|to|by|use|using|with|on|or|the)\s*$/i.test(b.text.slice(0, m.index + m[0].length - m[1].length))) m = null;
       if (!m) { m = bare.exec(b.text) || (b.text.length < 70 && lower.exec(b.text)); if (m && SENTENCE.test(b.text.slice(m.index + m[0].length))) m = null; if (m && !(b.size < 0.97 * body || [p - 1, p, p + 1].some((q) => (book.boxes[q] || []).some((x) => said.test(x.text))))) m = null; }
       if (!m) continue;
       const num0 = m[2] || m[1], at = m.index + m[0].length - num0.length, k = W(b) / Math.max(1, b.text.length), rest = b.text.slice(at + num0.length), next = /\s\d+\.\d+\s+[A-Z]/.exec(rest);
@@ -392,15 +392,18 @@ export async function rescue(needs, found, book, env) {
   /** What stands right over (or under) a caption, up to the running text, whatever it is made of: thin drawings, tables in letters. null = an empty place. */
   const LICENCE = /©|licen[cs]e|creative\s*commons|rights reserved|fair use|copyright|courtesy of|ocw\.mit/i;
   const strip = async (p, c, up, cs) => {
-    const img = await look(p), [pw, ph] = book.sizes[p], B = book.boxes[p].filter((b) => !inter(b, c)), wide = { x0: Math.min(c.x0, 0.3 * pw), x1: Math.max(c.x1, 0.7 * pw) };
-    let lim = up ? 0 : ph; for (const b of B) { const cap = cs.some((o) => inter(o, b)); if (!(b.text.length > 60 || cap) || !over(b, wide)) continue; if (up ? b.y1 <= c.y0 + 3 && b.y1 > lim : b.y0 >= c.y1 - 3 && b.y0 < lim) lim = up ? b.y1 : b.y0; }
+    const img = await look(p), [pw, ph] = book.sizes[p], B = book.boxes[p].filter((b) => !inter(b, c));
+    // a caption in the margin has its own column: the running text beside it is not over it
+    let cl = 0, cr = pw; for (const b of B) if (b.text.length > 30 && b.y1 > c.y0 - 160 && b.y0 < c.y1 + 160) { if (b.x1 <= c.x0 + 4) cl = Math.max(cl, b.x1); else if (b.x0 >= c.x1 - 4) cr = Math.min(cr, b.x0); }
+    const side = cl > 0 || cr < pw, wide = side ? { x0: Math.max(cl, c.x0 - 20), x1: Math.min(cr, c.x1 + 20) } : { x0: Math.min(c.x0, 0.3 * pw), x1: Math.max(c.x1, 0.7 * pw) };
+    let lim = up ? 0 : ph; for (const b of B) { const cap = cs.some((o) => inter(o, b)); if (!(b.text.length > (side ? 28 : 60) || cap) || !over(b, wide)) continue; if (up ? b.y1 <= c.y0 + 3 && b.y1 > lim : b.y0 >= c.y1 - 3 && b.y0 < lim) lim = up ? b.y1 : b.y0; }
     const y0 = up ? lim : c.y1, y1 = up ? c.y0 : lim; if (y1 - y0 < 14) return null;
-    const ok = (x) => x.y0 >= y0 - 3 && x.y1 <= y1 + 3 && x.y1 > 0.06 * ph && x.y0 < 0.94 * ph && x.x1 > 0.05 * pw && x.x0 < 0.95 * pw;
-    const ink = inkRegions(img, pw, ph, book.boxes[p]).filter((x) => ok(x) && W(x) >= 12 && H(x) >= 8), txt = B.filter((b) => ok(b) && !LICENCE.test(b.text));
+    const ok = (x) => x.y0 >= y0 - 3 && x.y1 <= y1 + 3 && x.y1 > 0.06 * ph && x.y0 < 0.94 * ph && x.x1 > 0.05 * pw && x.x0 < 0.95 * pw && x.x0 >= cl - 2 && x.x1 <= cr + 2;
+    const ink = inkRegions(img, pw, ph, book.boxes[p]).filter((x) => ok(x) && W(x) >= 10 && H(x) >= 2 && !(H(x) < 8 && W(x) > 0.6 * pw)), txt = B.filter((b) => ok(b) && !LICENCE.test(b.text));
     // from the caption outward, as long as the pieces follow one another
-    const L = [...ink.map((x) => ({ x, i: 1 })), ...txt.map((x) => ({ x, i: 0 }))].sort((a, b) => up ? b.x.y1 - a.x.y1 : a.x.y0 - b.x.y0); let rect = null, e = up ? c.y0 : c.y1, n = 0, k = 0;
-    for (const { x, i } of L) { if ((up ? e - x.y1 : x.y0 - e) > (rect ? 30 : 60)) break; const u = { x0: x.x0, y0: x.y0, x1: x.x1, y1: x.y1 }; rect = rect ? union(rect, u) : u; e = up ? Math.min(e, x.y0) : Math.max(e, x.y1); if (i) k++; else n++; }
-    return rect && (k || n >= 4) && H(rect) >= 12 && W(rect) >= 40 ? rect : null;
+    const L = [...ink.map((x) => ({ x, i: 1 })), ...txt.map((x) => ({ x, i: 0 }))].sort((a, b) => up ? b.x.y1 - a.x.y1 : a.x.y0 - b.x.y0); let rect = null, e = up ? c.y0 : c.y1, n = 0, k = 0, thin = 0;
+    for (const { x, i } of L) { if ((up ? e - x.y1 : x.y0 - e) > (rect ? 30 : 60)) break; const u = { x0: x.x0, y0: x.y0, x1: x.x1, y1: x.y1 }; rect = rect ? union(rect, u) : u; e = up ? Math.min(e, x.y0) : Math.max(e, x.y1); if (!i) n++; else if (H(x) >= 8) k++; else thin++; }
+    return rect && (k || n >= 4 || thin && n >= 2) && H(rect) >= 10 && W(rect) >= 40 ? rect : null;
   };
   /** A table or listing between ruled lines over (or under) the caption, whatever the length of its rows. */
   const ruled = async (p, c, up) => {
@@ -412,7 +415,7 @@ export async function rescue(needs, found, book, env) {
   /** Is there an empty place by the caption where a picture stood? (a book that lost its pictures) */
   const empty = async (p, c) => {
     const img = await look(p), [pw, ph] = book.sizes[p], all = [...inkRegions(img, pw, ph, book.boxes[p]).filter((x) => H(x) < 0.8 * ph), ...book.boxes[p].filter((b) => !LICENCE.test(b.text))].filter((x) => !inter(x, c) && over(x, c));
-    const a = Math.max(0.09 * ph, ...all.filter((x) => x.y1 <= c.y0 + 3).map((x) => x.y1)), z = Math.min(0.93 * ph, ...all.filter((x) => x.y0 >= c.y1 - 3).map((x) => x.y0)); return c.y0 - a > 40 || z - c.y1 > 40 || c.y0 < 0.13 * ph;
+    const a = Math.max(0.09 * ph, ...all.filter((x) => x.y1 <= c.y0 + 3).map((x) => x.y1)), z = Math.min(0.93 * ph, ...all.filter((x) => x.y0 >= c.y1 - 3).map((x) => x.y0)); return c.y0 - a > 40 || z - c.y1 > 40 && c.y0 < 0.13 * ph || c.y0 < 0.13 * ph && !book.boxes[p].some((b) => inter(b, { x0: 0, x1: pw, y0: 0, y1: c.y0 - 2 }) && b.y1 > 0.09 * ph);
   };
   for (const n of needs) {
     if (n.page) {
