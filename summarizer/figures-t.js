@@ -88,24 +88,29 @@ function captions(boxes) {
   boxes.forEach((l, i) => {
     const m = CAPTION.exec(l.text);
     if (!m || SENTENCE.test(l.text.slice(m[0].length))) return;
+    // a line in the middle of a paragraph that happens to begin with a figure's name is not its caption either
+    if (boxes.some((p) => p !== l && p.text.length > 30 && Math.abs(p.size - l.size) < 0.3 && l.y0 - p.y1 < 0.3 * l.size && l.y0 - p.y0 > 0.6 * l.size && l.y0 - p.y0 < 1.6 * l.size && p.x0 < l.x1 && p.x1 > l.x0 && Math.abs(p.x0 - l.x0) < 4 * l.size && !CAPTION.test(p.text) && W(p) > 0.8 * W(l))) return;
+    const own = /^\s*[:.|—–-]|^\s+[A-Z(“"]/.test(l.text.slice(m[0].length)) || !l.text.slice(m[0].length).trim();
     let rect = { x0: l.x0, y0: l.y0, x1: l.x1, y1: l.y1 }, text = l.text;
-    for (let j = i + 1; j < Math.min(boxes.length, i + 5); j++) {
+    for (let j = i + 1; j < Math.min(boxes.length, i + (W(l) < 200 ? 16 : 5)); j++) {
       const n = boxes[j];
       if (n.y0 - rect.y1 > n.size * 0.5 || n.y0 < rect.y0 || CAPTION.test(n.text) || Math.abs(n.size - l.size) > 0.6) break;
       rect = union(rect, n); text += " " + n.text;
     }
-    caps.push({ rect, id: normId(m[1]), text: text.replace(/\s+/g, " ").trim() });
+    caps.push({ own, rect, id: normId(m[1]), text: text.replace(/\s+/g, " ").trim() });
   });
   return caps;
 }
 
 /** 3.39: the block that belongs to a caption when no single drawing does: lines of a listing or table, thin rules, small shapes, up to the running text. */
 function gather(cap, caps, boxes, inks, taken, pw, ph) {
-  const cr = cap.rect, left = Math.min(...boxes.map((b) => b.x0)), right = Math.max(...boxes.map((b) => b.x1)), tw = right - left;
-  // running text: lines that follow each other closely and of which at least one is nearly as wide as its column
-  const col = (b) => (cr.x1 - cr.x0 < tw * 0.55 && b.x0 > left + tw * 0.4 ? right - b.x0 : tw);
+  const cr = cap.rect, long = boxes.filter((b) => b.text.length > 45), at = (l, q) => { const v = [...l].sort((x, y) => x - y); return v[Math.min(v.length - 1, Math.floor(q * v.length))]; };
+  if (!cap.own) return null;
+  const left = long.length ? at(long.map((b) => b.x0), 0.15) : Math.min(...boxes.map((b) => b.x0)), right = long.length ? at(long.map((b) => b.x1), 0.85) : Math.max(...boxes.map((b) => b.x1)), tw = right - left;
+  // running text: lines at the margin (or in the column beside a drawing) made of words, set as close as the page's other lines
+  const ratio = (b) => W(b) / b.text.length / b.size, usual = long.length ? at(long.map(ratio), 0.5) : 0.5, texty = (b) => (b.text.match(/(?:^|[\s("“])[a-z’'-]{2,}(?=[\s,.;:)”]|$)/gi) || []).length >= (W(b) > 0.6 * tw ? 7 : 4) && ratio(b) < 1.3 * usual;
   const prose = new Set(); let block = [];
-  const end = () => { if (block.some((b) => b.text.length > 45 && (b.x0 < left + 0.08 * tw || b.x0 > left + 0.4 * tw) && W(b) > 0.72 * Math.min(tw, col(b)) && W(b) < 0.6 * b.text.length * b.size && /[a-z]{3,} [a-z]{2,} [a-z]{2,}/i.test(b.text))) for (const b of block) prose.add(b); block = []; };
+  const end = () => { const n = block.filter(texty), edge = block.some((b) => b.x0 < left + 0.08 * tw || b.x0 > left + 0.4 * tw); if (n.length && edge && (n.length > 1 || W(n[0]) > 0.72 * tw)) for (const b of block) prose.add(b); block = []; };
   for (const b of boxes) { const l = block[block.length - 1]; if (l && (b.y0 - l.y1 > 0.55 * b.size || b.y0 < l.y0 || b.x1 < l.x0 || b.x0 > l.x1 || Math.abs(b.size - l.size) > 0.8)) end(); block.push(b); }
   end();
   const inCap = (b) => caps.some((c) => contains(grow(c.rect, 1), b));
@@ -140,7 +145,8 @@ export function pageFigures(pno, img, pw, ph, boxes, opts = {}) {
   const regions = all.filter((r) => W(r) >= 50 && H(r) >= 40 && W(r) * H(r) < 0.92 * pw * ph);
   if (!regions.length && !caps.length) return [];
   const figs = regions.map((r) => ({ rect: { x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1 }, reg: r, cap: null }));
-  const gapOf = (r, cr) => (r.y1 <= cr.y0 + 6 ? cr.y0 - r.y1 : r.y0 >= cr.y1 - 6 ? r.y0 - cr.y1 + 20 : r.x1 <= cr.x0 + 6 || r.x0 >= cr.x1 - 6 ? Math.min(Math.abs(cr.x0 - r.x1), Math.abs(r.x0 - cr.x1)) : 0);
+  // a caption beside its drawing counts as nearer than one under a drawing it does not stand below
+  const gapOf = (r, cr) => { const off = r.x1 < cr.x0 || r.x0 > cr.x1 ? 60 : 0; return r.y1 <= cr.y0 + 6 ? cr.y0 - r.y1 + off : r.y0 >= cr.y1 - 6 ? r.y0 - cr.y1 + 20 + off : r.x1 <= cr.x0 + 6 || r.x0 >= cr.x1 - 6 ? 0.3 * Math.min(Math.abs(cr.x0 - r.x1), Math.abs(r.x0 - cr.x1)) : 0; };
   // 3.39: the nearest pair goes first. Captions used to choose in page order, so one whose own drawing is small took the next figure's drawing below it (book 66: 7.9 showed 7.10's)
   const pairs = []; for (const cap of caps) for (const f of figs) { const g = gapOf(f.rect, cap.rect); if (g < 140) pairs.push([g, cap, f]); }
   pairs.sort((a, b) => a[0] - b[0]);
@@ -188,7 +194,7 @@ export function pageFigures(pno, img, pw, ph, boxes, opts = {}) {
       const near = grow(r, 16);
       let grew = false;
       for (const b of boxes) {
-        if (f.cap && contains(f.cap.rect, b)) continue;
+        if (f.cap && contains(f.cap.rect, b) || b.y1 < 0.09 * ph) continue;
         if (b.text.length < 40 && inter(near, b) && !contains(r, b)) { r = union(r, b); grew = true; }
       }
       if (!grew) break;
