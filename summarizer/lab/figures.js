@@ -339,6 +339,12 @@ function spots(n, book) {
   }
   const own = out.filter((s) => s.p + 1 >= n.lo && s.p + 1 <= n.hi); return own.length ? own : n.label || !/\./.test(n.id || "") ? [] : out;
 }
+/** Some books start their figures again in every chapter ("FIGURE 8") and the summary says 2.8: figure 8 inside this part, on a page of chapter 2. */
+function inChapter(n, book) {
+  const m = /^([A-Z]?\d*)\.(\d+[a-h]?)$/.exec(n.id || ""); if (!m || !m[1]) return [];
+  const ch = new RegExp(`(?:^|[^\\d.])${m[1]}\\s?[-–.]\\s?\\d+(?![\\d.])`), sign = (p) => [p - 1, p, p + 1].reduce((a, q) => a + (book.boxes[q] || []).filter((b) => b.text.length < 70 && ch.test(b.text)).length, 0);
+  return spots({ ...n, id: m[2] }, book).map((s) => ({ s, v: sign(s.p) })).filter((x) => x.v).sort((a, b) => b.v - a.v).map((x) => x.s);
+}
 /** The pictures of a page whatever is known of them: big ink, near pieces joined. */
 function pictures(img, pw, ph, boxes, taken) {
   let r = inkRegions(img, pw, ph, boxes).filter((x) => W(x) >= 24 && H(x) >= 18 && !(x.y1 < 0.09 * ph) && (x.lineish < 0.97 || x.fill > 0.45) && !(W(x) > 0.85 * pw && H(x) < 8)).map((x) => ({ x0: x.x0, y0: x.y0, x1: x.x1, y1: x.y1 }));
@@ -355,7 +361,7 @@ function pictures(img, pw, ph, boxes, taken) {
 export async function rescue(needs, found, book, env) {
   const out = [], cache = new Map(), all = () => [...found, ...out], look = async (p) => { if (p < 0 || p >= book.boxes.length) return null; if (!cache.has(p)) { if (cache.size > 6) cache.delete(cache.keys().next().value); cache.set(p, await env.look(p)); } return cache.get(p); };
   const pics = async (p) => { const img = await look(p); if (!img) return []; const [pw, ph] = book.sizes[p]; return pictures(img, pw, ph, book.boxes[p], all().filter((f) => f.page === p + 1 && (f.caption || f.again)).map((f) => f.rect)); };
-  const labels = (p, r) => { for (let t = 0; t < 3; t++) { let more = false; for (const b of book.boxes[p]) if (b.text.length < 40 && inter(grow(r, 14), b) && !contains(r, b)) { r = union(r, b); more = true; } if (!more) break; } const [pw, ph] = book.sizes[p]; r = grow(r, 4); return { x0: Math.max(0, r.x0), y0: Math.max(0, r.y0), x1: Math.min(pw, r.x1), y1: Math.min(ph, r.y1) }; };
+  const labels = (p, r, c) => { const r0 = r; for (let t = 0; t < 3; t++) { let more = false; for (const b of book.boxes[p]) if (b.text.length < 40 && inter(grow(r, 14), b) && !contains(r, b) && !(c && inter(b, c))) { r = union(r, b); more = true; } if (!more) break; } const [pw, ph] = book.sizes[p]; r = grow(r, 4); if (c) { if (c.y0 >= r0.y1 - 8) r.y1 = Math.max(r0.y1, Math.min(r.y1, c.y0 - 1)); if (c.y1 <= r0.y0 + 8) r.y0 = Math.min(r0.y0, Math.max(r.y0, c.y1 + 1)); } return { x0: Math.max(0, r.x0), y0: Math.max(0, r.y0), x1: Math.min(pw, r.x1), y1: Math.min(ph, r.y1) }; };
   const wholePage = (p) => { const [pw, ph] = book.sizes[p], b = book.boxes[p]; const y0 = Math.max(0, Math.min(...b.map((x) => x.y0), 0.06 * ph) - 4); return { x0: 0.03 * pw, y0, x1: 0.97 * pw, y1: Math.min(ph, 0.97 * ph) }; };
   const caps = (p) => captions(book.boxes[p]).map((c) => c.rect), over = (a, b) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 0;
   /** all pieces that belong with the first one: next to it, no caption or running text between */
@@ -367,10 +373,10 @@ export async function rescue(needs, found, book, env) {
       l.sort((a, b) => W(b) * H(b) - W(a) * H(a)); const r = labels(p, chain(p, l, l[0], [])); out.push({ id: `p${n.page}-1`, page: n.page, rect: r, y: r.y0, caption: "", again: true }); n.state = "again"; continue;
     }
     const key = n.id || tight(n.label); if (all().some((f) => sameFig(key, f.id))) { n.state = "ok"; continue; }
-    const at = spots(n, book); if (!at.length) { n.state = n.said || n.label ? "none" : "missing"; continue; }
+    let at = spots(n, book); if (!at.length) at = inChapter(n, book); if (!at.length) { n.state = n.said || n.label ? "none" : "missing"; continue; }
     let best = null, ink = false; const head = new RegExp("^\\s*" + FWORD + "\\s*\\d");
     for (const s of at.slice(0, 3)) {
-      const { p, rect: c } = s, [, ph] = book.sizes[p], cs = caps(p).filter((x) => !inter(x, c)), l = await pics(p), put = (q, r, how) => { best = { s, p: q, r: labels(q, r), how }; };
+      const { p, rect: c } = s, [, ph] = book.sizes[p], cs = caps(p).filter((x) => !inter(x, c)), l = await pics(p), put = (q, r, how) => { best = { s, p: q, r: labels(q, r, q === p ? c : null), how }; };
       if (l.some((x) => !cs.some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 70))) ink = true;
       const up = l.filter((x) => x.y1 <= c.y0 + 8 && over(x, c) && !cs.some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y1 <= c.y0 + 4)).sort((a, b) => b.y1 - a.y1)[0]; if (up) { put(p, chain(p, l, up, cs), "again"); break; }
       const nothingOver = !book.boxes[p].some((b) => b.text.length > 45 && b.y1 < c.y0 - 2 && b.y0 > 0.09 * ph);
