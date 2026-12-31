@@ -287,7 +287,7 @@ function oneArea(pno, img, pw, ph, boxes, { top, mask = [], only = null }) {
 // licence text (book 44), or beside it. Last resort is the whole page of the book, so the picture is there in any case.
 const FWORD = "(?:Figures?|FIGURES?|Figs?\\.?|FIGS?\\.?|Plate|PLATE|الشكل|شكل)";
 const tight = (s) => String(s).replace(/\s+/g, "").replace(/[–—-]/g, ".").replace(/\.+$/, "");
-const NUM = "(?:[A-Z]{1,2}\\.?)?\\d+[A-Z]?(?:\\s?[.\\-–]\\s?(?:\\d+[A-Z]?|[A-Z]\\d*(?![A-Za-z])))*[a-h]?(?![A-Za-z0-9])";
+const NUM = "(?:[A-Z]{1,2}[.\\-–]?)?\\d+[A-Z]?(?:\\s?[.\\-–]\\s?(?:\\d+[A-Z]?|[A-Z]\\d*(?![A-Za-z])))*[a-h]?(?![A-Za-z0-9])";
 
 /** One marker can name several figures ("1.7, 1.8", "12.9–12.11"): -> the markers one by one. */
 export function splitMarker(raw) {
@@ -318,11 +318,11 @@ export function needsOf(parts) {
   }
   return out;
 }
-export const sameFig = (id, k) => { const a = k.split("-")[0]; return a === id || k === id || a === id.replace(/[a-h]$/, "") || a.startsWith(id) && /^[a-h]$/.test(a.slice(id.length)); };
+export const sameFig = (id, k) => { const a = k.split("-")[0]; return a === id || k === id || a === id.replace(/(\d)[A-Ha-h]$/, "$1") || a.startsWith(id) && /^[A-Ha-h]$/.test(a.slice(id.length)); };
 
 /** Where the book writes this figure's caption: [{p (0-based), rect, text}], the part's own pages first. */
 function spots(n, book) {
-  const out = [], base = n.id && n.id.replace(/[a-h]$/, ""), lab = n.label && tight(n.label).toLowerCase(), head = new RegExp("^\\s*[\\[(]?\\s*" + FWORD + "\\s*");
+  const out = [], base = n.id && n.id.replace(/(\d)[A-Ha-h]$/, "$1"), lab = n.label && tight(n.label).toLowerCase(), head = new RegExp("^\\s*[\\[(]?\\s*" + FWORD + "\\s*");
   for (let p = 0; p < book.boxes.length; p++) {
     const L = book.boxes[p]; let on = 0; const here = [];
     for (let i = 0; i < L.length; i++) {
@@ -394,7 +394,7 @@ export async function rescue(needs, found, book, env) {
     if (!best) { n.state = ink ? "missing" : "gone"; n.at = at[0].p + 1; continue; }
     n.state = best.how; n.at = best.p + 1;
     if (best.how === "again") for (let i = found.length - 1; i >= 0; i--) { const f = found[i]; if (f.page === best.p + 1 && !f.caption && inter(f.rect, best.r)) found.splice(i, 1); }   // it was there without its name: now it has one
-    out.push({ id: n.id ? key.replace(/([.\d])[a-h]$/, "$1") : key, page: best.p + 1, rect: best.r, y: best.r.y0, caption: best.s.text, again: true });
+    out.push({ id: n.id ? key.replace(/(\d)[A-Ha-h]$/, "$1") : key, page: best.p + 1, rect: best.r, y: best.r.y0, caption: best.s.text, again: true });
   }
   return out;
 }
