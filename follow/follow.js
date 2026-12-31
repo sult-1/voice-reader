@@ -3,7 +3,7 @@
 // (IndexedDB "vr2", localStorage "vr2.books"). The book opened last is kept in a database of its own ("vrf"):
 // its PDF, and its audio when the reader doesn't have it. Opening another one replaces it.
 import { pageString, place, boxes } from "./map.js?v=1.9";
-const VERSION = "1.11";
+const VERSION = "1.12";
 const PDFJS = "./vendor/pdf.min.mjs", WORKER = new URL("./vendor/pdf.worker.min.mjs", import.meta.url).href;
 const SPEEDS = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.5, 4, 4.5, 5];
 // 1.10, same as the reader 2.4 (his ask, Dec 30): the speed label is the recording's own speed, like YouTube (it was the label x 1.55 since 2.2).
@@ -104,12 +104,16 @@ async function drawShelf() {
   all.sort((a, b) => kept.has(b.id) - kept.has(a.id));       // the open book first
   $("list").innerHTML = all.map((b) => `<div class="bkrow"><button class="bk" data-id="${esc(b.id)}"><b>${esc(b.title)}</b><small>${ar(pct(b))}٪${b.dur ? " · " + hms(b.dur) : ""}</small>${kept.has(b.id) ? '<small class="ok">كمّل ◂</small>' : '<small class="no">+ الـPDF</small>'}<span class="bar"><i style="width:${pct(b)}%"></i></span></button></div>`).join("");
   $("list").querySelectorAll("[data-id]").forEach((el) => el.onclick = () => { const id = el.dataset.id; if (kept.has(id)) return openBook(id); want = id; $("fPdf").click(); });
-  $("bAdd").textContent = hand.pdf ? "باقي ملف الصوت. اضغط واختره" : hand.aud ? "باقي ملف الـPDF. اضغط واختره" : "افتح كتاب";
-  $("hint").textContent = hand.pdf ? stem2(hand.pdf.name) + ".vrbook" : hand.aud ? hand.aud.title + ".pdf" : "اختر ملف الصوت والـPDF. تلقى Drive في قائمة ☰ إذا ما طلع قدامك.";
+  $("bAdd").textContent = hand.pdf ? "باقي ملف الصوت. اضغط واختره" : hand.aud ? "باقي ملف الـPDF. اضغط واختره" : "افتح كتاب: اختر ملف الصوت";
+  $("hint").textContent = hand.pdf ? stem2(hand.pdf.name) + ".vrbook" : hand.aud ? hand.aud.title + ".pdf" : "بعد ملف الصوت يطلب منك الـPDF. تلقى Drive في قائمة ☰ إذا ما طلع قدامك.";
 }
 const stem2 = (n) => n.replace(/\.(pdf|vrbook)$/i, "");
 let want = null, hand = { aud: null, pdf: null };      // picked one of the two, the other still to come
-$("bAdd").onclick = () => (hand.aud ? $("fPdf") : $("fMany")).click();
+// 1.12 (his ask, Dec 31): one press for the audio (its own picker, our file type named so Chrome on Android doesn't offer
+// the camera and the recorder first), one for the PDF; «كل الملفات» opens the picker as before, both files at once allowed
+$("bAdd").onclick = () => (hand.aud ? $("fPdf") : $("fAud")).click();
+$("bAll").onclick = () => $("fMany").click();
+$("fAud").onchange = async (e) => { const f = [...e.target.files]; e.target.value = ""; if (f.length) await take(f, null); };
 $("fPdf").onchange = async (e) => { const f = [...e.target.files], w = want; want = null; e.target.value = ""; if (f.length) await take(f, w); };
 $("fMany").onchange = async (e) => { const f = [...e.target.files]; e.target.value = ""; if (f.length) await take(f, null); };
 

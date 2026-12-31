@@ -66,6 +66,7 @@ textarea{min-height:140px;resize:vertical;direction:ltr;text-align:left}
 .ico{width:54px;height:54px;border-radius:50%;padding:0}.ico svg{width:26px;height:26px;fill:currentColor}
 .play{background:var(--acc);color:var(--bg);border:0;width:70px;height:70px;border-radius:50%;padding:0}.play svg{width:32px;height:32px;fill:currentColor}
 .left{justify-self:end;font-size:13px;color:var(--mute);text-align:end;font-variant-numeric:tabular-nums;display:flex;flex-direction:column;align-items:flex-end;gap:2px}
+.linkish{background:none;border:0;color:var(--mute);font-size:13px;text-decoration:underline;padding:6px 0;min-height:0;margin-top:6px}
 .loud{font-size:12px;padding:2px 8px;min-height:0;border-radius:12px}
 .toast{position:fixed;top:12px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:12px;z-index:20;max-width:92vw;font-size:15px;box-shadow:0 6px 20px rgb(0 0 0/.25)}
 @media(max-width:600px){h1{font-size:17px}.tabs button{min-width:0;padding:0 12px}.shelf{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(140px,44%);overflow-x:auto;padding-bottom:4px}.slot{min-height:92px}.page{font-size:19px;height:calc(100dvh - 400px)}.mid{gap:10px}}
@@ -74,7 +75,7 @@ textarea{min-height:140px;resize:vertical;direction:ltr;text-align:left}
 </head>
 <body>
 <header class="top">
-  <h1>قارئي الصوتي <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.6</small></h1>
+  <h1>قارئي الصوتي <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 2.7</small></h1>
   <nav class="tabs" role="tablist">
     <button role="tab" id="tListen" aria-selected="true">🎧 استمع</button>
     <button role="tab" id="tConv" aria-selected="false">💻 حوّل كتاب</button>
@@ -87,7 +88,10 @@ textarea{min-height:140px;resize:vertical;direction:ltr;text-align:left}
   <!-- ============ LISTEN (phone) ============ -->
   <section id="vListen">
     <div class="shelf" id="shelf"></div>
-    <input type="file" id="fOpen" hidden>
+    <!-- 2.7 (his ask, Dec 31): naming our file type keeps Chrome on Android from offering the camera and the recorder first;
+         the phone can't filter .vrbook itself, so «كل الملفات» opens the picker as before in case a phone needs it -->
+    <input type="file" id="fOpen" accept=".vrbook" hidden><input type="file" id="fAll" hidden>
+    <button class="linkish" id="lAll">ما طلع ملفك؟ كل الملفات</button>
     <div class="panel" id="lEmpty" style="margin-top:14px">
       <h2>افتح كتابك الصوتي</h2>
       <ol class="steps muted">
@@ -261,7 +265,8 @@ function drawShelf(){const s=$('shelf');
   $('lEmpty').classList.toggle('hide',books.length>0);s.classList.toggle('hide',!books.length)}
 
 $('lOpen').onclick=()=>$('fOpen').click();
-$('fOpen').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(f)addFile(f)};
+$('fOpen').onchange=$('fAll').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(f)addFile(f)};
+$('lAll').onclick=()=>$('fAll').click();
 async function addFile(f){$('lErr').textContent='';
   try{const h=new Uint8Array(await f.slice(0,8).arrayBuffer());
     if(!(h[0]===86&&h[1]===82&&h[2]===66&&h[3]===49))throw new Error('هذا مو ملف كتاب صوتي. حوّل الكتاب أول من الكمبيوتر (تبويب "حوّل كتاب")، وافتح الملف اللي ينتهي بـ .vrbook');
