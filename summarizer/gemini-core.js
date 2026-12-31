@@ -93,6 +93,58 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
       W.requestIdleCallback = (cb, o) => { if (watched()) return ric(cb, o); const id = ++hid; idles.set(id, 1); setTimeout(() => { if (!idles.delete(id)) return; const t = performance.now(); cb({ didTimeout: false, timeRemaining: () => Math.max(0, 30 - (performance.now() - t)) }); }, 30); return id; };
       W.cancelIdleCallback = (id) => { if (!idles.delete(id)) cic(id); };
     }
+    // 3.9 (Dec 31): what else Chrome only does together with a frame, measured in a tab nobody looks at: watchers of size and of what is in view
+    // never call, and movements never end. A page that waits for one of them stands still. In such a tab they are answered from here.
+    const seers = new Set(), rectOf = (e) => e.getBoundingClientRect(), RO = W.ResizeObserver, IO = W.IntersectionObserver;
+    const box = (x, y, w, h) => new W.DOMRect(x, y, w, h), say = (o, l) => { try { o.cb.call(o.me, l, o.me); } catch (e) { NATIVE_T(() => { throw e; }, 0); } };
+    if (RO) {
+      W.ResizeObserver = class ResizeObserver extends RO {
+        constructor(cb) { let o = null; super((l, me) => { if (o) for (const e of l) o.at.set(e.target, e.contentRect.width + "x" + e.contentRect.height); cb.call(me, l, me); }); o = this.__o = { me: this, cb, at: new Map(), els: new Set(), kind: "ro" }; }
+        observe(el, opt) { super.observe(el, opt); this.__o.els.add(el); seers.add(this.__o); }
+        unobserve(el) { super.unobserve(el); this.__o.els.delete(el); this.__o.at.delete(el); }
+        disconnect() { super.disconnect(); this.__o.els.clear(); this.__o.at.clear(); seers.delete(this.__o); }
+      };
+    }
+    if (IO) {
+      W.IntersectionObserver = class IntersectionObserver extends IO {
+        constructor(cb, opt) { let o = null; super((l, me) => { if (o) for (const e of l) o.at.set(e.target, stepOf(o, e.intersectionRatio, e.isIntersecting)); cb.call(me, l, me); }, opt); o = this.__o = { me: this, cb, at: new Map(), els: new Set(), kind: "io", th: [].concat((opt && opt.threshold) || 0), root: (opt && opt.root) || null, m: String((opt && opt.rootMargin) || "0px").trim().split(/\s+/) }; }
+        observe(el) { super.observe(el); this.__o.els.add(el); seers.add(this.__o); }
+        unobserve(el) { super.unobserve(el); this.__o.els.delete(el); this.__o.at.delete(el); }
+        disconnect() { super.disconnect(); this.__o.els.clear(); this.__o.at.clear(); seers.delete(this.__o); }
+      };
+    }
+    const stepOf = (o, ratio, on) => (on ? 1 + o.th.filter((t) => ratio >= t).length : 0);
+    function lookRound() {
+      for (const o of [...seers]) {
+        const news = [];
+        for (const el of [...o.els]) {
+          if (!el.isConnected && !o.at.has(el)) continue;
+          if (o.kind === "ro") {
+            const c = W.getComputedStyle(el), n = (k) => parseFloat(c[k]) || 0, svg = !(el instanceof W.HTMLElement) && el.getBBox, bw = svg ? rectOf(el).width : el.offsetWidth, bh = svg ? rectOf(el).height : el.offsetHeight;
+            const w = Math.max(0, bw - (svg ? 0 : n("paddingLeft") + n("paddingRight") + n("borderLeftWidth") + n("borderRightWidth"))), h = Math.max(0, bh - (svg ? 0 : n("paddingTop") + n("paddingBottom") + n("borderTopWidth") + n("borderBottomWidth"))), key = Math.round(w) + "x" + Math.round(h), was = o.at.get(el);
+            if (was === key || was && was.split("x").map((x) => Math.round(+x)).join("x") === key || was == null && !w && !h) continue; o.at.set(el, key);
+            news.push({ target: el, contentRect: box(n("paddingLeft"), n("paddingTop"), w, h), contentBoxSize: [{ inlineSize: w, blockSize: h }], borderBoxSize: [{ inlineSize: bw, blockSize: bh }], devicePixelContentBoxSize: [{ inlineSize: w, blockSize: h }] });
+          } else {
+            const r = rectOf(el), R = o.root && o.root.getBoundingClientRect ? rectOf(o.root) : { left: 0, top: 0, right: W.innerWidth, bottom: W.innerHeight }, m = [0, 1, 2, 3].map((i) => { const v = o.m[i] || o.m[i - 2] || o.m[0], x = parseFloat(v) || 0; return /%/.test(v) ? x / 100 * (i % 2 ? R.right - R.left : R.bottom - R.top) : x; });
+            const x0 = Math.max(r.left, R.left - m[3]), x1 = Math.min(r.right, R.right + m[1]), y0 = Math.max(r.top, R.top - m[0]), y1 = Math.min(r.bottom, R.bottom + m[2]), on = el.isConnected && x1 >= x0 && y1 >= y0 && !!(r.width || r.height || el.getClientRects().length), a = r.width * r.height, ratio = on ? (a ? (x1 - x0) * (y1 - y0) / a : 1) : 0, st = stepOf(o, ratio, on);
+            if (o.at.get(el) === st) continue; o.at.set(el, st);
+            news.push({ target: el, time: W.performance.now(), isIntersecting: on, intersectionRatio: ratio, boundingClientRect: r, intersectionRect: on ? box(x0, y0, x1 - x0, y1 - y0) : box(0, 0, 0, 0), rootBounds: box(R.left - m[3], R.top - m[0], R.right - R.left + m[1] + m[3], R.bottom - R.top + m[0] + m[2]) });
+          }
+        }
+        if (news.length) say(o, news);
+      }
+      // a movement whose time is over is ended, and those who wait for its end are told
+      const D = W.document, t = Date.now(); if (!D.getAnimations) return;
+      for (const a of D.getAnimations()) {
+        const end = a.effect ? +a.effect.getComputedTiming().endTime : 0; if (!isFinite(end) || a.playState === "finished" || a.playState === "paused") continue;
+        if (!moves.has(a)) { moves.set(a, t); if (end > 0) continue; }
+        if (t - moves.get(a) < end) continue; moves.delete(a);
+        const el = a.effect && a.effect.target, tr = a.transitionProperty, nm = a.animationName; try { a.finish(); } catch (e) { continue; }
+        if (el && (tr || nm)) el.dispatchEvent(tr ? new W.TransitionEvent("transitionend", { bubbles: true, propertyName: tr, elapsedTime: end / 1000 }) : new W.AnimationEvent("animationend", { bubbles: true, animationName: nm, elapsedTime: end / 1000 }));
+      }
+    }
+    const moves = new WeakMap(), round = () => { setTimeout(round, 120); if (!watched()) try { lookRound(); } catch (e) { console.error(e); } };
+    NATIVE_T(round, 0);
     // asked for while the tab was shown, and then it was not
     const late = () => { const now = Date.now(); for (const o of [...frames.values()]) if (now - o.at > 120) try { o.go(); } catch (e) { console.error(e); } setTimeout(late, 60); };
     NATIVE_T(late, 0);
