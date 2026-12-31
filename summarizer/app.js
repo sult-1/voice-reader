@@ -11,21 +11,22 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231k";
-import { marked } from "./vendor/marked.esm.js?v=20261231k";
-import * as core from "./core.js?v=20261231k";
-import { readBook } from "./pdftext.js?v=20261231k";
-import { findFigures } from "./figures.js?v=20261231k";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231k";
-import { svgToPng } from "./mathsvg.js?v=20261231k";
-import * as tts from "./tts.js?v=20261231k";
-import * as web from "./drivesend.js?v=20261231k";
-import * as rev from "./review.js?v=20261231k";
-import { paintChain } from "./chain.js?v=20261231k";
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231k";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231l";
+import { marked } from "./vendor/marked.esm.js?v=20261231l";
+import * as core from "./core.js?v=20261231l";
+import { readBook } from "./pdftext.js?v=20261231l";
+import { findFigures } from "./figures.js?v=20261231l";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231l";
+import { svgToPng } from "./mathsvg.js?v=20261231l";
+import * as tts from "./tts.js?v=20261231l";
+import * as web from "./drivesend.js?v=20261231l";
+import * as rev from "./review.js?v=20261231l";
+import * as rep from "./repdf.js?v=20261231l";
+import { paintChain } from "./chain.js?v=20261231l";
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231l";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231k";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231l";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -638,10 +639,9 @@ async function paintPace() {
   const s = paceLog ? paceLog.s : "", now = s.slice(-1) || (nowS.jobs ? "w" : "n"), hid = up.filter((x) => x.hid).map((x) => x.n), n = (c) => s.split(c).length - 1, last = Math.max(0, ...w.map((x) => x.last));
   const top = now === "p" ? ["موقف مؤقتاً منك.", "bad"] : nowS.limit ? [`خلص حد جيميناي، ويكمّل لحاله الساعة ${new Date(nowS.limit).toLocaleTimeString("ar", { hour: "numeric", minute: "2-digit" })}. هذا من جيميناي، مو من كروم.`, "muted"]
     : now === "n" && !nowS.jobs ? ["ما فيه شغل لجيميناي الحين، كل اللي عندك خلصه.", "ok"] : now === "s" ? [`فيه شغل بس ما وصل ولا رد من ${span(Math.round((Date.now() - last) / 60000))}. شف نوافذ جيميناي.`, "bad"]
-    : hid.length ? [`شغال، بس نافذة ${hid.join(" و")} مغطاة أو مصغّرة وتبطّئ: خلّ حافتها ظاهرة.`, "bad"]
-    : nowS.rest || up.length < 4 ? [`شغال، بس على ${up.length} من 4 نوافذ.`, "bad"] : ["الأداء كويس ✓ النوافذ الأربع كلها شغالة.", "ok"];
+    : nowS.rest || up.length < 4 ? [`شغال، بس على ${up.length} من 4 نوافذ.`, "bad"] : ["الأداء كويس ✓ النوافذ الأربع كلها شغالة" + (hid.length ? `، منها ${hid.length} مصغّرة.` : "."), "ok"];   // 3.46: tool 3.8.8 works while minimized
   const lines = [[top[0], top[1]],
-    [`آخر ساعة: ${hour} رد` + (hour ? ` (${wrote} تلخيص، ${hour - wrote} مطابقة وتصحيح)` : "") + ". " + w.map((x) => `نافذة ${x.n}: ${x.on ? x.hour + (x.hid ? " (مغطاة)" : "") : "مو شغالة"}`).join("، ") + (nowS.rest ? ". فيه نافذة مغطية ترتاح، خلّ حافتها ظاهرة" : "") + ".", "muted"]];
+    [`آخر ساعة: ${hour} رد` + (hour ? ` (${wrote} تلخيص، ${hour - wrote} مطابقة وتصحيح)` : "") + ". " + w.map((x) => `نافذة ${x.n}: ${x.on ? x.hour + (x.hid ? " (مصغّرة)" : "") : "مو شغالة"}`).join("، ") + (nowS.rest ? ". فيه نافذة ما رفعت ملفاتها، ترتاح 20 دقيقة وترجع لحالها" : "") + ".", "muted"]];
   if (s.length > 30) lines.push([`آخر ${span(s.length)}: ${day} رد. شغال ${span(n("w"))}` + (n("l") ? `، ينتظر حد جيميناي ${span(n("l"))}` : "") + (n("n") ? `، ما عنده شغل ${span(n("n"))}` : "") + (n("x") ? `، الصفحة مسكّرة ${span(n("x"))}` : "") + `. وقفات بدون سبب: ${n("s") ? span(n("s")) : "ما فيه ✓"}.`, "muted"]);
   const sig = JSON.stringify(lines); if (sig === paceSig) return; paceSig = sig;
   $("pace").classList.remove("hide"); $("paceBody").replaceChildren(...lines.map(([t, c]) => el("div", { className: c, textContent: t })));
@@ -782,7 +782,7 @@ async function loadFonts() {
 }
 
 /** Returns the equations that would not draw, [{k, tex}], and writes nothing then; `anyway` builds without them. */
-async function build(stem, anyway) {
+async function build(stem, anyway, only) {
   const s = await loadState(stem);
   const dir = await workDir(stem);
   const draft = await readText(dir, DRAFT), text = draft || await readText(dir, REPLIES);
@@ -837,6 +837,17 @@ async function build(stem, anyway) {
   const before = was && (was.named != null ? was.named : report.unknown.length > lostWas + 10 ? numbered + report.unknown.length - lostWas : 0);   // a report from before 3.42 has no count of its own: more figures not found than last time tells
   if (!anyway && before > 5 && (numbered < 0.7 * before || was.named == null)) throw new Error(`الملخص الجديد فيه ${numbered} صورة مرقمة والقديم ${before}، فخليت القديم`);
   const name = stem + core.SHORT_SUFFIX + ".pdf";
+  if (only) {   // 3.46: the PDF alone; its finished audio stays and only learns where the new pages start
+    setLive(stem, "ملف الـPDF بس: أطابق صفحاته مع الصوت الموجود…", 0.97);
+    const fin = await sub(root, FINAL), vn = stem + core.SHORT_SUFFIX + ".vrbook", vf = await read(fin, vn), head = await rep.readHead(vf), doc = await openPdf(bytes.slice());
+    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20261231l")); await doc.destroy();
+    const said = `كلام الصوت في الملف الجديد ${(m.share * 100).toFixed(1)}%، والجمل تنلقى في صفحاتها ${(f.share * 100).toFixed(1)}% من ${f.all}`;
+    if (m.share < 0.97 || f.share < 0.93) throw new Error("الملف الجديد ما يمشي مع صوته، فخليت القديم. " + said + (f.bad.length ? ` [${f.bad.slice(0, 12).join(" ")}]` : ""));
+    await write(fin, name, bytes); await write(fin, vn, await rep.withPages(vf, m.pages));
+    await update(stem, (x) => { x.report = { ...x.report, pages: report.pages, figures: figures.length, placed: report.placed.length, named: numbered }; x.repdf = Date.now(); });
+    await driveForce(name); await driveForce(vn); syncDrive(); setLive(stem, null);
+    return { said: said + `، الصور ${numbered} مرقمة من ${report.placed.length}، وما انلقى ${report.unknown.length}` + (f.bad.length ? ` [${f.bad.slice(0, 12).join(" ")}]` : "") };
+  }
   await write(await sub(root, FINAL), name, bytes);
   if (report.unknown.length) await cause(stem, "صور ما لقيتها في الكتاب", `${report.unknown.length} من ${report.unknown.length + report.placed.length}: ${report.unknown.slice(0, 12).join("، ")}`);
   if (draft) { await write(dir, REPLIES, draft); await dir.removeEntry(DRAFT).catch(() => {}); }   // the corrected replies take the old ones' place only now
@@ -1058,7 +1069,7 @@ async function paintHeld(books) {
   box.replaceChildren(...(l.length ? [el("b", { textContent: l.length === 1 ? "كتاب واحد وقف ويحتاجك. الباقي ماشي." : `${l.length} كتب وقفت وتحتاجك. الباقي ماشي.` }), ...l.map((b) => el("div", { textContent: `${b.stem}: ${b.s.note || "خطأ"}` }))] : []), ...quiet.map(([k, t]) => el("div", { textContent: `صفحة ${k} ساكتة من ${Math.round((Date.now() - t) / 60000)} دقيقة. أفتح لك وحدة جديدة لحالي، ولو ما فتحت افتحها أنت.` })));
   if (few) {   // 3.33
     const x = el("button", { textContent: "افتح نافذة جيميناي" }); x.onclick = openGemini;
-    box.append(el("div", { textContent: `جيميناي شغال في ${gemTabs} من ${wantTabs()} نوافذ.` + (resting ? " فيه نافذة مغطية ما يقدر يرفع فيها الملفات: خلّ حافتها ظاهرة وترجع تشتغل، أو افتح وحدة جديدة." : " افتح الباقي من هنا، وخلّ حافة كل نافذة ظاهرة.") }), x);
+    box.append(el("div", { textContent: `جيميناي شغال في ${gemTabs} من ${wantTabs()} نوافذ.` + (resting ? " فيه نافذة ما رفعت ملفاتها، ترتاح 20 دقيقة وترجع لحالها." : " افتح الباقي من هنا، وتقدر تصغّرها.") }), x);
   }
   if (l.length && window.Notification && Notification.permission === "default") { const x = el("button", { textContent: "نبهني من المتصفح لو وقف كتاب" }); x.onclick = () => Notification.requestPermission().then(() => paintSoon()); box.append(x); }
   const all = (await kv("checkStats").catch(() => null)) || {}; await paintReviewed(books, all).catch((e) => console.warn(e));
@@ -1363,11 +1374,19 @@ function notStuck(stem, p) {
   return Promise.race([p, watch]).finally(() => clearInterval2(t));
 }
 const setInterval2 = window.setInterval.bind(window), clearInterval2 = window.clearInterval.bind(window);
+/** 3.46: finished books whose PDF alone is made again: kv «repdf» = their numbers; what came of each stays in «repdfSaid». A book that can't be is left as it is. */
+async function onlyPdf() {
+  const l = (await kv("repdf").catch(() => null)) || []; if (!l.length) return false;
+  const b = (await queue().catch(() => [])).find((x) => x.num === l[0]), said = (await kv("repdfSaid").catch(() => null)) || {};
+  if (!b || !b.s || b.s.status !== "done") said[l[0]] = "ما هو كتاب مخلّص الحين";
+  else try { const o = await doing("pdf", notStuck(b.stem, build(b.stem, false, true))); said[l[0]] = Array.isArray(o) ? "معادلة ما انرسمت، فخليته مثل ما هو: " + o.map((x) => x.tex.slice(0, 60)).join(" | ").slice(0, 200) : "تم. " + o.said; } catch (e) { setLive(b.stem, null); said[l[0]] = "ما تغيّر: " + ((e && e.message) || e); }
+  await kv("repdfSaid", said); await kv("repdf", ((await kv("repdf").catch(() => null)) || []).filter((n) => n !== l[0])); poke(); return true;
+}
 async function buildLane() {
   while (factoryOn) {
     if (selfUpd) { await nap(5000); continue; }
     const b = (await queue().catch(() => [])).find((x) => x.s && x.s.status === "replies" && x.s.toBuild);
-    if (!b) { await nap(30000); continue; }
+    if (!b) { if (!await onlyPdf()) await nap(30000); continue; }
     try { await doing("pdf", notStuck(b.stem, buildNow(b.stem))); } catch (e) { await fail(b.stem, "build", e); }
     poke();
   }

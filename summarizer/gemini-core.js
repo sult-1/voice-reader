@@ -1947,7 +1947,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
     body.replaceChildren();
     line("مصنع الكتب · " + VERSION + (SLOT ? " · تبويب " + laneNo(SLOT) + (role() === "write" ? " (يلخّص)" : " (يطابق)") : "") + (BSUM_LOAD && BSUM_LOAD.mode === "require" ? " (نسخة احتياط)" : ""), "font-weight:bold");
     if (DEBUG) { line("تبويب فحص: ما ياخذ أي كتاب.", "margin-top:4px;opacity:.9"); return; }
-    if (sick()) { line("هالتبويب ورا الشاشة وما قدر يرفع ملفات، فأخذوا الباقي شغله. إذا فتحته قدامك يرجع يشتغل، أو سكّره.", "margin-top:4px;opacity:.9"); return; }
+    if (sick()) { line("ما قدر يرفع ملفاته، فأخذوا الباقي شغله. يرتاح 20 دقيقة ويرجع لحاله.", "margin-top:4px;opacity:.9"); return; }
     if (!SLOT) { line("فيه 4 تبويبات جيميناي شغالة، وهذا الزايد ما يشتغل. تقدر تسكّره.", "margin-top:4px;opacity:.9"); return; }
     if (st && st.stem) {
       const done = Object.keys(allGot(st.id)).length;
