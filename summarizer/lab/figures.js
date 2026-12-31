@@ -332,12 +332,13 @@ function spots(n, book) {
       else if (lab && lab.length > 4) ok = tight(t).toLowerCase().startsWith(lab);
       if (!ok) continue;
       let rect = { x0: L[i].x0, y0: L[i].y0, x1: L[i].x1, y1: L[i].y1 }, text = t;
-      for (let j = i + 1; j < Math.min(L.length, i + 14); j++) { const b = L[j]; if (b.y0 - rect.y1 > b.size * 0.5 || b.y0 < rect.y0 || head.test(b.text) || Math.abs(b.size - L[i].size) > 0.6) break; rect = union(rect, b); text += " " + b.text; }
-      here.push({ p, rect, text: text.replace(/\s+/g, " ").trim() });
+      const only = new RegExp("^\\s*" + FWORD + "\\s*" + NUM + "\\s*$").test(t);
+      for (let j = i + 1; j < Math.min(L.length, i + 14); j++) { const b = L[j]; if (only && (/^[a-z]/.test(b.text) || b.x0 > rect.x1 + 20) || b.y0 - rect.y1 > b.size * 0.5 || b.y0 < rect.y0 || head.test(b.text) || Math.abs(b.size - L[i].size) > 0.6) break; rect = union(rect, b); text += " " + b.text; }
+      here.push({ p, line: t, rect, text: text.replace(/\s+/g, " ").trim() });
     }
     if (on < 9 || here.length && p + 1 >= n.lo && p + 1 <= n.hi) out.push(...here);   // a list of figures at the front is not the place
   }
-  const real = (s) => (/^\s*[\[(]?\s*(?:FIG|PLATE)/.test(s.text) || new RegExp("^\\s*[\\[(]?\\s*" + FWORD + "\\s*" + NUM + "(?:\\s*[.:|—–-]|\\s+[A-Z(“\"]|\\s*$)").test(s.text) ? 0 : 1); out.sort((a, b) => real(a) - real(b));   // «Figure 2 traces …» is a sentence, «FIGURE 2 Orbit» a caption
+  const real = (s) => (/^\s*[\[(]?\s*(?:FIG|PLATE)/.test(s.line) || new RegExp("^\\s*[\\[(]?\\s*" + FWORD + "\\s*" + NUM + "(?:\\s*[.:|—–-]|\\s+[A-Z(“\"]|\\s*$)").test(s.line) ? 0 : 1); out.sort((a, b) => real(a) - real(b));   // «Figure 2 traces …» is a sentence, «FIGURE 2 Orbit» a caption
   if (out.length && !real(out[0])) while (real(out[out.length - 1])) out.pop();   // a caption anywhere beats a sentence that happens to begin with the number
   const own = out.filter((s) => s.p + 1 >= n.lo && s.p + 1 <= n.hi); return own.length ? own : n.label || !/\./.test(n.id || "") ? [] : out;
 }
@@ -353,7 +354,7 @@ function inLine(n, book) {
     const B = book.boxes[p], sizes = B.filter((b) => b.text.length > 50).map((b) => b.size).sort((a, b) => a - b), body = sizes[sizes.length >> 1] || 0;
     for (let i = 0; i < B.length; i++) {
       const b = B[i]; let m = named.exec(b.text); if (m && /(?:in|see|of|and|from|to|by|use|using|with|on|or|the)\s*$/i.test(b.text.slice(0, m.index + m[0].length - m[1].length))) m = null;
-      if (!m) { m = bare.exec(b.text) || (b.text.length < 70 && lower.exec(b.text)); if (m && SENTENCE.test(b.text.slice(m.index + m[0].length))) m = null; if (m && !(b.size < 0.97 * body || told())) m = null; }
+      if (!m) { m = bare.exec(b.text) || (b.text.length < 70 && lower.exec(b.text)); if (m && SENTENCE.test(b.text.slice(m.index + m[0].length))) m = null; if (m && !(b.size < 0.97 * body || told() || book.bare >= 3)) m = null; else if (m) book.bare = (book.bare || 0) + (tl ? 1 : 0); }
       if (!m) continue;
       const num0 = m[2] || m[1], at = m.index + m[0].length - num0.length, k = W(b) / Math.max(1, b.text.length), rest = b.text.slice(at + num0.length), next = /\s\d+\.\d+\s+[A-Z]/.exec(rest);
       const rect = { x0: b.x0 + at * k, y0: b.y0, x1: next ? b.x0 + (at + num0.length + next.index) * k : b.x1, y1: b.y1 };
@@ -418,7 +419,8 @@ export async function rescue(needs, found, book, env) {
     const img = await look(p), [pw, ph] = book.sizes[p], all = [...inkRegions(img, pw, ph, book.boxes[p]).filter((x) => H(x) < 0.8 * ph), ...book.boxes[p].filter((b) => !LICENCE.test(b.text))].filter((x) => !inter(x, c) && over(x, c));
     const a = Math.max(0.09 * ph, ...all.filter((x) => x.y1 <= c.y0 + 3).map((x) => x.y1)), z = Math.min(0.93 * ph, ...all.filter((x) => x.y0 >= c.y1 - 3).map((x) => x.y0)); return c.y0 - a > 40 || z - c.y1 > 40 && c.y0 < 0.13 * ph || c.y0 < 0.13 * ph && !book.boxes[p].some((b) => inter(b, { x0: 0, x1: pw, y0: 0, y1: c.y0 - 2 }) && b.y1 > 0.09 * ph);
   };
-  for (const n of needs) {
+  for (let round = 0; round < 2; round++) for (const n of needs) {   // twice: how this book writes its captions is known better after the first round
+    if (round && !(n.state === "missing" && book.bare >= 3)) continue;
     if (n.page) {
       if (all().some((f) => f.page === n.page || f.forPage === n.page)) { n.state = "ok"; continue; }
       const p = n.page - 1, l = await pics(p); if (!l.length) {   // the text about a picture that fills the page beside it (book 39)
@@ -438,7 +440,7 @@ export async function rescue(needs, found, book, env) {
       const nothingOver = !book.boxes[p].some((b) => b.text.length > 45 && b.y1 < c.y0 - 2 && b.y0 > 0.09 * ph);
       if (nothingOver) { const q = p - 1, lp = await pics(q), cq = q >= 0 ? caps(q) : []; const last = lp.filter((x) => !cq.some((o) => over(o, x) && o.y0 >= x.y1 - 6)).sort((a, b) => b.y1 - a.y1)[0]; if (last) { put(q, chain(q, lp, last, cq), "again"); break; } }
       const beside = l.filter((x) => x.y0 < c.y1 && x.y1 > c.y0 && !over(x, c)).sort((a, b) => W(b) * H(b) - W(a) * H(a))[0]; if (beside) { put(p, chain(p, l, beside, cs), "again"); break; }
-      const down = l.filter((x) => x.y0 >= c.y1 - 8 && over(x, c) && !cs.some((o) => over(o, x) && (o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 70 || o.y0 >= c.y1 - 4 && o.y1 <= x.y0 + 6))).sort((a, b) => a.y0 - b.y0)[0]; if (down) { put(p, chain(p, l, down, cs), "again"); break; }
+      const down = l.filter((x) => book.boxes[p].filter((b) => b.text.length > 45 && inter(b, x)).length < 4 && x.y0 >= c.y1 - 8 && over(x, c) && !cs.some((o) => over(o, x) && (o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 70 || o.y0 >= c.y1 - 4 && o.y1 <= x.y0 + 6))).sort((a, b) => a.y0 - b.y0)[0]; if (down) { put(p, chain(p, l, down, cs), "again"); break; }
       if (c.y1 > 0.75 * ph && p + 1 < book.boxes.length) { const q = p + 1, ln = await pics(q), cq = caps(q), first = ln.filter((x) => x.y0 < 0.4 * book.sizes[q][1] && !cq.some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 70)).sort((a, b) => a.y0 - b.y0)[0]; if (first) { put(q, chain(q, ln, first, cq), "again"); break; } }
       // a table or listing set in letters: many short lines right over or under the caption
       const sDown = await strip(p, c, false, cs); if (sDown) { put(p, sDown, "again"); break; }
