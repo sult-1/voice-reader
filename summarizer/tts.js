@@ -241,6 +241,50 @@ onmessage=e=>{const m=e.data;if(m.type==='enc'){const s16=m.pcm?rs(m.pcm,m.sr):m
 }
 
 let onLoadMsg = () => {};
+// 3.58 (his ask, Jan 1 2027: the whole card, every way to go faster). Measured on his RTX 2060: the two engines above made
+// 45-110 characters a second, because each runs one piece at a time, comes back to the processor for six layers of every
+// piece, and leaves the card waiting between hundreds of tiny jobs. The fast engine (../voice/) runs the same voice, same
+// weights, same 32-bit sums, with graphics programs of our own: whole sentences, several at once, nothing back to the
+// processor: 740 a second on the same card, 65 times as fast as speech (published PyTorch + CUDA numbers for this voice:
+// 36 times on a T4, 96 on an A10G). Its sound differs from the old one's by half a decibel, less than the old one differs
+// between two cuts of a sentence. If it can't start, or fails three times, the old engines take over where it stopped.
+async function fastEngine() {
+  const me = { busy: 0, jobs: 0, gpuMs: 0, retiring: false }, wait = new Map();
+  let w = null, n = 0, alt = null, fails = 0, over = false;
+  const begin = () => new Promise((res, rej) => {
+    const x = new Worker(new URL("../voice/worker.js" + new URL(import.meta.url).search, import.meta.url), { type: "module" }), pr = progUI();
+    const t = setTimeout(() => { x.terminate(); rej(new Error("fast engine: no answer")); }, 15 * 60000);
+    x.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === "progress") pr({ status: "progress", file: "m", loaded: m.loaded, total: m.total });
+      else if (m.type === "ready") { clearTimeout(t); me.gbb = m.MB * 1048576; w = x; res(); }
+      else if (m.type === "fail") { clearTimeout(t); x.terminate(); rej(new Error(m.err)); }
+      else if (m.type === "dead") { if (x === w) again(m.err); }
+      else if (m.type === "audio") { const f = wait.get(m.id); if (!f) return; wait.delete(m.id); me.busy--; me.gpuMs += m.ms || 0; gpuAll += m.ms || 0; lenAdd(f.t.length, m.ms || 0); f.r({ pcm: m.pcm, sr: m.sr }); }
+    };
+    x.onerror = (e) => { clearTimeout(t); x.terminate(); if (x === w) again(e.message || "worker error"); else rej(new Error(e.message || "worker error")); };
+    x.postMessage({ type: "load", opts: { voice: VOICE } });
+  });
+  // the sentences it still owes are asked again from a fresh engine; after three failures, from the old ones
+  const again = async (why) => {
+    console.warn("fast engine:", why); stats.fastErr = why;
+    if (w) w.terminate(); w = null;
+    if (over) return;
+    fails++;
+    try { if (fails >= 3) throw new Error("failed three times"); await begin(); if (over) return w.terminate(); for (const [id, f] of wait) w.postMessage({ type: "gen", id, text: f.t }); } catch (e) {
+      try { alt = await gpuPool(superEngines()); } catch (x) { alt = await kLoad(); }
+      me.gbb = undefined;
+      for (const [id, f] of [...wait]) { wait.delete(id); alt.run(f.t).then((r) => { me.busy--; f.r(r); }, () => { me.busy--; f.r(null); }); }
+    }
+  };
+  await begin();
+  return {
+    dev: "gpu", pool: true, fast: true, ws: [me], size: 1,
+    run: (t) => { me.busy++; me.jobs++; if (alt) return alt.run(t).finally(() => { me.busy--; }); return new Promise((r) => { const id = ++n; wait.set(id, { t, r }); if (w) w.postMessage({ type: "gen", id, text: t }); }); },
+    setEase: () => {}, add: async () => {}, renew: async () => {}, drop: () => {},
+    kill: () => { over = true; if (w) w.terminate(); w = null; if (alt && alt.kill) alt.kill(); },
+  };
+}
 function progUI() {
   const files = {};
   return (p) => {
@@ -348,7 +392,7 @@ function diagRow(eng, ew, q, inflight) {
     t: Date.now(), engines: ws.filter((w) => !w.retiring).length || 1, jobs: diagNow.jobs, chars: diagNow.chars, charsPerSec: Math.round(diagNow.chars / sec),
     gpuBusyPct: ws.length ? Math.round(100 * (gpu - (diagNow.gpu0 || 0)) / (sec * 1000 * ws.length)) : null,
     waitMsPerSec: Math.round(diagNow.waitMs / sec), idlePct: diagNow.idle.length ? Math.round(100 * diagNow.idle.reduce((a, b) => a + b, 0) / diagNow.idle.length) : null,
-    inflight, buffered: q.length, encBacklog: ew ? ew.pending : 0, renews: diagNow.renews,
+    inflight, buffered: q.length, encBacklog: (stats.encs || []).reduce((a, e) => a + e.pending, 0) || (ew ? ew.pending : 0), renews: diagNow.renews,
     heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
     jobsPerEngine: ws.map((w) => w.jobs).join("/"),
     // 3.4: how long each engine took for one character (ms), how late the page's own clock ran
@@ -363,7 +407,7 @@ function diagRow(eng, ew, q, inflight) {
     // 3.8: the engines' own memory (WebAssembly), and how many engines got the model as layout + data
     wasmMB: ws.some((w) => w.wasm) ? ws.reduce((a, w) => a + (w.wasm || 0), 0) : null,
     splitOn: ws.length ? ws.filter((w) => w.split > 0).length : null,
-    hidden: typeof document !== "undefined" && document.hidden ? 1 : 0, doing: [...stats.doing].join("+") || "-", backoff: stats.backoff,
+    fast: eng.fast ? 1 : 0, hidden: typeof document !== "undefined" && document.hidden ? 1 : 0, doing: [...stats.doing].join("+") || "-", backoff: stats.backoff,
     // 3.12: how much the engines were resting for other programs (%), and engine ms per character by piece length (xN = pieces)
     ease: Math.round((stats.ease || 0) * 100),
     // 3.13: how many times it eased in these 10 seconds, and for how many seconds
@@ -411,8 +455,9 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
   onStatus("أجهّز الصوت الطبيعي…", j.next / C.length);
   let eng = null, ew = null;
   if (superMode()) {
-    onStatus("سوبر تشارج: أشغّل محركات الصوت على كرت الشاشة…", j.next / C.length);
-    try { eng = await gpuPool(superEngines()); ew = encWorker(SR, KB); } catch (e) { console.warn("super charge off:", e); eng = null; }
+    onStatus("سوبر تشارج: أشغّل محرك الصوت السريع على كرت الشاشة…", j.next / C.length);
+    try { eng = await fastEngine(); } catch (e) { console.warn("fast engine off:", e); stats.fastErr = String(e); eng = null; }
+    if (!eng) try { eng = await gpuPool(superEngines()); ew = encWorker(SR, KB); } catch (e) { console.warn("super charge off:", e); eng = null; }
   }
   if (!eng && lightMode()) {
     onStatus("سوبر ألعاب: أشغّل محرك الصوت على كرت الشاشة…", j.next / C.length);
@@ -423,10 +468,30 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
   const slow = eng.dev !== "gpu" ? " (على المعالج لأن ما فيه كرت شاشة متاح، فبيكون بطيء)" : "";
   let enc = new window.lamejs.Mp3Encoder(1, SR, KB), bufs = [], fed = 0, since = 0, i = j.next;
   const t0 = performance.now(), i0 = i;
+  stats.fast = !!eng.fast; stats.fastErr = eng.fast ? null : stats.fastErr;
   // Saving goes on behind the work: the chip is fed while the last part is written
   // (a save that held the loop let the chip run dry for a moment every 150 sentences).
   let saving = Promise.resolve();
+  // 3.58: the fast engine makes sound faster than one mp3 encoder writes it (about 50 times as fast as speech), so each
+  // part of 150 sentences goes to the next of three. A part's place in the book is known once the parts before it are
+  // written, so its sentence times are kept from its own start and added up then
+  const ews = eng.fast ? [0, 1, 2].map(() => encWorker(SR, KB)) : null; let wn = 0, rel = [];
+  if (ews) ew = ews[0];
+  stats.encs = ews;
+  const cutFast = async (next, wait) => {
+    const mine = rel, out = ew.flush(), n = parts.length;
+    parts.push(null); rel = []; fed = 0; since = 0; ew = ews[++wn % ews.length];
+    saving = saving.then(async () => {
+      const bl = new Blob(await out, { type: "audio/mpeg" });
+      for (const [a, t] of mine) j.pairs.push([a, +(j.partStart + t + 0.05).toFixed(3)]);
+      j.partStart += bl.size * 8 / (KB * 1000); j.next = next; j.nparts = n + 1; stats.heldBytes = (stats.heldBytes || 0) + bl.size;
+      parts[n] = bl;
+      try { if (putPart) parts[n] = await putPart(n, bl); await save(Object.assign({}, j, { parts: putPart ? [] : parts.slice(0, n + 1), pairs: j.pairs.slice() })); } catch (e) { console.warn("save:", e); }
+    });
+    if (wait) await saving;
+  };
   const cut = async (next, wait) => {
+    if (ews) return cutFast(next, wait);
     if (ew) bufs.push(...(await ew.flush()));
     else { const d = enc.flush(); if (d.length) bufs.push(new Uint8Array(d)); }
     const bl = new Blob(bufs, { type: "audio/mpeg" });
@@ -474,7 +539,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
   };
   // jobs waiting at each engine: enough for a few seconds of work, so a busy page
   // (a save, the Gemini tabs' updates) never lets the chip run dry
-  const depth = () => (eng.pool ? eng.size * 6 : 1);
+  const depth = () => (eng.fast ? 96 : eng.pool ? eng.size * 6 : 1);
   function* units(from) {
     for (let k = from; k < C.length; k++) {
       const st = T.slice(C[k][0], C[k][1]);
@@ -482,7 +547,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
       // game mode, one engine on pieces of ~44 characters, made 76 characters a second; super charge, 3 engines on
       // whole sentences of ~102, made 140 together while holding 6.2 GB on his 6 GB card. Short pieces keep each
       // engine's graphics memory small, so two engines fit on the card without spilling into RAM. Same voice.
-      let ps = eng.dev === "gpu" ? (eng.pool ? longPieces(st) : gameMode() ? pieces(st) : []) : [];
+      let ps = eng.dev === "gpu" && !eng.fast ? (eng.pool ? longPieces(st) : gameMode() ? pieces(st) : []) : [];
       if (ps.length < 2) ps = [st];
       for (let m = 0; m < ps.length; m++) yield { k, text: ps[m], last: m === ps.length - 1 };
     }
@@ -503,7 +568,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
     return job;
   };
   const it = units(i);
-  const fill = () => { while (!stopping && inflight < depth() && q.length < depth() * 3) { const x = start(); if (!x) break; q.push(x); } };
+  const fill = () => { while (!stopping && inflight < depth() && q.length < depth() * (eng.fast ? 2 : 3)) { const x = start(); if (!x) break; q.push(x); } };
   Object.assign(stats, { on: true, dev: eng.dev, engines: eng.pool ? eng.size : 1, rates: [], since: 0, chars: 0, idle: [] });
   // how often an engine had nothing queued (sampled twice a second, last minute)
   let lastT = performance.now();
@@ -540,7 +605,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
     if (base && mpc <= base * 1.15) { if (++q5.calm >= 3) { setEase(0); q5.calm = 0; } } else q5.calm = 0;
   };
   const backoff = (row) => {
-    if (!eng.pool || !row || row.msPerChar == null) return;
+    if (!eng.pool || eng.fast || !row || row.msPerChar == null) return;   // the fast engine is one, and his word for it is the whole card
     const m = diagNow.mpc.slice(0, -1).slice().sort((a, b) => a - b), base = m.length >= 6 ? m[m.length >> 1] : null;
     const live = eng.ws.filter((w) => !w.retiring).length;
     if (base && row.msPerChar > base * 2.5 && row.jobs >= 1) slowRows++; else slowRows = 0;
@@ -566,12 +631,13 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
     fill();
     if (r) { statChars(u.text.length); diagNow.jobs++; diagNow.chars += u.text.length; await measure(u.text.length); quickCalm(u.text.length); stats.engines = eng.pool ? eng.ws.filter((w) => !w.retiring).length : 1; }
     backoff(diagRow(eng, ew, q, inflight));
-    if (eng.pool) {
+    if (eng.pool && !eng.fast) {
       // swapped after so many sentences, or sooner when its memory on the chip has grown to twice
       // what it held after its first 20 sentences (plus 200 MB)
       const old = !renewing && eng.ws.find((w) => !w.retiring && (w.jobs >= RENEW_AFTER || (w.gb0 !== undefined && w.gbb > w.gb0 * 2 + 200 * 1048576)));
       if (old) { diagNow.renews++; renewing = eng.renew(old).catch((e) => console.warn("renew:", e)).finally(() => { renewing = null; }); }
     }
+    if (ews && ews.some((e) => e.pending > 300)) await new Promise((res) => { const t = () => (ews.some((e) => e.pending > 200) ? setTimeout(t, 200) : res()); t(); });   // never more sound waiting than the encoders can take
     if (r) { acc.push(r.pcm); asr = r.sr || asr; }
     if (!u.last) continue;
     i = u.k;
@@ -582,7 +648,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
       for (const g of got) len += g.length;
       const src = got.length === 1 ? got[0] : new Float32Array(len);
       if (got.length > 1) { len = 0; for (const g of got) { src.set(g, len); len += g.length; } }
-      j.pairs.push([C[i][0], +(j.partStart + fed / SR + 0.05).toFixed(3)]);
+      if (ews) rel.push([C[i][0], fed / SR]); else j.pairs.push([C[i][0], +(j.partStart + fed / SR + 0.05).toFixed(3)]);
       // lamejs makes silent output when it resamples 24k itself, so resample to 22050 first
       // (in the encoding worker when there is one)
       if (ew) { fed += Math.floor(src.length / (asr / SR)); since++; ew.encPcm(src, asr); if (since >= 150) await cut(i + 1); }
@@ -602,15 +668,15 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
     const done = i + 1;
     let eta = "";
     if (done - i0 >= 5) { const per = (performance.now() - t0) / 1000 / (done - i0); eta = "، باقي تقريباً " + Math.ceil((per * (C.length - done) + 30) / 60) + " دقيقة"; }
-    onStatus(`أحوّله لصوت${eng.light ? " (سوبر ألعاب)" : eng.pool ? " (سوبر تشارج، " + eng.size + " محركات)" : ""}: ${Math.floor(done / C.length * 100)}%${eta}${slow}`, done / C.length);
+    onStatus(`أحوّله لصوت${eng.light ? " (سوبر ألعاب)" : eng.fast ? " (سوبر تشارج، المحرك السريع)" : eng.pool ? " (سوبر تشارج، " + eng.size + " محركات)" : ""}: ${Math.floor(done / C.length * 100)}%${eta}${slow}`, done / C.length);
     if (shouldStop() && done < C.length) {
       stopping = true;
-      for (const x of q.splice(0)) await x.pr.catch(() => {});
+      if (eng.fast) q.length = 0; else for (const x of q.splice(0)) await x.pr.catch(() => {});
       if (since) await cut(done, true);
       await saving;
       if (renewing) await renewing;
       if (eng.pool) eng.kill();
-      if (ew) ew.kill();
+      for (const e of ews || [ew]) if (e) e.kill();
       if (idleT) clearInterval(idleT);
       stats.on = false;
       return null;
@@ -620,7 +686,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
   await saving;
   if (renewing) await renewing;
   if (eng.pool) eng.kill();
-  if (ew) ew.kill();
+  for (const e of ews || [ew]) if (e) e.kill();
   if (idleT) clearInterval(idleT);
   stats.on = false;
   const meta = { v: 1, title: j.title, lang: "en", text: T, pages: j.pages, pairs: j.pairs, voice: j.voice, sr: SR, kbps: KB };

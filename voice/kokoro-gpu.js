@@ -94,7 +94,7 @@ export class Kokoro {
     const { O, I, K } = w, S = x.S, P = pad == null ? ((K - 1) / 2) * D : pad, S2 = S / stride, y = out || this.tmp(S2, O), I4 = r4(I) / 4, O4 = r4(O) / 4;
     // 16 frames (D apart) by 8 channels at once, a window of input rows sliding along the kernel: on his card (RTX 2060)
     // far faster than reading every row again for every step of the kernel
-    const TB = stride > 1 ? 1 : 16, OB = Math.min(2, O4), wx = 2, wy = Math.min(16, Math.ceil(O4 / OB)), DD = stride > 1 ? 1 : D;
+    const TB = stride > 1 ? 1 : 16, OB = Math.min(2, O4), wx = K === 1 ? 1 : 2, wy = Math.min(32 / wx, Math.ceil(O4 / OB)), DD = stride > 1 ? 1 : D;
     let s = this.tl(S2) + `const I4=${I4}u;const O4=${O4}u;\n@compute @workgroup_size(${wx},${wy},1) fn main(@builtin(global_invocation_id) g:vec3<u32>){let t0=(g.x/${DD}u)*${DD * TB}u+g.x%${DD}u;let L=LL();let o0=g.y*${OB}u;if(t0>=L||o0>=O4){return;}\n`;
     for (let t = 0; t < TB; t++) for (let b = 0; b < OB; b++) s += `var a${t}_${b}=bi[min(o0+${b}u,O4-1u)];`;
     s += `let base=i32(t0*${stride}u)-${P};\nfor(var c=0u;c<I4;c++){let p=u32(base)*I4+c;`;
@@ -436,7 +436,7 @@ var z=0.0;for(var j=0u;j<4u;j++){if(p/5u<j){break;}let f=p/5u-j;if(f>sn/5u){cont
     if (onSent) sent.then(onSent, onSent);
     try { await sent; await rb.mapAsync(GPUMapMode.READ, 0, f * 2400); const a = new Float32Array(rb.getMappedRange(0, f * 2400)), r = out.map(([s, n]) => a.slice(s, s + n)); rb.unmap(); return r; } finally { this.outs.push(rb); }
   }
-  destroy() { this.dev.destroy(); }
+  destroy() { this.ended = true; this.dev.destroy(); }
 }
 
 /** Keeps the card fed: sentences go in with push(), each one's sound comes back to its own callback. Two batches are
@@ -461,7 +461,7 @@ export class Stream {
     while (this.ready.length && this.going < 2) {
       const g = this.ready.shift(); this.going++; const t0 = performance.now(), from = Math.max(t0, this.lastEnd || 0);
       k.speak(g.ci, g.from, g.to, () => { if (g.last) { this.free.push(g.ci); this.pump(); } }).then((r) => {
-        this.going--; this.lastEnd = performance.now(); this.busyMs += this.lastEnd - from; this.batches++; r.forEach((x, i) => { this.sec += x.length / 24000; g.items[i].done(x); }); this.pump();
+        this.going--; this.lastEnd = performance.now(); const ms = this.lastEnd - from, n = r.reduce((a, x) => a + x.length, 0); this.busyMs += ms; this.batches++; r.forEach((x, i) => { this.sec += x.length / 24000; g.items[i].done(x, null, ms * x.length / n); }); this.pump();
       }, (e) => { this.going--; for (const it of g.items) it.done(null, e); this.fail(e); });
     }
   }

@@ -11,23 +11,23 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20270101e";
-import { marked } from "./vendor/marked.esm.js?v=20270101e";
-import * as core from "./core.js?v=20270101e";
-import { readBook, textLines } from "./pdftext.js?v=20270101e";
-import { findFigures, needsOf, sameFig, rescue, pageLook } from "./figures.js?v=20270101e";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20270101e";
-import { svgToPng } from "./mathsvg.js?v=20270101e";
-import * as tts from "./tts.js?v=20270101e";
-import * as web from "./drivesend.js?v=20270101e";
-import * as rev from "./review.js?v=20270101e";
-import * as rep from "./repdf.js?v=20270101e";
-import { paintChain } from "./chain.js?v=20270101e";
-import * as ticks from "./ticks.js?v=20270101e";   // «قريته»: his own green tick
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20270101e";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20270101f";
+import { marked } from "./vendor/marked.esm.js?v=20270101f";
+import * as core from "./core.js?v=20270101f";
+import { readBook, textLines } from "./pdftext.js?v=20270101f";
+import { findFigures, needsOf, sameFig, rescue, pageLook } from "./figures.js?v=20270101f";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20270101f";
+import { svgToPng } from "./mathsvg.js?v=20270101f";
+import * as tts from "./tts.js?v=20270101f";
+import * as web from "./drivesend.js?v=20270101f";
+import * as rev from "./review.js?v=20270101f";
+import * as rep from "./repdf.js?v=20270101f";
+import { paintChain } from "./chain.js?v=20270101f";
+import * as ticks from "./ticks.js?v=20270101f";   // «قريته»: his own green tick
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20270101f";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20270101e";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20270101f";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -868,7 +868,7 @@ async function build(stem, anyway, only) {
   if (only) {   // 3.46: the PDF alone; its finished audio stays and only learns where the new pages start
     setLive(stem, "ملف الـPDF بس: أطابق صفحاته مع الصوت الموجود…", 0.97);
     const fin = await sub(root, FINAL), vn = stem + core.SHORT_SUFFIX + ".vrbook", vf = await read(fin, vn), head = await rep.readHead(vf), doc = await openPdf(bytes.slice());
-    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20270101e")); await doc.destroy();
+    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20270101f")); await doc.destroy();
     const said = `كلام الصوت في الملف الجديد ${(m.share * 100).toFixed(1)}%، والجمل تنلقى في صفحاتها ${(f.share * 100).toFixed(1)}% من ${f.all}`;
     if (m.share < 0.97 || f.share < 0.93) throw new Error("الملف الجديد ما يمشي مع صوته، فخليت القديم. " + said + (f.bad.length ? ` [${f.bad.slice(0, 12).join(" ")}]` : ""));
     saving = true; await write(fin, name, bytes); await write(fin, vn, await rep.withPages(vf, m.pages));
@@ -1524,14 +1524,14 @@ $("stopFactory").onclick = async () => {
 function paintMeter() {
   const m = $("meter"), st = tts.stats;
   if (!audioBusy || !st.on) { m.classList.add("hide"); return; }
-  m.classList.remove("hide");
+  m.classList.remove("hide"); $("oldEngines").classList.toggle("hide", !tts.superMode() || !!st.fast);
   const r = st.rates, last = r.slice(-6), avg = last.length ? Math.round(last.reduce((a, b) => a + b, 0) / last.length) : 0;
   const top = Math.max(1, ...r), bars = "▁▂▃▄▅▆▇█";
   const spark = r.map((x) => bars[Math.min(7, Math.floor(x / top * 7.999))]).join("");
   const lo = last.length ? Math.min(...last) : 0, hi = last.length ? Math.max(...last) : 0;
   const mem = performance.memory ? ` · ذاكرة الصفحة ${Math.round(performance.memory.usedJSHeapSize / 1048576)} ميقا` : "";
   const idle = st.idle && st.idle.length >= 10 ? Math.round(100 * st.idle.reduce((x, y) => x + y, 0) / st.idle.length) : null;
-  const eng = (st.dev === "gpu" ? `${st.engines} ${st.engines === 1 ? "محرك" : "محركات"} على كرت الشاشة` : "على المعالج") + (idle != null ? ` (فاضية بدون شغل ${idle}% من الوقت)` : "");
+  const eng = (st.fast ? "المحرك السريع على كرت الشاشة" : st.dev === "gpu" ? `${st.engines} ${st.engines === 1 ? "محرك" : "محركات"} على كرت الشاشة` : "على المعالج") + (idle != null ? ` (فاضية بدون شغل ${idle}% من الوقت)` : "");
   m.replaceChildren(
     el("span", { textContent: r.length ? `سرعة الصوت آخر دقيقة: ${avg} حرف/ث (${lo} إلى ${hi})` : "سرعة الصوت: أقيس…" }),
     el("span", { textContent: ` · ${eng}${mem} ` }),
@@ -1565,7 +1565,7 @@ $("diagBtn").onclick = async () => {
   const d = (await kv("diag").catch(() => null)) || { rows: [] };
   const rows = d.rows.filter((r) => r.t > Date.now() - DIAG_KEEP);
   if (!rows.length) { say("ما فيه سجل للحين: السجل يبدأ لما يشتغل تحويل الصوت، ويكتب سطر كل 10 ثواني.", true); return; }
-  const cols = ["time", "engines", "jobs", "chars", "charsPerSec", "gpuBusyPct", "idlePct", "waitMsPerSec", "inflight", "buffered", "encBacklog", "renews", "heapMB", "jobsPerEngine", "msPerChar", "lagMs", "engMB", "gpuBufMB", "gpuBufs", "pageTotalMB", "audioHeldMB", "bufCap", "wasmMB", "splitOn", "hidden", "doing", "backoff", "ease", "easeOns", "easedS", "lenMs"];
+  const cols = ["time", "engines", "jobs", "chars", "charsPerSec", "gpuBusyPct", "idlePct", "waitMsPerSec", "inflight", "buffered", "encBacklog", "renews", "heapMB", "jobsPerEngine", "msPerChar", "lagMs", "engMB", "gpuBufMB", "gpuBufs", "pageTotalMB", "audioHeldMB", "bufCap", "wasmMB", "splitOn", "fast", "hidden", "doing", "backoff", "ease", "easeOns", "easedS", "lenMs"];
   const lines = [
     "factory " + document.querySelector("h1 small").textContent.trim() + " | gemini tool " + (bridge || "?") + " | audio " + audioMode() + " | engines set " + tts.superEngines() + " | gpu limit MB " + tts.gpuLimitMB(),
     "machine: " + JSON.stringify(d.info || {}),
