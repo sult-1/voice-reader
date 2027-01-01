@@ -584,7 +584,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
   const RENEW_AFTER = globalThis.__bsumRenewAfter || (eng.pool ? 3000 : 1500);   // 3.11: pieces, about twice the jobs per sentence
   let renewing = null;
   if (eng.pool && !stats.info) navigator.gpu.requestAdapter().then((a) => { const i = (a && a.info) || {}; stats.info = { gpu: [i.vendor, i.architecture, i.device, i.description].filter(Boolean).join(" "), ramGB: navigator.deviceMemory || null, cores: navigator.hardwareConcurrency || null, engines: eng.size }; }).catch(() => {});
-  Object.assign(diagNow, { t0: 0, jobs: 0, chars: 0, gpuMs: 0, waitMs: 0, idle: [], renews: 0, gpu0: 0, lag: 0, mpc: [] });
+  Object.assign(diagNow, { t0: 0, jobs: 0, chars: 0, gpuMs: 0, waitMs: 0, idle: [], renews: 0, gpu0: gpuAll, lag: 0, mpc: [] });
   // 3.4: when every sentence suddenly takes far longer (his log, Dec 21: 15 → 40-77 ms a character
   // while Windows ran out of memory and wrote it to disk), one engine goes, which frees its memory.
   // 3.12 (his ask, Dec 22): a milder slowdown (another program using the card) only eases the engines about 10%;
