@@ -449,7 +449,7 @@ export async function rescue(needs, found, book, env) {
       l.sort((a, b) => W(b) * H(b) - W(a) * H(a)); const r = labels(p, chain(p, l, l[0], [])); out.push({ id: `p${n.page}-1`, page: n.page, rect: r, y: r.y0, caption: "", again: true }); n.state = "again"; continue;
     }
     const key = n.id || tight(n.label);
-    if (n.label) { const i = found.findIndex((f) => f.caption && labelled(n.label, f.caption) && f.page >= n.lo && f.page <= n.hi); if (i >= 0) { const f = found.splice(i, 1)[0]; out.push({ ...f, id: key, again: true }); n.state = "ok"; n.at = f.page; continue; } }   // it was found under its bare number
+    if (n.label) { const i = found.findIndex((f) => f.caption && labelled(n.label, f.caption) && f.page >= n.lo && f.page <= n.hi); if (i >= 0) { const f = found.splice(i, 1)[0]; if (H(f.rect) < 0.55 * book.sizes[f.page - 1][1]) { out.push({ ...f, id: key, again: true }); n.state = "ok"; n.at = f.page; continue; } } }   // it was found under its bare number
     if (all().some((f) => sameFig(key, f.id))) { n.state = "ok"; continue; }
     let at = spots(n, book); if (!at.length) at = inLine(n, book); if (!at.length) at = inChapter(n, book); if (!at.length) at = inLine(n, book, true); if (!at.length) {
       n.state = n.said || n.label ? "none" : "missing";
