@@ -439,6 +439,7 @@ export async function rescue(needs, found, book, env) {
       if (all().some((f) => f.page === n.page || f.forPage === n.page)) { n.state = "ok"; continue; }
       const p = n.page - 1, l = await pics(p); if (!l.length) {   // the text about a picture that fills the page beside it (book 39)
         n.state = "none"; for (const q of [p - 1, p + 1]) { const big = (await pics(q)).filter((x) => W(x) * H(x) > 0.12 * book.sizes[q][0] * book.sizes[q][1] && !caps(q).some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 90)); if (!big.length) continue; big.sort((a, b) => W(b) * H(b) - W(a) * H(a)); const r = labels(q, chain(q, big, big[0], [])); out.push({ id: `p${n.page}-1`, page: q + 1, forPage: n.page, rect: r, y: r.y0, caption: "", again: true }); n.state = "again"; break; }
+        if (n.state === "none" && p < book.boxes.length) { const img = await look(p), [pw, ph] = book.sizes[p]; if (inkRegions(img, pw, ph, book.boxes[p]).some((x) => W(x) >= 8 && H(x) >= 4 && H(x) < 0.8 * ph && x.y0 > 0.09 * ph)) { n.state = "page"; n.at = n.page; if (!whole.has(p)) { whole.add(p); out.push({ id: `p${n.page}-1`, page: n.page, rect: wholePage(p), y: 0, caption: "", again: true }); } } }   // 3.53: a small diagram among the lines (book 84)
         continue; }
       l.sort((a, b) => W(b) * H(b) - W(a) * H(a)); const r = labels(p, chain(p, l, l[0], [])); out.push({ id: `p${n.page}-1`, page: n.page, rect: r, y: r.y0, caption: "", again: true }); n.state = "again"; continue;
     }
