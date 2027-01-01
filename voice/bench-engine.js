@@ -15,7 +15,7 @@ export async function bench(texts, { frames = 2400, tokens = 1600, segs = 48, pr
       if (prof) { k.prof = true; }
       let a = performance.now(); const d = await k.words(0, b); tw += performance.now() - a; a = performance.now();
       let from = 0; while (from < b.length) { let to = from, f = GAP; while (to < b.length) { const z = d[to].reduce((x, y) => x + y, 0) + GAP; if (f + z > frames) break; f += z; to++; } const o = await k.speak(0, from, to); for (const x of o) { sec += x.length / 24000; out.push(x); } from = to; n++; }
-      ts += performance.now() - a; ch += b.reduce((x, y) => x + y.text.length, 0);
+      ts += performance.now() - a; ch += b.reduce((x, y) => x + y.text.length, 0); log(`batch ${n}: ${b.length} sentences, ${ch} chars, ${sec.toFixed(0)} s of sound, words ${Math.round(tw)} ms, sound ${Math.round(ts)} ms`);
       if (prof) break;
     }
     const s = (performance.now() - t0) / 1000;
