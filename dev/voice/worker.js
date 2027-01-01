@@ -21,19 +21,20 @@ async function load(o) {
   LOUD.forEach((w, i) => { let s = 0; for (let j = i * 1200; j < (i + 1) * 1200; j++) s += x[j] * x[j]; const d = Math.sqrt(s / 1200) * 1e4; if (!(Math.abs(d - w) < 40 + w * 0.12)) throw new Error(`self test: ${i} is ${Math.round(d)}, not ${w}`); });
   k.dev.lost.then((i) => { if (!k.ended) postMessage({ type: "dead", err: "card lost: " + i.message }); });
 }
-/** A sentence's sound. One too long for the timeline (rows of numbers; the games' engine keeps a short one) is said in two halves. */
+/** A sentence's sound. One with more than the 510 sounds the voice takes at once (a row of numbers), or too long for the
+ *  timeline, is said in two halves, so nothing of it is lost. */
 async function sound(text, done) {
-  const ids = Array.from(await words(text));
-  st.push({ ids, style: styleOf(voice, ids.length), done: (x, err, ms) => {
-    const mid = text.length >> 1, c = text.lastIndexOf(" ", mid), at = c > 0 ? c : text.indexOf(" ", mid);
-    if (!err || err.message !== "sentence too long" || at < 1) return done(x, err, ms);
+  const ids = Array.from(await words(text)), mid = text.length >> 1, c = text.lastIndexOf(" ", mid), at = c > 0 ? c : text.indexOf(" ", mid);
+  const halves = () => {
     const two = []; let left = 2, all = 0;
     [text.slice(0, at), text.slice(at + 1)].forEach((t, i) => sound(t, (y, er, m) => {
       if (left < 0) return; if (er) { left = -1; return done(null, er); }
       two[i] = y; all += m || 0; if (--left) return;
       const r = new Float32Array(two[0].length + two[1].length); r.set(two[0]); r.set(two[1], two[0].length); done(r, null, all);
     }).catch((er) => { if (left > 0) { left = -1; done(null, er); } }));
-  } });
+  };
+  if (ids.length >= 512 && at > 0) return halves();
+  st.push({ ids, style: styleOf(voice, ids.length), done: (x, err, ms) => (err && err.message === "sentence too long" && at > 0 ? halves() : done(x, err, ms)) });
 }
 onmessage = (e) => {
   const m = e.data;
