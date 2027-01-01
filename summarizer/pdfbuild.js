@@ -5,7 +5,7 @@
 // env = { PDFLib, fontkit, marked, fonts: {regular, bold, italic, bolditalic, mono, sans, sansbold},
 //         renderMath(tex, display, sizePt) -> Promise<{png, w, h, depth} | null> }
 
-import { splitMarker, sameFig, coreId } from "./figures.js?v=20261231r";
+import { splitMarker, sameFig, coreId } from "./figures.js?v=20270101a";
 const MARKER = /\[\s*(?:FIGURE|FIG\.?|الشكل|شكل)\s*[:#]?\s*([^\]\n]{1,90}?)\s*\]/gi;
 const ARABIC = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
 const RTL_CHAR = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
@@ -22,10 +22,10 @@ const ACCENT = [0.478, 0.09, 0.188];
 export function resolveMarker(raw, figs, lo, hi, edges, placed) {
   let s = raw.trim().replace(/^[.:#\s]+|[.:#\s]+$/g, "");
   s = s.replace(/^(?:figure|fig\.?|الشكل|شكل)\s*/i, "");
-  const m = /^p\.?\s*([0-9]+(?:[-–][0-9]+)?)\s*(?:#\s*(\d+))?$/i.exec(s);
+  const m = /^p\.?\s*([0-9]+(?:[-–][0-9]+)?)\s*(?:#\s*(\d+)|([a-h]))?$/i.exec(s);   // 3.53: p.314b = the second picture of page 314
   if (m) {
     const token = m[1].replace("–", "-");
-    let k = +(m[2] || 1), page = null;
+    let k = m[3] ? m[3].toLowerCase().charCodeAt(0) - 96 : +(m[2] || 1), page = null;
     if (token.includes("-") && edges) {
       const hits = edges.map((w, i) => (w.has(token) ? i + 1 : 0)).filter(Boolean);
       const inside = hits.filter((pg) => lo == null || (pg >= lo && pg <= hi));

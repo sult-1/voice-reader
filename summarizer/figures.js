@@ -292,14 +292,15 @@ const NUM = "(?:[A-Z]{1,2}[.\\-–]?)?\\d+[A-Z]?(?:\\s?[.\\-–]\\s?(?:\\d+[A-Z]
 /** A hyphen has several characters ("Fig. 2‐1" in book 13): all read as the plain one. */
 const plain = (t) => String(t).replace(/[\u2010\u2011\u2012\u2212\u00ad]/g, "-");
 export const plainBook = (book) => book.plain ? book : { ...book, plain: true, boxes: book.boxes.map((B) => {
-  const L = B.map((b) => ({ ...b, text: plain(b.text) })), half = new RegExp("^\\s*" + FWORD + "\\s*[A-Z]?\\d*$");
+  const L = B.map((b) => ({ ...b, text: plain(b.text).replace(new RegExp("^(\\s*" + FWORD + "\\s*\\d{1,2}) (\\d{1,3}[a-h]?[.:] )"), "$1-$2") })),   // 3.53: «Fig. 2 13. Scanning»: the hyphen was lost
+     half = new RegExp("^\\s*" + FWORD + "\\s*[A-Z]?\\d*$");
   // "Fig. 2" + "-2. Large scale": the hyphen came from another font, so the line was read in two
   for (let i = 0; i < L.length; i++) if (half.test(L[i].text)) { const j = L.findIndex((c, k) => k !== i && Math.abs(c.y1 - L[i].y1) < 0.6 * L[i].size && c.x0 >= L[i].x1 - 2 && c.x0 - L[i].x1 < 1.2 * L[i].size && /^\s*[-–—.\d]/.test(c.text)); if (j >= 0) { const c = L[j]; L[i] = { ...L[i], ...union(L[i], c), text: L[i].text.trimEnd() + (/\d$/.test(L[i].text) ? "" : " ") + c.text.trimStart() }; L.splice(j, 1); if (j < i) i--; i--; } }
   return L;
 }) };
 /** One marker can name several figures ("1.7, 1.8", "12.9–12.11"): -> the markers one by one. */
 export function splitMarker(raw) {
-  const t = plain(raw).trim(); if (/^p(?:age|\.)?\s*\d/i.test(t)) return [t];
+  const t = plain(raw).trim().replace(new RegExp("^" + FWORD + "\\s*(?=[A-Z]?\\d)"), ""); if (/^p(?:age|\.)?\s*\d/i.test(t)) return [t];
   const ids = [...t.matchAll(new RegExp(NUM, "g"))].map((m) => m[0].trim()); if (ids.length < 2 && !/\d\s*[–-]\s*\d/.test(t)) return [t];
   if (t.replace(new RegExp(NUM, "g"), " ").replace(/\b(?:and|to|or|figures?|figs?|panels?)\b|[\s,،;&.()–-]/gi, "")) return [t];
   // "12.9–12.11" reads as one number: both ends share what stands before the last dot
@@ -320,16 +321,22 @@ export function needsOf(parts) {
   const add = (n) => { const k = (n.id || n.raw) + (n.page || n.label || !/\./.test(n.id || "") ? "@" + n.lo : ""); if (!seen.has(k)) { seen.add(k); out.push(n); } };
   for (const p of parts) {
     if (!p.clean) continue; const said = plain(p.clean), lo = p.start + 1, hi = p.end + 1, mk = /\[\s*(?:FIGURE|FIG\.?|الشكل|شكل)\s*[:#]?\s*([^\]\n]{1,90}?)\s*\]/gi;
-    for (const m of said.matchAll(mk)) for (const raw of splitMarker(m[1])) {
+    let g = 0, at = 0; const by = [...plain(p.text || p.clean).matchAll(new RegExp(mk.source + "|^[ \\t]*=== PAGE (\\d+) ===[ \\t]*$", "gim"))].filter((x) => { if (x[2]) g = +x[2]; else x.by = g >= lo && g <= hi ? g : 0; return !x[2]; }).map((x) => x.by);   // Gemini now and then keeps the «=== PAGE 462 ===» lines: they tell the page a marker stands on
+    for (const m of said.matchAll(mk)) { const here = by[at++] || 0; for (const raw of splitMarker(m[1])) {
       const pg = /^p(?:age|\.)?\s*(\d+)/i.exec(raw);
-      if (pg) add({ raw, page: +pg[1], lo, hi }); else if (new RegExp("^" + NUM + "$").test(raw.trim())) add({ raw, id: tight(raw), lo, hi }); else if (coreId(raw)) add({ raw, id: coreId(raw), lo, hi }); else add({ raw, label: raw.trim(), lo, hi });
-    }
+      if (pg) add({ raw, page: +pg[1], lo, hi }); else if (new RegExp("^" + NUM + "$").test(raw.trim())) add({ raw, id: tight(raw), lo, hi, by: here }); else if (coreId(raw)) add({ raw, id: coreId(raw), lo, hi, by: here }); else add({ raw, label: raw.trim(), lo, hi, by: here });
+    } }
     for (const m of said.replace(mk, " ").matchAll(new RegExp(`\\b(?:Figures?|Figs?\\.?|FIGURE)\\s*(${NUM})`, "g"))) { const id = tight(m[1]); if (/\./.test(id) && !seen.has(id)) add({ raw: id, id, lo, hi, said: true }); }
   }
   return out;
 }
 export const sameFig = (id, k) => { const a = k.split("-")[0]; return a === id || k === id || a === id.replace(/(\d)[A-Ha-h]$/, "$1") || a.startsWith(id) && /^[A-Ha-h]$/.test(a.slice(id.length)); };
 
+/** «1 (Box 1.1)», «1, BOX 2.3», «Box 1.14 Fig. 2», «Box 1.10.1» -> "1@1.1": which figure of which box (book 59). */
+const boxOf = (t) => { const m = /\bbox\s*((?:[A-Z]?\d+)(?:[.-]\d+)*)/i.exec(t); if (!m) return null; let b = m[1].replace(/-/g, ".").split("."), n = (/\d+/.exec(t.slice(0, m.index)) || /\d+/.exec(t.slice(m.index + m[0].length)) || [])[0]; if (!n && b.length > 2) n = b.pop(); return (n || "1") + "@" + b.join("."); };
+const bareLabel = (t) => String(t).replace(new RegExp("^\\s*[\\[(]?\\s*" + FWORD + "\\s*"), "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+/** Is this the caption of a figure known by a label, not a number? */
+const labelled = (label, line) => { const b = boxOf(label); if (b) return new RegExp("^\\s*[\\[(]?\\s*" + FWORD).test(line) && boxOf(line.slice(0, 40)) === b; const a = bareLabel(label.split(",")[0]); return a.length > 4 && bareLabel(line).startsWith(a); };
 /** Where the book writes this figure's caption: [{p (0-based), rect, text}], the part's own pages first. */
 function spots(n, book) {
   const out = [], base = n.id && n.id.replace(/(\d)[A-Ha-h]$/, "$1"), lab = n.label && tight(n.label.split(",")[0]).toLowerCase(), head = new RegExp("^\\s*[\\[(]?\\s*" + FWORD + "\\s*");
@@ -338,8 +345,8 @@ function spots(n, book) {
     for (let i = 0; i < L.length; i++) {
       const t = L[i].text, m = head.exec(t); if (m) on++;
       let ok = false;
-      if (base && m) { const r = tight(t.slice(m[0].length)); ok = r.startsWith(base) && !/^(?:\d|\.\d)/.test(r.slice(base.length)) && !SENTENCE.test(t.slice(m[0].length).replace(new RegExp("^\\s*" + NUM), "")); }
-      else if (lab && lab.length > 4) ok = tight(t).toLowerCase().startsWith(lab);
+      if (base && m) { const rest = t.slice(m[0].length), at = new RegExp("^" + base.replace(/\./g, "\\s?[.–-]\\s?")).exec(rest), r = at && rest.slice(at[0].length); ok = !!at && !/^(?:\d|[.–-]\d)/.test(r) && !SENTENCE.test(rest.replace(new RegExp("^\\s*" + NUM), "")); }   // 3.53: "4.15. 700 hPa" is 4.15
+      else if (n.label) ok = labelled(n.label, t);
       if (!ok) continue;
       let rect = { x0: L[i].x0, y0: L[i].y0, x1: L[i].x1, y1: L[i].y1 }, text = t;
       const only = new RegExp("^\\s*" + FWORD + "\\s*" + NUM + "\\s*$").test(t);
@@ -357,7 +364,7 @@ function spots(n, book) {
  * ("6.102 Granite 6.103 Granodiorite"), or a label of the drawing before it ("legs Figure 1–43 Drosophila", book 38).
  */
 function inLine(n, book, loose) {
-  const id = n.id && n.id.replace(/(\d)[A-Ha-h]$/, "$1"); if (!id || !/\./.test(id)) return [];
+  const id = n.id && n.id.replace(/(\d)[A-Ha-h]$/, "$1"); if (!id || loose && !/\./.test(id)) return [];
   const num = id.replace(/\./g, "\\s?[.–-]\\s?"), named = new RegExp(`(?:^|[^(\\w]\\s*)(${FWORD}\\s*${num})(?=\\s*[.:|]?(?:\\s+[A-Z(“"]|\\s*$))`), bare = new RegExp(`(?:^|\\s)(${num}[a-h]?)(?=\\s+[A-Z][a-z’' -])`), lower = new RegExp(`(^\\s*)(${num})(?=\\s+[a-z]{3})`), said = new RegExp(FWORD + "\\s*" + num + "(?![\\d])"), out = [];
   let tl = null; const told = () => { if (tl === null) { tl = false; for (let q = n.lo - 1; q < n.hi && !tl; q++) tl = (book.boxes[q] || []).some((x) => said.test(x.text)); } return tl; };   // the part's text speaks of this figure
   for (let p = Math.max(0, n.lo - 1); p < Math.min(book.boxes.length, n.hi); p++) {
@@ -402,7 +409,7 @@ export async function rescue(needs, found, book, env) {
   const whole = new Set();   // pages already given whole: never twice
   const caps = (p) => captions(book.boxes[p]).map((c) => c.rect), over = (a, b) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 0;
   /** all pieces that belong with the first one: next to it, no caption or running text between */
-  const chain = (p, list, first, cs) => { let r = first; const rest = [...list, ...(list.small || [])].filter((x) => x !== first); for (let more = true; more;) { more = false; for (const x of rest) { const u = union(r, x); if (contains(r, x) || Math.max(r.y0 - x.y1, x.y0 - r.y1) > 30 || Math.max(r.x0 - x.x1, x.x0 - r.x1) > 60 || cs.some((c) => inter(c, u)) || book.boxes[p].some((b) => b.text.length > 60 && inter(b, u) && !inter(b, r) && !inter(b, x))) continue; r = u; more = true; } } return r; };
+  const chain = (p, list, first, cs) => { let r = first; const rest = [...list, ...(list.small || [])].filter((x) => x !== first); for (let more = true; more;) { more = false; for (const x of rest) { const u = union(r, x); if (contains(r, x) || Math.max(r.y0 - x.y1, x.y0 - r.y1) > (H(r) < 30 ? 80 : 30) || Math.max(r.x0 - x.x1, x.x0 - r.x1) > 60 || cs.some((c) => inter(c, u)) || book.boxes[p].some((b) => b.text.length > 60 && inter(b, u) && !inter(b, r) && !inter(b, x))) continue; r = u; more = true; } } return r; };
   /** What stands right over (or under) a caption, up to the running text, whatever it is made of: thin drawings, tables in letters. null = an empty place. */
   const LICENCE = /©|licen[cs]e|creative\s*commons|rights reserved|fair use|copyright|courtesy of|ocw\.mit/i;
   const strip = async (p, c, up, cs, far = 60) => {
@@ -416,7 +423,7 @@ export async function rescue(needs, found, book, env) {
     const ink = inkRegions(img, pw, ph, book.boxes[p]).filter((x) => ok(x) && W(x) >= 10 && H(x) >= 2 && !(H(x) < 8 && W(x) > 0.6 * pw)), txt = B.filter((b) => ok(b) && !LICENCE.test(b.text));
     // from the caption outward, as long as the pieces follow one another
     const L = [...ink.map((x) => ({ x, i: 1 })), ...txt.map((x) => ({ x, i: 0 }))].sort((a, b) => up ? b.x.y1 - a.x.y1 : a.x.y0 - b.x.y0); let rect = null, e = up ? c.y0 : c.y1, n = 0, k = 0, thin = 0;
-    for (const { x, i } of L) { if ((up ? e - x.y1 : x.y0 - e) > (rect ? 30 : far)) break; const u = { x0: x.x0, y0: x.y0, x1: x.x1, y1: x.y1 }; rect = rect ? union(rect, u) : u; e = up ? Math.min(e, x.y0) : Math.max(e, x.y1); if (!i) n++; else if (H(x) >= 8) k++; else thin++; }
+    for (const { x, i } of L) { if ((up ? e - x.y1 : x.y0 - e) > (rect ? H(rect) < 30 ? 80 : 30 : far)) break; const u = { x0: x.x0, y0: x.y0, x1: x.x1, y1: x.y1 }; rect = rect ? union(rect, u) : u; e = up ? Math.min(e, x.y0) : Math.max(e, x.y1); if (!i) n++; else if (H(x) >= 8) k++; else thin++; }
     return rect && (k || n >= 4 || thin && n >= 2) && H(rect) >= 10 && W(rect) >= 40 ? rect : null;
   };
   /** A table or listing between ruled lines over (or under) the caption, whatever the length of its rows. */
@@ -437,15 +444,26 @@ export async function rescue(needs, found, book, env) {
       if (all().some((f) => f.page === n.page || f.forPage === n.page)) { n.state = "ok"; continue; }
       const p = n.page - 1, l = await pics(p); if (!l.length) {   // the text about a picture that fills the page beside it (book 39)
         n.state = "none"; for (const q of [p - 1, p + 1]) { const big = (await pics(q)).filter((x) => W(x) * H(x) > 0.12 * book.sizes[q][0] * book.sizes[q][1] && !caps(q).some((o) => over(o, x) && o.y0 >= x.y1 - 6 && o.y0 - x.y1 < 90)); if (!big.length) continue; big.sort((a, b) => W(b) * H(b) - W(a) * H(a)); const r = labels(q, chain(q, big, big[0], [])); out.push({ id: `p${n.page}-1`, page: q + 1, forPage: n.page, rect: r, y: r.y0, caption: "", again: true }); n.state = "again"; break; }
+        if (n.state === "none" && p < book.boxes.length) { const img = await look(p), [pw, ph] = book.sizes[p]; if (inkRegions(img, pw, ph, book.boxes[p]).some((x) => W(x) >= 8 && H(x) >= 4 && H(x) < 0.8 * ph && x.y0 > 0.09 * ph)) { n.state = "page"; n.at = n.page; if (!whole.has(p)) { whole.add(p); out.push({ id: `p${n.page}-1`, page: n.page, rect: wholePage(p), y: 0, caption: "", again: true }); } } }   // 3.53: a small diagram among the lines (book 84)
         continue; }
       l.sort((a, b) => W(b) * H(b) - W(a) * H(a)); const r = labels(p, chain(p, l, l[0], [])); out.push({ id: `p${n.page}-1`, page: n.page, rect: r, y: r.y0, caption: "", again: true }); n.state = "again"; continue;
     }
-    const key = n.id || tight(n.label); if (all().some((f) => sameFig(key, f.id))) { n.state = "ok"; continue; }
+    const key = n.id || tight(n.label);
+    if (n.label) { const i = found.findIndex((f) => f.caption && labelled(n.label, f.caption) && f.page >= n.lo && f.page <= n.hi); if (i >= 0) { const f = found.splice(i, 1)[0]; if (H(f.rect) < 0.55 * book.sizes[f.page - 1][1]) { out.push({ ...f, id: key, again: true }); n.state = "ok"; n.at = f.page; continue; } } }   // it was found under its bare number
+    if (all().some((f) => sameFig(key, f.id))) { n.state = "ok"; continue; }
     let at = spots(n, book); if (!at.length) at = inLine(n, book); if (!at.length) at = inChapter(n, book); if (!at.length) at = inLine(n, book, true); if (!at.length) {
-      n.state = n.said || n.label ? "none" : "missing"; if (n.state === "none" || !n.id) continue;
+      n.state = n.said || n.label ? "none" : "missing";
+      if (n.label && n.by && n.by <= book.boxes.length) { const q = n.by - 1, im = await look(q), [pw, ph] = book.sizes[q]; if (pictures(im, pw, ph, book.boxes[q], []).length) { n.state = "page"; n.at = n.by; if (whole.has(q)) n.twin = true; else { whole.add(q); out.push({ id: key, page: n.by, rect: wholePage(q), y: 0, caption: "", again: true }); } } }
+      if (n.state !== "missing" || !n.id) continue;
       // its caption can't be read (letters inside the picture): the part's page that names it and holds pictures
       const num = new RegExp("(?:^|[^\\d.])" + n.id.replace(/(\d)[A-Ha-h]$/, "$1").replace(/\./g, "\\s?[.–-]\\s?") + "(?!\\d|[.–-]\\d)"), on = []; for (let q = n.lo - 1; q < Math.min(n.hi, book.boxes.length); q++) { const h = book.boxes[q].filter((b) => num.test(b.text)); if (h.length) on.push({ q, v: Math.min(...h.map((b) => b.text.search(num) + b.text.length / 100)) }); }
-      for (const { q } of on.sort((a, b) => a.v - b.v).slice(0, 4)) if ((await pics(q)).length) { n.state = "page"; n.at = q + 1; if (whole.has(q)) { n.twin = true; break; } whole.add(q); out.push({ id: n.id.replace(/(\d)[A-Ha-h]$/, "$1"), page: q + 1, rect: wholePage(q), y: 0, caption: `Figure ${n.id}`, again: true }); break; }
+      // 3.53: a page whose pictures went to other captions counts too; then the line that begins with the number («Definition 5.3.31»), then the marker's own page
+      const anyPic = async (q) => { const img = await look(q), [pw, ph] = book.sizes[q]; return !!img && pictures(img, pw, ph, book.boxes[q], []).length > 0; }, told = on.sort((a, b) => a.v - b.v).slice(0, 4).map((x) => x.q); let to = -1;
+      for (const q of told) if ((await pics(q)).length) { to = q; break; }
+      if (to < 0) for (const q of told) if (await anyPic(q)) { to = q; break; }
+      if (to < 0) { const q = told.find((q) => book.boxes[q].some((b) => new RegExp("^\\s*[A-Z][a-z]+\\s+" + n.id.replace(/\./g, "\\.") + "(?![\\d.]*\\d)").test(b.text))); if (q != null) to = q; }
+      if (to < 0 && n.by && n.by <= book.boxes.length) to = n.by - 1;
+      if (to >= 0) { n.state = "page"; n.at = to + 1; if (whole.has(to)) n.twin = true; else { whole.add(to); out.push({ id: n.id.replace(/(\d)[A-Ha-h]$/, "$1"), page: to + 1, rect: wholePage(to), y: 0, caption: `Figure ${n.id}`, again: true }); } }
       if (n.state === "missing" && on.length) n.at = on[0].q + 1;
       if (n.state === "missing" && !on.length && !book.boxes.some((B) => B.some((b) => num.test(b.text)))) n.state = "none";   // the book has no such number anywhere: a slip of the summary
       continue; }
@@ -477,7 +495,16 @@ export async function rescue(needs, found, book, env) {
 /** Paints a page of the book small and gives its pixels. */
 export const pageLook = (pdf, canvas) => async (p) => {
   const page = await pdf.getPage(p + 1), vp = page.getViewport({ scale: DETECT }), cv = canvas(Math.ceil(vp.width), Math.ceil(vp.height)), ctx = cv.getContext("2d", { willReadFrequently: true });
-  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height); await page.render({ canvasContext: ctx, viewport: vp, intent: "print" }).promise; page.cleanup(); return ctx.getImageData(0, 0, cv.width, cv.height);
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height); await page.render({ canvasContext: ctx, viewport: vp, intent: "print" }).promise; page.cleanup(); const img = ctx.getImageData(0, 0, cv.width, cv.height), d = img.data, seen = new Map();
+  // 3.53: an even light tint over much of the page (the grey boxes of book 59) is paper, not a drawing
+  for (let i = 0; i < d.length; i += 4 * 37) { const k = (d[i] >> 2) << 12 | (d[i + 1] >> 2) << 6 | d[i + 2] >> 2; seen.set(k, (seen.get(k) || 0) + 1); }
+  for (const [k, n] of seen) { if (n * 37 * 4 < 0.08 * d.length) continue; const r = (k >> 12 & 63) * 4 + 2, g = (k >> 6 & 63) * 4 + 2, b = (k & 63) * 4 + 2; if (Math.min(r, g, b) < 200 || Math.min(r, g, b) > 249) continue;
+    const w = cv.width, h = cv.height, rows = new Uint32Array(h), cols = new Uint32Array(w);
+    for (let i = 0, k = 0; i < d.length; i += 4, k++) if (Math.abs(d[i] - r) < 7 && Math.abs(d[i + 1] - g) < 7 && Math.abs(d[i + 2] - b) < 7) { d[i] = d[i + 1] = d[i + 2] = 255; rows[k / w | 0]++; cols[k % w]++; }
+    // the line around the box goes with it: else the box reads as one big drawing
+    const ends = (a, min) => { const on = []; for (let i = 0; i < a.length; i++) if (a[i] > min) on.push(i); return on.length ? [on[0], on[on.length - 1]] : [0, 0]; }, [y0, y1] = ends(rows, 0.1 * w), [x0, x1] = ends(cols, 0.03 * h), wipe = (x, y) => { if (x < 0 || y < 0 || x >= w || y >= h) return; const i = (y * w + x) * 4; d[i] = d[i + 1] = d[i + 2] = 255; };
+    for (let e = -4; e <= 3; e++) { for (let y = y0 - 4; y <= y1 + 4; y++) { wipe(x0 + e, y); wipe(x1 - e, y); } for (let x = x0 - 4; x <= x1 + 4; x++) { wipe(x, y0 + e); wipe(x, y1 - e); } } }
+  return img;
 };
 
 /** Find every figure on the given pages and cut it out as PNG.

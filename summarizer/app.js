@@ -11,23 +11,23 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20261231r";
-import { marked } from "./vendor/marked.esm.js?v=20261231r";
-import * as core from "./core.js?v=20261231r";
-import { readBook, textLines } from "./pdftext.js?v=20261231r";
-import { findFigures, needsOf, sameFig, rescue, pageLook } from "./figures.js?v=20261231r";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20261231r";
-import { svgToPng } from "./mathsvg.js?v=20261231r";
-import * as tts from "./tts.js?v=20261231r";
-import * as web from "./drivesend.js?v=20261231r";
-import * as rev from "./review.js?v=20261231r";
-import * as rep from "./repdf.js?v=20261231r";
-import { paintChain } from "./chain.js?v=20261231r";
-import * as ticks from "./ticks.js?v=20261231r";   // «قريته»: his own green tick
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20261231r";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20270101a";
+import { marked } from "./vendor/marked.esm.js?v=20270101a";
+import * as core from "./core.js?v=20270101a";
+import { readBook, textLines } from "./pdftext.js?v=20270101a";
+import { findFigures, needsOf, sameFig, rescue, pageLook } from "./figures.js?v=20270101a";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20270101a";
+import { svgToPng } from "./mathsvg.js?v=20270101a";
+import * as tts from "./tts.js?v=20270101a";
+import * as web from "./drivesend.js?v=20270101a";
+import * as rev from "./review.js?v=20270101a";
+import * as rep from "./repdf.js?v=20270101a";
+import { paintChain } from "./chain.js?v=20270101a";
+import * as ticks from "./ticks.js?v=20270101a";   // «قريته»: his own green tick
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20270101a";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20261231r";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20270101a";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -843,7 +843,7 @@ async function build(stem, anyway, only) {
   if (only) {   // 3.46: the PDF alone; its finished audio stays and only learns where the new pages start
     setLive(stem, "ملف الـPDF بس: أطابق صفحاته مع الصوت الموجود…", 0.97);
     const fin = await sub(root, FINAL), vn = stem + core.SHORT_SUFFIX + ".vrbook", vf = await read(fin, vn), head = await rep.readHead(vf), doc = await openPdf(bytes.slice());
-    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20261231r")); await doc.destroy();
+    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20270101a")); await doc.destroy();
     const said = `كلام الصوت في الملف الجديد ${(m.share * 100).toFixed(1)}%، والجمل تنلقى في صفحاتها ${(f.share * 100).toFixed(1)}% من ${f.all}`;
     if (m.share < 0.97 || f.share < 0.93) throw new Error("الملف الجديد ما يمشي مع صوته، فخليت القديم. " + said + (f.bad.length ? ` [${f.bad.slice(0, 12).join(" ")}]` : ""));
     await write(fin, name, bytes); await write(fin, vn, await rep.withPages(vf, m.pages));
@@ -1362,13 +1362,17 @@ async function figLack(b) {
     await rescue(lack, [], book, { look: pageLook(pdf, (a, c) => el("canvas", { width: a, height: c })) }); return lack;
   } finally { await pdf.destroy(); }
 }
+const FIG_V = "3.53";   // goes up when the search for figures gets better: books it stopped, or that still lacked one, get one more try by themselves
 async function figNext() {
   const seen = (await kv("figBooks").catch(() => null)) || {}, first = (await kv("audioFirst").catch(() => null)) || []; await ticks.load();
   const books = await queue().catch(() => []); if (first.length && books.some((x) => first.includes(x.num) && x.s && !["done", "failed"].includes(x.s.status))) return false;
+  const held = books.find((x) => x.s && x.s.status === "failed" && x.s.failedAt === "hold" && /^ناقصته \d+ صورة/.test(x.s.note || "") && x.s.figTry !== FIG_V);
+  if (held) { await update(held.stem, (x) => { Object.assign(x, { status: "replies", note: "", failedAt: null, toBuild: Date.now(), figTry: FIG_V }); }); poke(); return true; }
+  for (const k of Object.keys(seen)) if (seen[k].did === "missing" && seen[k].v !== FIG_V) delete seen[k];
   const titles = new Map((((await kv("chainList").catch(() => null)) || {}).rows || []).map((r) => [r.n, r.t]));
   const now = await kv("audio").catch(() => null);   // the book being read out now is left alone; its turn comes when its audio is whole
   const b = books.find((x) => x.s && !(now && now.stem === x.stem) && ["built", "done"].includes(x.s.status) && x.s.mode !== "audio" && x.num !== Infinity && !seen[x.num] && !ticks.isRead(x.num, titles.get(x.num) || titleOf(x.stem))); if (!b) return false;
-  const note = async (o) => { const l = (await kv("figBooks").catch(() => null)) || {}; l[b.num] = { at: Date.now(), ...o }; await kv("figBooks", l); };
+  const note = async (o) => { const l = (await kv("figBooks").catch(() => null)) || {}; l[b.num] = { at: Date.now(), v: FIG_V, ...o }; await kv("figBooks", l); };
   try {
     const lack = await doing("pdf", notStuck(b.stem, figLack(b))); if (!lack) { await note({ did: "none" }); return true; }
     const can = lack.filter((n) => n.state === "again" || n.state === "page"), out = lack.filter((n) => n.state === "missing").map((n) => n.raw + (n.at ? ` (صفحة ${n.at})` : "")), gone = lack.filter((n) => n.state === "gone").map((n) => n.raw).slice(0, 40);
