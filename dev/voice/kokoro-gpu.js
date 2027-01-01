@@ -40,7 +40,7 @@ export class Kokoro {
     k.opt = { frames: 2400, tokens: 1600, segs: 48, ...opts };
     const ad = opts.adapter || (await gpu.requestAdapter({ powerPreference: "high-performance" }));
     if (!ad) throw new Error("no gpu");
-    const L = ad.limits, want = ["timestamp-query"].filter((x) => opts.profile && ad.features.has(x));
+    const L = ad.limits, want = ["timestamp-query"].filter((x) => (opts.profile || opts.pace) && ad.features.has(x));
     k.dev = await ad.requestDevice({ requiredFeatures: want, requiredLimits: { maxStorageBufferBindingSize: L.maxStorageBufferBindingSize, maxBufferSize: L.maxBufferSize, maxStorageBuffersPerShaderStage: Math.min(10, L.maxStorageBuffersPerShaderStage), maxComputeInvocationsPerWorkgroup: Math.min(1024, L.maxComputeInvocationsPerWorkgroup), maxComputeWorkgroupSizeX: Math.min(1024, L.maxComputeWorkgroupSizeX), maxComputeWorkgroupStorageSize: Math.min(32768, L.maxComputeWorkgroupStorageSize) } });
     k.inv = k.dev.limits.maxComputeInvocationsPerWorkgroup;
     k.lost = false; k.dev.lost.then((i) => { k.lost = true; k.lostWhy = i.message; });
@@ -404,22 +404,30 @@ var z=0.0;for(var j=0u;j<4u;j++){if(p/5u<j){break;}let f=p/5u-j;if(f>sn/5u){cont
       if (rest) { const t = performance.now(); await q.onSubmittedWorkDone(); await new Promise((r) => setTimeout(r, (performance.now() - t) * rest)); }
     }
   }
-  /** A share of the card, evenly (for when a game is on): portions of about `slice` ms, and after each one a rest that
-   *  keeps the card's time at `duty` of the whole. What a rest ran over, or a moment with nothing to do, comes off the
-   *  next rests, up to 20 ms, so the share holds and no long burst ever follows a long rest. With a game on, a portion
-   *  takes longer and its rest grows with it. */
+  /** A share of the card, evenly (for when a game is on): portions of about `slice` ms, each started at its own time so
+   *  that the card's work is `duty` of the whole. Hearing back from the card takes longer than a portion, so the page
+   *  goes by what a portion should take, and the card's own clock, read once per half, corrects that: with a game on, a
+   *  portion takes longer and the rests grow with it. A late start is made up over the next portions, up to 20 ms, so the
+   *  share holds and no long burst ever follows a pause. Never more than three portions at the card. */
   async even(steps, n, tail, duty, slice) {
-    const q = this.dev.queue, per = (steps[0].name === "style" ? n.T / 140 : n.F / 340) / 100; let a = 0;
+    const d = this.dev, q = d.queue, per = (steps[0].name === "style" ? n.T / 140 : n.F / 340) / 100, wait = this.sent || (this.sent = []);
+    const ts = this.clock === undefined ? (this.clock = d.features.has("timestamp-query") ? { set: d.createQuerySet({ type: "timestamp", count: 512 }), buf: d.createBuffer({ size: 4096, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }) } : null) : this.clock;
+    let a = 0, k = 0, est = 0;
     while (a < steps.length) {
       let b = a, ms = 0; while (b < steps.length) { const c = (COST[steps[b].name] || 5) * per; if (b > a && ms + c > slice) break; ms += c; b++; }
-      const owe = Math.min(200, (this.owed || 0) - (performance.now() - (this.ended0 || 0)));
-      if (owe >= 1) await new Promise((r) => setTimeout(r, owe));
-      const e = this.dev.createCommandEncoder(), ts = this.tsw ? this.tsw(e) : undefined, p = e.beginComputePass(ts && { timestampWrites: ts });
+      if (steps[a].name.startsWith("lstm")) ms = 8 * (steps[a].name === "lstm S1" ? per * 100 : 0.5);
+      while (wait.length > 2) await wait.shift();
+      let now = performance.now(); if ((this.at || 0) - now >= 1) { await new Promise((r) => setTimeout(r, this.at - now)); now = performance.now(); }
+      const e = d.createCommandEncoder(), t = ts && k < 256, last = b >= steps.length;
+      const p = e.beginComputePass(t ? { timestampWrites: { querySet: ts.set, beginningOfPassWriteIndex: k * 2, endOfPassWriteIndex: k * 2 + 1 } } : undefined);
       for (let i = a; i < b; i++) { const s = steps[i], g = s.groups(n); p.setPipeline(s.p.pl); p.setBindGroup(0, s.bg); p.dispatchWorkgroups(g[0], g[1] || 1, 1); }
-      p.end(); if (tail && b >= steps.length) tail(e);
-      const t = performance.now(); this.owed = Math.max(-20, (this.owed || 0) - (t - (this.ended0 || t)));
-      q.submit([e.finish()]); await q.onSubmittedWorkDone();
-      const d = performance.now(); this.ended0 = d; this.worked = (this.worked || 0) + d - t; this.owed += (d - t) * (1 - duty) / duty; a = b;
+      p.end(); if (t) { k++; est += ms; }
+      let rb = null; if (last && ts) { rb = d.createBuffer({ size: k * 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }); e.resolveQuerySet(ts.set, 0, k * 2, ts.buf, 0); e.copyBufferToBuffer(ts.buf, 0, rb, 0, k * 16); }
+      if (last && tail) tail(e);
+      q.submit([e.finish()]); wait.push(q.onSubmittedWorkDone());
+      if (rb) { const was = est; rb.mapAsync(GPUMapMode.READ).then(() => { const v = new BigUint64Array(rb.getMappedRange()); let w = 0; for (let i = 0; i < v.length; i += 2) w += Math.max(0, Number(v[i + 1] - v[i])) / 1e6; if (this.onClock) this.onClock(v.slice()); rb.destroy(); if (w > 0 && w < 1e5) { this.worked = (this.worked || 0) + w; this.slow = Math.min(20, Math.max(0.2, (this.slow || 1) * 0.5 + 0.5 * w / was)); } }, () => {}); }
+      else if (!ts) this.worked = (this.worked || 0) + ms;
+      this.at = Math.max(this.at || 0, now - 20) + ms * (this.slow || 1) / duty; a = b;
     }
   }
   profPass(e, part, n) {
