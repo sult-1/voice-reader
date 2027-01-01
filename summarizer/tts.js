@@ -1,7 +1,6 @@
 // The voice reader's own converter (../index.html), moved here so the
 // factory can turn each summary into a .vrbook without a click. Same voice,
-// same engines (graphics chip first, processor as a slow fallback), same
-// game-mode setting (shared through localStorage), same file format.
+// graphics chip first, processor as a slow fallback, same file format.
 
 const CDN = "https://cdnjs.cloudflare.com/ajax/libs/";
 const KURL = "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm", KMODEL = "onnx-community/Kokoro-82M-v1.0-ONNX";
@@ -62,28 +61,30 @@ export function chunk(t) {
 export const isArabic = (t) => { const s = t.slice(0, 4000); return (s.match(/[\u0600-\u06FF]/g) || []).length > (s.match(/[A-Za-z]/g) || []).length; };
 
 // ------------------------------------------------------------ engines --
-// the factory's own switch, on unless turned off here (the voice reader keeps its own)
-export const gameMode = () => { try { return localStorage.getItem("bsum.game") !== "0"; } catch (e) { return true; } };
-export const setGameMode = (on) => { try { localStorage.setItem("bsum.game", on ? "1" : "0"); if (on) { localStorage.setItem("bsum.super", "0"); localStorage.setItem("bsum.light", "0"); } } catch (e) { /* ignore */ } };
 // Super charge: for when he's asleep or away. Several voice engines, each in
 // its own worker on the graphics chip, are kept fed so the chip stays near full
-// load without stops. Off unless turned on; it turns game mode off.
+// load without stops. Off unless turned on; when it is off, «سوبر ألعاب» is on.
 /** Engines in super charge: fixed (Dec 21: adding engines on the fly raised memory and swings). */
 export const superEngines = () => { try { const n = +localStorage.getItem("bsum.engines"); return n >= 1 && n <= 4 ? n : 2; } catch (e) { return 2; } };
 export const setSuperEngines = (n) => { try { localStorage.setItem("bsum.engines", String(n)); } catch (e) { /* ignore */ } };
 export const superMode = () => { try { return localStorage.getItem("bsum.super") === "1"; } catch (e) { return false; } };
-export const setSuperMode = (on) => { try { localStorage.setItem("bsum.super", on ? "1" : "0"); if (on) { localStorage.setItem("bsum.game", "0"); localStorage.setItem("bsum.light", "0"); } } catch (e) { /* ignore */ } };
+export const setSuperMode = (on) => { try { localStorage.setItem("bsum.super", on ? "1" : "0"); } catch (e) { /* ignore */ } };
 
-// 3.30 (his ask, Dec 30): «سوبر ألعاب», for light games (Rocket League took 30% of his card, 60% with game mode's
-// audio; he wants about 80%). Game mode feeds one engine one short piece at a time, and the card waits between them.
-// Here the engines sit in workers of their own with longer pieces queued, so they never wait. Three strengths: one
-// engine; two that rest a third of each piece's time (one engine added about 30% to the card, two full ones fill it);
-// two that hardly rest. If the card runs out of room one engine goes, as in super charge. Game mode is unchanged.
-export const lightMode = () => { try { return localStorage.getItem("bsum.light") === "1" && !superMode(); } catch (e) { return false; } };
-export const setLightMode = (on) => { try { localStorage.setItem("bsum.light", on ? "1" : "0"); if (on) { localStorage.setItem("bsum.super", "0"); localStorage.setItem("bsum.game", "0"); } else if (!superMode()) localStorage.setItem("bsum.game", "1"); } catch (e) { /* ignore */ } };
-const LIGHT = { low: [1, 0], mid: [2, 0.35], high: [2, 0.1] };
-export const lightPower = () => { try { const p = localStorage.getItem("bsum.lightPower"); return LIGHT[p] ? p : "mid"; } catch (e) { return "mid"; } };
+// 3.59 (his ask, Jan 1 2027): the ordinary game mode is gone, and «سوبر ألعاب» is for every game, in three levels he
+// picks himself, so nothing has to look at the game. All three run the fast engine at a fixed share of the card (see
+// even() in ../voice/kokoro-gpu.js): short portions with even rests, because what made his games stutter was the card
+// jumping between 30% and 85%, not its average. Two modes are left, this one and super charge: one is always on.
+export const lightMode = () => !superMode();
+/** the card's share at each level, and how many frames of sound (40 a second) go together: more is faster, in longer portions */
+export const LIGHT = { low: { duty: 0.3, fill: 360 }, mid: { duty: 0.5, fill: 360 }, high: { duty: 0.75, fill: 640 } };
+export const LIGHT_NAME = { low: "خفيف", mid: "وسط", high: "قوي" };
+/** the old engines at that level, for a card the fast one can't run on: how many, and how much of each piece they rest */
+const LIGHT_OLD = { low: [1, 0.3], mid: [1, 0], high: [2, 0.35] };
+export const lightPower = () => { try { const p = localStorage.getItem("bsum.lightPower"); return LIGHT[p] ? p : "low"; } catch (e) { return "low"; } };
 export const setLightPower = (p) => { try { localStorage.setItem("bsum.lightPower", p); } catch (e) { /* ignore */ } };
+// a page last left in the old game mode (or with no mode at all) goes to the lightest level, once
+try { if (!localStorage.getItem("bsum.games359")) { if (!superMode() && localStorage.getItem("bsum.light") !== "1") setLightPower("low"); for (const k of ["bsum.game", "bsum.light"]) localStorage.removeItem(k); localStorage.setItem("bsum.games359", "1"); } } catch (e) { /* ignore */ }
+
 
 const WSRC = (th) => `import {KokoroTTS} from "${KURL}";let tts=null;
 try{Object.defineProperty(self.navigator,'hardwareConcurrency',{get:()=>${th * 2}})}catch(e){}
@@ -248,7 +249,9 @@ let onLoadMsg = () => {};
 // processor: 740 a second on the same card, 65 times as fast as speech (published PyTorch + CUDA numbers for this voice:
 // 36 times on a T4, 96 on an A10G). Its sound differs from the old one's by half a decibel, less than the old one differs
 // between two cuts of a sentence. If it can't start, or fails three times, the old engines take over where it stopped.
-async function fastEngine() {
+async function fastEngine(level = null) {
+  // for games: one or two sentences at a time and a short timeline, so each portion is short and the game keeps its memory
+  const opts = level ? { voice: VOICE, frames: 800, tokens: 1100, segs: 8, pace: { slice: 3, ...LIGHT[level] } } : { voice: VOICE };
   const me = { busy: 0, jobs: 0, gpuMs: 0, retiring: false }, wait = new Map();
   let w = null, n = 0, alt = null, fails = 0, over = false;
   const begin = () => new Promise((res, rej) => {
@@ -263,7 +266,7 @@ async function fastEngine() {
       else if (m.type === "audio") { const f = wait.get(m.id); if (!f) return; wait.delete(m.id); me.busy--; me.gpuMs += m.ms || 0; gpuAll += m.ms || 0; lenAdd(f.t.length, m.ms || 0); f.r({ pcm: m.pcm, sr: m.sr }); }
     };
     x.onerror = (e) => { clearTimeout(t); x.terminate(); if (x === w) again(e.message || "worker error"); else rej(new Error(e.message || "worker error")); };
-    x.postMessage({ type: "load", opts: { voice: VOICE } });
+    x.postMessage({ type: "load", opts });
   });
   // the sentences it still owes are asked again from a fresh engine; after three failures, from the old ones
   const again = async (why) => {
@@ -272,15 +275,17 @@ async function fastEngine() {
     if (over) return;
     fails++;
     try { if (fails >= 3) throw new Error("failed three times"); await begin(); if (over) return w.terminate(); for (const [id, f] of wait) w.postMessage({ type: "gen", id, text: f.t }); } catch (e) {
-      try { alt = await gpuPool(superEngines()); } catch (x) { alt = await kLoad(); }
+      try { alt = await (level ? gpuPool(...LIGHT_OLD[level]) : gpuPool(superEngines())); } catch (x) { alt = await kLoad(); }
       me.gbb = undefined;
       for (const [id, f] of [...wait]) { wait.delete(id); alt.run(f.t).then((r) => { me.busy--; f.r(r); }, () => { me.busy--; f.r(null); }); }
     }
   };
   await begin();
   return {
-    dev: "gpu", pool: true, fast: true, ws: [me], size: 1,
+    dev: "gpu", pool: true, fast: true, light: !!level, ws: [me], size: 1,
     run: (t) => { me.busy++; me.jobs++; if (alt) return alt.run(t).finally(() => { me.busy--; }); return new Promise((r) => { const id = ++n; wait.set(id, { t, r }); if (w) w.postMessage({ type: "gen", id, text: t }); }); },
+    // another level while it runs: the share changes at the next portion, nothing starts over
+    level, setLevel(l) { this.level = l; Object.assign(opts.pace, LIGHT[l]); if (w) w.postMessage({ type: "pace", pace: opts.pace }); },
     setEase: () => {}, add: async () => {}, renew: async () => {}, drop: () => {},
     kill: () => { over = true; if (w) w.terminate(); w = null; if (alt && alt.kill) alt.kill(); },
   };
@@ -304,7 +309,7 @@ async function gpuEngine() {
   return { dev: "gpu", run: async (t) => { const a = await tts.generate(t, { voice: VOICE }); return { pcm: a.audio, sr: a.sampling_rate }; } };
 }
 const CORES = navigator.hardwareConcurrency || 4, CPU_FULL = Math.min(4, Math.ceil(CORES / 2));
-const cpuThreads = () => (gameMode() ? Math.max(1, Math.min(4, CORES - 2)) : CPU_FULL);
+const cpuThreads = () => (lightMode() ? Math.max(1, Math.min(4, CORES - 2)) : CPU_FULL);
 function cpuEngine() {
   const th = cpuThreads();
   return new Promise((res, rej) => {
@@ -333,7 +338,7 @@ function getEng(k) {
 }
 async function kLoad() { let err; for (const k of ["gpu", "cpu"]) { try { return await getEng(k); } catch (x) { err = x; } } throw err; }
 
-/** Game mode: split each sentence into short, even pieces so every job on the graphics chip costs about the same. */
+/** One old engine alone: split each sentence into short, even pieces so every job on the graphics chip costs about the same. */
 function pieces(t) {
   const out = [];
   for (let p of t.split(/(?<=[,;:])\s+/)) {
@@ -343,7 +348,7 @@ function pieces(t) {
   }
   return out.filter((x) => /[A-Za-z0-9]/.test(x));
 }
-/** 3.12 (his ask, Dec 22): super charge's pieces, longer than game mode's (his 3.11 log: two engines on ~44-character
+/** 3.12 (his ask, Dec 22): super charge's pieces, longer than the ones above (his 3.11 log: two engines on ~44-character
  *  pieces made ~120 characters a second, every engine always busy, the card at 70-80%: each piece is too little work
  *  for the card). Clauses are joined up to 90 characters, a longer one is cut at a space before 85. Same voice.
  *  3.14 (his log): a piece under 40 characters cost about twice as much per character, so a short piece goes into
@@ -407,7 +412,7 @@ function diagRow(eng, ew, q, inflight) {
     // 3.8: the engines' own memory (WebAssembly), and how many engines got the model as layout + data
     wasmMB: ws.some((w) => w.wasm) ? ws.reduce((a, w) => a + (w.wasm || 0), 0) : null,
     splitOn: ws.length ? ws.filter((w) => w.split > 0).length : null,
-    fast: eng.fast ? 1 : 0, hidden: typeof document !== "undefined" && document.hidden ? 1 : 0, doing: [...stats.doing].join("+") || "-", backoff: stats.backoff,
+    fast: eng.fast ? 1 : 0, share: eng.fast ? (eng.light ? Math.round(LIGHT[eng.level].duty * 100) : 100) : null, hidden: typeof document !== "undefined" && document.hidden ? 1 : 0, doing: [...stats.doing].join("+") || "-", backoff: stats.backoff,
     // 3.12: how much the engines were resting for other programs (%), and engine ms per character by piece length (xN = pieces)
     ease: Math.round((stats.ease || 0) * 100),
     // 3.13: how many times it eased in these 10 seconds, and for how many seconds
@@ -460,8 +465,9 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
     if (!eng) try { eng = await gpuPool(superEngines()); ew = encWorker(SR, KB); } catch (e) { console.warn("super charge off:", e); eng = null; }
   }
   if (!eng && lightMode()) {
-    onStatus("سوبر ألعاب: أشغّل محرك الصوت على كرت الشاشة…", j.next / C.length);
-    try { eng = await gpuPool(...LIGHT[lightPower()]); eng.light = true; ew = encWorker(SR, KB); } catch (e) { console.warn("super game off:", e); eng = null; }
+    onStatus("سوبر ألعاب: أشغّل محرك الصوت السريع على كرت الشاشة…", j.next / C.length);
+    try { eng = await fastEngine(lightPower()); } catch (e) { console.warn("fast engine off:", e); stats.fastErr = String(e); eng = null; }
+    if (!eng) try { eng = await gpuPool(...LIGHT_OLD[lightPower()]); eng.light = true; ew = encWorker(SR, KB); } catch (e) { console.warn("super game off:", e); eng = null; }
   }
   if (!eng) eng = await kLoad();
   if (!window.lamejs) await loadScript(CDN + "lamejs/1.2.1/lame.min.js");
@@ -539,15 +545,15 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
   };
   // jobs waiting at each engine: enough for a few seconds of work, so a busy page
   // (a save, the Gemini tabs' updates) never lets the chip run dry
-  const depth = () => (eng.fast ? 96 : eng.pool ? eng.size * 6 : 1);
+  const depth = () => (eng.fast ? (eng.light ? 32 : 96) : eng.pool ? eng.size * 6 : 1);
   function* units(from) {
     for (let k = from; k < C.length; k++) {
       const st = T.slice(C[k][0], C[k][1]);
-      // 3.11 (his ask, Dec 22): super charge cuts sentences into the same short pieces as game mode. His log:
+      // 3.11 (his ask, Dec 22): super charge cuts sentences into the same short pieces as the old game mode. His log:
       // game mode, one engine on pieces of ~44 characters, made 76 characters a second; super charge, 3 engines on
       // whole sentences of ~102, made 140 together while holding 6.2 GB on his 6 GB card. Short pieces keep each
       // engine's graphics memory small, so two engines fit on the card without spilling into RAM. Same voice.
-      let ps = eng.dev === "gpu" && !eng.fast ? (eng.pool ? longPieces(st) : gameMode() ? pieces(st) : []) : [];
+      let ps = eng.dev === "gpu" && !eng.fast ? (eng.pool ? longPieces(st) : pieces(st)) : [];
       if (ps.length < 2) ps = [st];
       for (let m = 0; m < ps.length; m++) yield { k, text: ps[m], last: m === ps.length - 1 };
     }
@@ -630,6 +636,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
     diagNow.waitMs += performance.now() - w0;
     fill();
     if (r) { statChars(u.text.length); diagNow.jobs++; diagNow.chars += u.text.length; await measure(u.text.length); quickCalm(u.text.length); stats.engines = eng.pool ? eng.ws.filter((w) => !w.retiring).length : 1; }
+    if (eng.fast && eng.light && eng.level !== lightPower()) eng.setLevel(lightPower());
     backoff(diagRow(eng, ew, q, inflight));
     if (eng.pool && !eng.fast) {
       // swapped after so many sentences, or sooner when its memory on the chip has grown to twice
@@ -668,7 +675,7 @@ export async function convert(j, { save, onStatus, shouldStop, putPart, getPart 
     const done = i + 1;
     let eta = "";
     if (done - i0 >= 5) { const per = (performance.now() - t0) / 1000 / (done - i0); eta = "، باقي تقريباً " + Math.ceil((per * (C.length - done) + 30) / 60) + " دقيقة"; }
-    onStatus(`أحوّله لصوت${eng.light ? " (سوبر ألعاب)" : eng.fast ? " (سوبر تشارج، المحرك السريع)" : eng.pool ? " (سوبر تشارج، " + eng.size + " محركات)" : ""}: ${Math.floor(done / C.length * 100)}%${eta}${slow}`, done / C.length);
+    onStatus(`أحوّله لصوت${eng.light ? ` (سوبر ألعاب، ${LIGHT_NAME[eng.level || lightPower()]})` : eng.fast ? " (سوبر تشارج، المحرك السريع)" : eng.pool ? " (سوبر تشارج، " + eng.size + " محركات)" : ""}: ${Math.floor(done / C.length * 100)}%${eta}${slow}`, done / C.length);
     if (shouldStop() && done < C.length) {
       stopping = true;
       if (eng.fast) q.length = 0; else for (const x of q.splice(0)) await x.pr.catch(() => {});

@@ -15,21 +15,33 @@ async function load(o) {
   const u8 = new Uint8Array(await (await modelFile("onnx/model.onnx", "transformers-cache", (loaded, total) => postMessage({ type: "progress", loaded, total }))).arrayBuffer());
   [words, voice] = await Promise.all([wordsOf(), voiceOf(o.voice)]);
   k = await Kokoro.load(navigator.gpu, readOnnx(u8), o);
-  k.pace = { portions: 24 }; st = new Stream(k);
+  k.pace = o.pace || { portions: 24 }; st = new Stream(k);
   const x = await say(TRY);
   if (x.length !== LEN) throw new Error("self test: length " + x.length);
   LOUD.forEach((w, i) => { let s = 0; for (let j = i * 1200; j < (i + 1) * 1200; j++) s += x[j] * x[j]; const d = Math.sqrt(s / 1200) * 1e4; if (!(Math.abs(d - w) < 40 + w * 0.12)) throw new Error(`self test: ${i} is ${Math.round(d)}, not ${w}`); });
   k.dev.lost.then((i) => { if (!k.ended) postMessage({ type: "dead", err: "card lost: " + i.message }); });
 }
+/** A sentence's sound. One with more than the 510 sounds the voice takes at once (a row of numbers), or too long for the
+ *  timeline, is said in two halves, so nothing of it is lost. */
+async function sound(text, done) {
+  const ids = Array.from(await words(text)), mid = text.length >> 1, c = text.lastIndexOf(" ", mid), at = c > 0 ? c : text.indexOf(" ", mid);
+  const halves = () => {
+    const two = []; let left = 2, all = 0;
+    [text.slice(0, at), text.slice(at + 1)].forEach((t, i) => sound(t, (y, er, m) => {
+      if (left < 0) return; if (er) { left = -1; return done(null, er); }
+      two[i] = y; all += m || 0; if (--left) return;
+      const r = new Float32Array(two[0].length + two[1].length); r.set(two[0]); r.set(two[1], two[0].length); done(r, null, all);
+    }).catch((er) => { if (left > 0) { left = -1; done(null, er); } }));
+  };
+  if (ids.length >= 512 && at > 0) return halves();
+  st.push({ ids, style: styleOf(voice, ids.length), done: (x, err, ms) => (err && err.message === "sentence too long" && at > 0 ? halves() : done(x, err, ms)) });
+}
 onmessage = (e) => {
   const m = e.data;
   if (m.type === "load") load(m.opts).then(() => postMessage({ type: "ready", MB: Math.round(k.bytes / 1048576) }), (x) => postMessage({ type: "fail", err: String((x && x.stack) || x).slice(0, 600) }));
-  else if (m.type === "pace") k.pace = { portions: 24, rest: m.rest || 0 };
-  else if (m.type === "gen") chain = chain.then(async () => {
-    const ids = Array.from(await words(m.text));
-    st.push({ ids, style: styleOf(voice, ids.length), done: (x, err, ms) => {
+  else if (m.type === "pace") k.pace = m.pace;
+  else if (m.type === "gen") chain = chain.then(() => sound(m.text, (x, err, ms) => {
       if (err || bad(x)) return postMessage({ type: "dead", err: String((err && err.message) || err || "bad sound for: " + m.text.slice(0, 80)), id: m.id });
       postMessage({ type: "audio", id: m.id, pcm: x, sr: 24000, ms }, [x.buffer]);
-    } });
-  }).catch((x) => postMessage({ type: "dead", err: String(x), id: m.id }));
+    })).catch((x) => postMessage({ type: "dead", err: String(x), id: m.id }));
 };

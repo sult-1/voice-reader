@@ -11,23 +11,23 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20270101h";
-import { marked } from "./vendor/marked.esm.js?v=20270101h";
-import * as core from "./core.js?v=20270101h";
-import { readBook, textLines } from "./pdftext.js?v=20270101h";
-import { findFigures, needsOf, sameFig, rescue, pageLook } from "./figures.js?v=20270101h";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20270101h";
-import { svgToPng } from "./mathsvg.js?v=20270101h";
-import * as tts from "./tts.js?v=20270101h";
-import * as web from "./drivesend.js?v=20270101h";
-import * as rev from "./review.js?v=20270101h";
-import * as rep from "./repdf.js?v=20270101h";
-import { paintChain } from "./chain.js?v=20270101h";
-import * as ticks from "./ticks.js?v=20270101h";   // «قريته»: his own green tick
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20270101h";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20270101i";
+import { marked } from "./vendor/marked.esm.js?v=20270101i";
+import * as core from "./core.js?v=20270101i";
+import { readBook, textLines } from "./pdftext.js?v=20270101i";
+import { findFigures, needsOf, sameFig, rescue, pageLook } from "./figures.js?v=20270101i";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20270101i";
+import { svgToPng } from "./mathsvg.js?v=20270101i";
+import * as tts from "./tts.js?v=20270101i";
+import * as web from "./drivesend.js?v=20270101i";
+import * as rev from "./review.js?v=20270101i";
+import * as rep from "./repdf.js?v=20270101i";
+import { paintChain } from "./chain.js?v=20270101i";
+import * as ticks from "./ticks.js?v=20270101i";   // «قريته»: his own green tick
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20270101i";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20270101h";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20270101i";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -868,7 +868,7 @@ async function build(stem, anyway, only) {
   if (only) {   // 3.46: the PDF alone; its finished audio stays and only learns where the new pages start
     setLive(stem, "ملف الـPDF بس: أطابق صفحاته مع الصوت الموجود…", 0.97);
     const fin = await sub(root, FINAL), vn = stem + core.SHORT_SUFFIX + ".vrbook", vf = await read(fin, vn), head = await rep.readHead(vf), doc = await openPdf(bytes.slice());
-    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20270101h")); await doc.destroy();
+    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20270101i")); await doc.destroy();
     const said = `كلام الصوت في الملف الجديد ${(m.share * 100).toFixed(1)}%، والجمل تنلقى في صفحاتها ${(f.share * 100).toFixed(1)}% من ${f.all}`;
     if (m.share < 0.97 || f.share < 0.93) throw new Error("الملف الجديد ما يمشي مع صوته، فخليت القديم. " + said + (f.bad.length ? ` [${f.bad.slice(0, 12).join(" ")}]` : ""));
     saving = true; await write(fin, name, bytes); await write(fin, vn, await rep.withPages(vf, m.pages));
@@ -1147,7 +1147,7 @@ async function paintReviewed(books, all) {
 const titleNum = (stem) => (Number.isFinite(numOf(stem)) ? numOf(stem) + ". " : "") + titleOf(stem);
 
 // ---------------------------------------------------------------- audio --
-const audioMode = () => (tts.superMode() ? "super" : tts.lightMode() ? "light" + tts.lightPower() : tts.gameMode() ? "game" : "normal");
+const audioMode = () => (tts.superMode() ? "super" : "light " + tts.lightPower());
 // 3.57: a short rest for the audio while a faster engine is timed on his card (a time in localStorage «bsum.holdAudio»,
 // at most 20 minutes ahead, so a forgotten one ends by itself): it stops after its sentence and carries on from there
 const audioHeld = () => { try { const d = +localStorage.getItem("bsum.holdAudio") - Date.now(); return d > 0 && d < 20 * 60000; } catch (e) { return false; } };
@@ -1185,14 +1185,14 @@ async function makeAudio0(stem) {
     j = tts.newJob(stem, titleOf(stem) + core.SHORT_SUFFIX, text, pages);
     await kv("audio", j);
   }
-  const mode = audioMode();
+  const wasSuper = tts.superMode(), level = tts.lightPower();   // the fast engine changes its level as it runs; the old ones start again
   if (selfUpd) return setLive(stem, null);                       // the page is about to update itself
   const blob = await tts.convert(j, {
     save: (x) => kv("audio", x),
     putPart: async (n, b) => { await kv(partKey(stem, n), b); return (await kv(partKey(stem, n))) || b; },   // the copy read back lives on disk, not in memory
     getPart: (n) => kv(partKey(stem, n)),
     onStatus: (t, f) => setLive(stem, t, f),
-    shouldStop: () => !factoryOn || audioHeld() || audioMode() !== mode || !!selfUpd || stale.has(stem) || giveWay === stem,
+    shouldStop: () => !factoryOn || audioHeld() || tts.superMode() !== wasSuper || (!wasSuper && !tts.stats.fast && tts.lightPower() !== level) || !!selfUpd || stale.has(stem) || giveWay === stem,
   });
   if (stale.delete(stem)) { await dropAudio(stem); return setLive(stem, null); }
   if (!blob) { giveWay = ""; return setLive(stem, null); }       // factory stopped, or it gave way; carries on later
@@ -1565,24 +1565,22 @@ $("diagBtn").onclick = async () => {
   const d = (await kv("diag").catch(() => null)) || { rows: [] };
   const rows = d.rows.filter((r) => r.t > Date.now() - DIAG_KEEP);
   if (!rows.length) { say("ما فيه سجل للحين: السجل يبدأ لما يشتغل تحويل الصوت، ويكتب سطر كل 10 ثواني.", true); return; }
-  const cols = ["time", "engines", "jobs", "chars", "charsPerSec", "gpuBusyPct", "idlePct", "waitMsPerSec", "inflight", "buffered", "encBacklog", "renews", "heapMB", "jobsPerEngine", "msPerChar", "lagMs", "engMB", "gpuBufMB", "gpuBufs", "pageTotalMB", "audioHeldMB", "bufCap", "wasmMB", "splitOn", "fast", "hidden", "doing", "backoff", "ease", "easeOns", "easedS", "lenMs"];
+  const cols = ["time", "engines", "jobs", "chars", "charsPerSec", "gpuBusyPct", "idlePct", "waitMsPerSec", "inflight", "buffered", "encBacklog", "renews", "heapMB", "jobsPerEngine", "msPerChar", "lagMs", "engMB", "gpuBufMB", "gpuBufs", "pageTotalMB", "audioHeldMB", "bufCap", "wasmMB", "splitOn", "fast", "share", "hidden", "doing", "backoff", "ease", "easeOns", "easedS", "lenMs"];
   const lines = [
     "factory " + document.querySelector("h1 small").textContent.trim() + " | gemini tool " + (bridge || "?") + " | audio " + audioMode() + " | engines set " + tts.superEngines() + " | gpu limit MB " + tts.gpuLimitMB(),
     "machine: " + JSON.stringify(d.info || {}),
     cols.join(","),
-    ...rows.map((r) => [new Date(r.t).toLocaleTimeString("en-GB"), r.engines, r.jobs, r.chars, r.charsPerSec, r.gpuBusyPct, r.idlePct, r.waitMsPerSec, r.inflight, r.buffered, r.encBacklog, r.renews, r.heapMB, r.jobsPerEngine, r.msPerChar, r.lagMs, r.engMB, r.gpuBufMB, r.gpuBufs, r.pageTotalMB, r.audioHeldMB, r.bufCap, r.wasmMB, r.splitOn, r.hidden, r.doing, r.backoff, r.ease, r.easeOns, r.easedS, r.lenMs].map((v) => (v == null ? "" : v)).join(",")),
+    ...rows.map((r) => [new Date(r.t).toLocaleTimeString("en-GB"), r.engines, r.jobs, r.chars, r.charsPerSec, r.gpuBusyPct, r.idlePct, r.waitMsPerSec, r.inflight, r.buffered, r.encBacklog, r.renews, r.heapMB, r.jobsPerEngine, r.msPerChar, r.lagMs, r.engMB, r.gpuBufMB, r.gpuBufs, r.pageTotalMB, r.audioHeldMB, r.bufCap, r.wasmMB, r.splitOn, r.fast, r.share, r.hidden, r.doing, r.backoff, r.ease, r.easeOns, r.easedS, r.lenMs].map((v) => (v == null ? "" : v)).join(",")),
   ];
   const a = el("a", { href: URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "text/plain" })), download: "سجل الصوت " + new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", "-") + ".txt" });
   document.body.append(a); a.click(); a.remove();
   say(`نزّلت سجل الصوت (${rows.length} سطر، آخر ${Math.round(rows.length / 6)} دقيقة تقريباً). أرسله لي في المحادثة.`);
 };
-const audioModes = () => { $("game").checked = tts.gameMode(); $("superCharge").checked = tts.superMode(); $("superGame").checked = tts.lightMode(); $("lightPower").value = tts.lightPower(); };
+const audioModes = () => { $("superCharge").checked = tts.superMode(); $("superGame").checked = tts.lightMode(); $("lightPower").value = tts.lightPower(); };
 audioModes();
 // a change takes effect at once: the audio in hand stops at the sentence it is on and goes on in the new mode
-$("game").onchange = () => { tts.setGameMode($("game").checked); audioModes(); };
-$("superGame").onchange = () => { tts.setLightMode($("superGame").checked); audioModes(); };
+$("superGame").onchange = $("superCharge").onchange = () => { tts.setSuperMode($("superCharge").checked); audioModes(); };
 $("lightPower").onchange = () => { tts.setLightPower($("lightPower").value); audioModes(); };
-$("superCharge").onchange = () => { tts.setSuperMode($("superCharge").checked); audioModes(); };
 
 // --------------------------------------------------------- clean start --
 // Stops everything, empties «الأجزاء», has the Gemini tab forget its run and
@@ -1676,7 +1674,7 @@ async function fakeRun(stem) {
 // the audio stops after the sentence it's on and saves (as when he presses stop), and once no PDF is
 // being built, no Drive copy is being written, no book's state is half written and he hasn't touched
 // the page for a minute, the page reloads. It then carries on by itself the way it was (factory on or
-// off, super charge or game mode, the same engines: all of that is saved). A version that doesn't
+// off, super charge or «سوبر ألعاب» and its level: all of that is saved). A version that doesn't
 // load is tried again after 30 minutes, 3 times at most. If Chrome ever asks for the folder again
 // after such a reload, the page says so and stops updating itself (it says a new version is out).
 const MY_VER = (TEST && Q.get("myver") && !sessionStorage.getItem("bsum_t_rl") && Q.get("myver"))   // test: act as an older page until the first reload

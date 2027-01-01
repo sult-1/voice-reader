@@ -9,6 +9,11 @@
 // Every buffer is [time][channels], channels rounded up to 4. seg[i] = first token, tokens, first frame, frames.
 
 export const GAP = 2;                       // silent frames (40 a second) between sentences: 40 at 800/s, more than any layer reaches (25)
+// what the heavier steps cost on his card (RTX 2060), in hundredths of a millisecond, for one sentence of 340 frames and
+// 140 tokens: only used to cut the work into even portions (see even()); a step not named here counts as a tenth of one
+const COST = { "conv1 768>768 S0": 23, attention: 20, "conv1 768>2048 S0": 31, "conv1 2048>768 S0": 59, "conv1 768>512 S0": 22, "conv1 640>2048 S0": 26, "conv5 512>512 S0": 69, "conv1 512>2048 S0": 21, "conv1 640>2048 S1": 47, 
+  "conv3 512>512 S1": 44, "conv3 512>256 S2": 44, "conv1 512>256 S2": 16, "conv3 256>256 S2": 23, "conv3 514>1024 S1": 55, "conv1 514>1024 S1": 22, "conv3 1024>1024 S1": 107, "conv3 1090>1024 S1": 114, "conv1 1090>1024 S1": 46, "conv3 1090>512 S2": 113, "conv1 1090>512 S2": 47, "conv3 512>512 S2": 54,
+  "conv12 22>256 S120": 242, "conv7 256>256 S20": 154, "upconv 512>256 S2": 109, "conv3 256>256 S20": 73, "conv11 256>256 S20": 237, "conv1 22>128 S120": 16, "stats 128 S120": 49, "adain 128 S120": 15, "conv11 128>128 S120": 333, "upconv 256>128 S20": 161, "conv3 128>128 S120": 103, "conv7 128>128 S120": 217, "map 128 S120": 19, "conv7 128>22 S120": 193 };
 const r4 = (c) => Math.ceil(c / 4) * 4;
 
 /** The tensors of an .onnx file, by name, as views into its bytes. */
@@ -34,7 +39,7 @@ export class Kokoro {
     k.opt = { frames: 2400, tokens: 1600, segs: 48, ...opts };
     const ad = opts.adapter || (await gpu.requestAdapter({ powerPreference: "high-performance" }));
     if (!ad) throw new Error("no gpu");
-    const L = ad.limits, want = ["timestamp-query"].filter((x) => opts.profile && ad.features.has(x));
+    const L = ad.limits, want = ["timestamp-query"].filter((x) => (opts.profile || opts.pace) && ad.features.has(x));
     k.dev = await ad.requestDevice({ requiredFeatures: want, requiredLimits: { maxStorageBufferBindingSize: L.maxStorageBufferBindingSize, maxBufferSize: L.maxBufferSize, maxStorageBuffersPerShaderStage: Math.min(10, L.maxStorageBuffersPerShaderStage), maxComputeInvocationsPerWorkgroup: Math.min(1024, L.maxComputeInvocationsPerWorkgroup), maxComputeWorkgroupSizeX: Math.min(1024, L.maxComputeWorkgroupSizeX), maxComputeWorkgroupStorageSize: Math.min(32768, L.maxComputeWorkgroupStorageSize) } });
     k.inv = k.dev.limits.maxComputeInvocationsPerWorkgroup;
     k.lost = false; k.dev.lost.then((i) => { k.lost = true; k.lostWhy = i.message; });
@@ -169,15 +174,18 @@ for(var c=0u;c<${C4}u;c++){var v=(x[o+c]-m)*r;${ada ? `let e=(s-1u)*${this.gainN
     for (let d = 0; d < 2; d++) for (let i = 0; i < 1024; i++) b2[d * 1024 + i] = ba[d * 2048 + i] + ba[d * 2048 + 1024 + i];
     const pre = this.conv(x, this.convW("~" + wn), this.put(b2)), R = this.put(this.turned(this.W[rn].f())), y = out || this.tmp(x.S, 512);   // R: [dir][gate iofc][k][cell] of 4 numbers
     delete this.W["~" + wn];
-    const code = `var<workgroup> h:array<vec4<f32>,64>;var<workgroup> ph:array<f32,256>;
-@compute @workgroup_size(256) fn main(@builtin(workgroup_id) wg:vec3<u32>,@builtin(local_invocation_id) l:vec3<u32>){let si=wg.x;let d=wg.y;if(si>=u.N){return;}${this.rng(x.S)}let e=l.x;if(e<64u){h[e]=vec4(0.0);}var c=0.0;let n=sn;
+    // for games (even()) the word by word part goes in turns of 128 steps, so that it too fits in short portions: the last
+    // turn's output is where the next one goes on from, and the cells wait in a buffer of their own
+    const Q = 128, turns = this.opt.pace ? Math.ceil((x.S ? this.opt.frames : Math.min(512, this.opt.tokens)) / Q) : 1, cells = turns > 1 ? this.cells || (this.cells = this.buf(this.opt.segs * 2048)) : null;
+    const code = (r) => `var<workgroup> h:array<vec4<f32>,64>;var<workgroup> ph:array<f32,256>;
+@compute @workgroup_size(256) fn main(@builtin(workgroup_id) wg:vec3<u32>,@builtin(local_invocation_id) l:vec3<u32>){let si=wg.x;let d=wg.y;if(si>=u.N){return;}${this.rng(x.S)}let e=l.x;if(e<64u){h[e]=vec4(0.0);}var c=0.0;let n=sn;${turns > 1 ? `if(n<=${r * Q}u){return;}let at=(si*2u+d)*256u+e;` : ""}${r ? `c=cs[at];if(e<64u){let o=(sb+select(${r * Q - 1}u,n-${r * Q}u,d==1u))*512u+d*256u+e*4u;h[e]=vec4(y[o],y[o+1u],y[o+2u],y[o+3u]);}` : ""}
 let r0=d*65536u+e;let r1=r0+16384u;let r2=r1+16384u;let r3=r2+16384u;
-for(var j=0u;j<n;j++){let t=sb+select(j,n-1u-j,d==1u);workgroupBarrier();
+for(var j=${r * Q}u;j<${turns > 1 ? `min(n,${(r + 1) * Q}u)` : "n"};j++){let t=sb+select(j,n-1u-j,d==1u);workgroupBarrier();
 var a=vec4(0.0);for(var k=0u;k<64u;k+=8u){${[...Array(8).keys()].map((i) => `let q${i}=h[k+${i}u];let w${i}=R[r0+(k+${i}u)*256u];let x${i}=R[r1+(k+${i}u)*256u];let y${i}=R[r2+(k+${i}u)*256u];let z${i}=R[r3+(k+${i}u)*256u];`).join("")}${[...Array(8).keys()].map((i) => `a+=vec4(dot(w${i},q${i}),dot(x${i},q${i}),dot(y${i},q${i}),dot(z${i},q${i}));`).join("")}}
 let o=t*2048u+d*1024u+e;a+=vec4(p[o],p[o+256u],p[o+512u],p[o+768u]);let g=1.0/(1.0+exp(-a.xyz));c=g.z*c+g.x*tanh(clamp(a.w,-20.0,20.0));let hh=g.y*tanh(clamp(c,-20.0,20.0));ph[e]=hh;y[t*512u+d*256u+e]=hh;
-workgroupBarrier();if(e<64u){h[e]=vec4(ph[e*4u],ph[e*4u+1u],ph[e*4u+2u],ph[e*4u+3u]);}}}`;
+workgroupBarrier();if(e<64u){h[e]=vec4(ph[e*4u],ph[e*4u+1u],ph[e*4u+2u],ph[e*4u+3u]);}}${turns > 1 ? "cs[at]=c;" : ""}}`;
     this.zero(y);
-    this.step("lstm S" + x.S, code, [["p", "f32", pre.b], ["R", "vec4<f32>", R], ["y", "f32", y.b, "w"], ["seg", "vec4<u32>", this.cur.seg]], (n) => [n.N, 2]);
+    for (let r = 0; r < turns; r++) this.step(`lstm S${x.S} ${r}`, code(r), [["p", "f32", pre.b], ["R", "vec4<f32>", R], ["y", "f32", y.b, "w"], ["seg", "vec4<u32>", this.cur.seg], ...(cells ? [["cs", "f32", cells, "w"]] : [])], (n) => [n.N, 2]);
     this.free(pre);
     return y;
   }
@@ -385,8 +393,9 @@ var z=0.0;for(var j=0u;j<4u;j++){if(p/5u<j){break;}let f=p/5u-j;if(f>sn/5u){cont
   // ------------------------------------------------------------ running --
   /** Give the card its steps in a few portions, so the screen and other programs get their turn between them. */
   go(steps, n, o) { const r = (this.turn || Promise.resolve()).then(() => this.go0(steps, n, o)); this.turn = r.catch(() => {}); return r; }   // one half at a time: they share scratch memory
-  async go0(steps, n, { portions = 1, rest = 0, tail = null, pre = null } = {}) {
+  async go0(steps, n, { portions = 1, rest = 0, tail = null, pre = null, duty = 0, slice = 3 } = {}) {
     if (pre) pre();
+    if (duty) return this.even(steps, n, tail, duty, slice);
     const q = this.dev.queue, per = Math.ceil(steps.length / portions);
     for (let a = 0; a < steps.length; a += per) {
       const e = this.dev.createCommandEncoder(), part = steps.slice(a, a + per);
@@ -395,6 +404,38 @@ var z=0.0;for(var j=0u;j<4u;j++){if(p/5u<j){break;}let f=p/5u-j;if(f>sn/5u){cont
       if (tail && a + per >= steps.length) tail(e);
       q.submit([e.finish()]);
       if (rest) { const t = performance.now(); await q.onSubmittedWorkDone(); await new Promise((r) => setTimeout(r, (performance.now() - t) * rest)); }
+    }
+  }
+  /** A share of the card, evenly (for when a game is on): portions of about `slice` ms, each started at its own time so
+   *  that the card's work is `duty` of the whole. Hearing back from the card takes longer than a portion, so the page
+   *  goes by what a portion should take, and the card's own clock, read every 16 portions, corrects that (s.f: this step
+   *  against the rest; slow: everything, now): with a game on, a
+   *  portion takes longer and the rests grow with it. A late start is made up over the next portions, up to 20 ms, so the
+   *  share holds and no long burst ever follows a pause. Never more than three portions at the card. */
+  async even(steps, n, tail, duty, slice) {
+    const d = this.dev, q = d.queue, per = (steps[0].name === "style" ? n.T / 140 : n.F / 340) / 100, wait = this.sent || (this.sent = []);
+    const ts = this.clock === undefined ? (this.clock = d.features.has("timestamp-query") ? { set: d.createQuerySet({ type: "timestamp", count: 32 }), buf: d.createBuffer({ size: 256, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }) } : null) : this.clock;
+    const half = steps[0].name === "style" ? 0 : 1, slow = this.slow || (this.slow = [1, 1]), cost = (s) => (s.name.startsWith("lstm") ? 0.05 + 0.0225 * Math.max(0, Math.min(128, (half ? n.F : 180) - 128 * +s.name.slice(8))) : (COST[s.name] || 5) * per) * (s.f || 1);
+    let a = 0, did = [];
+    while (a < steps.length) {
+      let b = a, ms = 0; while (b < steps.length) { const c = cost(steps[b]); if (b > a && ms + c > slice) break; ms += c; b++; }
+      while (wait.length > 2) await wait.shift();
+      let now = performance.now(); if ((this.at || 0) - now >= 1) { await new Promise((r) => setTimeout(r, this.at - now)); now = performance.now(); }
+      const e = d.createCommandEncoder(), t = !!ts, k = did.length, last = b >= steps.length;
+      const p = e.beginComputePass(t ? { timestampWrites: { querySet: ts.set, beginningOfPassWriteIndex: k * 2, endOfPassWriteIndex: k * 2 + 1 } } : undefined);
+      for (let i = a; i < b; i++) { const s = steps[i], g = s.groups(n); p.setPipeline(s.p.pl); p.setBindGroup(0, s.bg); p.dispatchWorkgroups(g[0], g[1] || 1, 1); }
+      p.end(); if (t) did.push([a, b, ms]);
+      let rb = null; const mine = did; if (ts && mine.length && (last || mine.length === 16)) { rb = d.createBuffer({ size: mine.length * 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }); e.resolveQuerySet(ts.set, 0, mine.length * 2, ts.buf, 0); e.copyBufferToBuffer(ts.buf, 0, rb, 0, mine.length * 16); did = []; }
+      if (last && tail) tail(e);
+      q.submit([e.finish()]); wait.push(q.onSubmittedWorkDone());
+      if (rb) rb.mapAsync(GPUMapMode.READ).then(() => {
+        const v = new BigUint64Array(rb.getMappedRange()), took = mine.map((_, i) => Math.max(0, Number(v[i * 2 + 1] - v[i * 2])) / 1e6), w = took.reduce((x, y) => x + y, 0), was = mine.reduce((x, y) => x + y[2], 0);
+        if (this.onClock) this.onClock(v.slice()); rb.destroy(); if (!(w > 0 && w < 1e5)) return;
+        this.worked = (this.worked || 0) + w; slow[half] = Math.min(20, Math.max(0.2, slow[half] * 0.5 + 0.5 * w / was));
+        mine.forEach(([x, y, m], i) => { const r = Math.sqrt(Math.min(4, Math.max(0.25, (took[i] + 0.05) / (m * w / was + 0.05)))); for (let j = x; j < y; j++) steps[j].f = Math.min(8, Math.max(0.1, (steps[j].f || 1) * r)); });
+      }, () => {});
+      else if (!ts) this.worked = (this.worked || 0) + ms;
+      this.at = Math.max(this.at || 0, now - 20) + ms * slow[half] / duty; a = b;
     }
   }
   profPass(e, part, n) {
@@ -442,7 +483,7 @@ var z=0.0;for(var j=0u;j<4u;j++){if(p/5u<j){break;}let f=p/5u-j;if(f>sn/5u){cont
 /** Keeps the card fed: sentences go in with push(), each one's sound comes back to its own callback. Two batches are
  *  always on their way, so the card starts the next one the moment it ends one. */
 export class Stream {
-  constructor(k) { this.k = k; this.q = []; this.ready = []; this.free = [0, 1]; this.going = 0; this.reading = false; this.busyMs = 0; this.err = null; this.sec = 0; this.batches = 0; }
+  constructor(k) { k.pace = k.pace || {}; this.k = k; this.q = []; this.ready = []; this.free = [0, 1]; this.going = 0; this.reading = false; this.busyMs = 0; this.err = null; this.sec = 0; this.batches = 0; }
   push(item) { if (this.err) return item.done(null, this.err); this.q.push(item); if (!this.soon) { this.soon = true; queueMicrotask(() => { this.soon = false; this.pump(); }); } }
   fail(e) { this.err = e; for (const it of this.q.splice(0)) it.done(null, e); for (const g of this.ready.splice(0)) for (const it of g.items) it.done(null, e); }
   pump() {
@@ -453,7 +494,7 @@ export class Stream {
       const ci = this.free.shift(); this.reading = true;
       k.words(ci, b).then((d) => {
         this.reading = false; const gs = [];
-        for (let i = 0; i < b.length;) { let j = i, f = GAP; while (j < b.length) { const z = d[j].reduce((x, y) => x + y, 0) + GAP; if (f + z > O.frames) break; f += z; j++; } if (j === i) { b[i].done(null, new Error("sentence too long")); i++; continue; } gs.push({ ci, from: i, to: j, items: b.slice(i, j), f }); i = j; }
+        for (let i = 0; i < b.length;) { let j = i, f = GAP; while (j < b.length) { const z = d[j].reduce((x, y) => x + y, 0) + GAP; if (((k.pace.fill || 0) && j > i && f + z > k.pace.fill) || f + z > O.frames) break; f += z; j++; } if (j === i) { b[i].done(null, new Error("sentence too long")); i++; continue; } gs.push({ ci, from: i, to: j, items: b.slice(i, j), f }); i = j; }
         if (gs.length) gs[gs.length - 1].last = true; else this.free.push(ci);
         this.ready.push(...gs); this.pump();
       }, (e) => { this.reading = false; for (const it of b) it.done(null, e); this.fail(e); });
@@ -461,7 +502,7 @@ export class Stream {
     while (this.ready.length && this.going < 2) {
       const g = this.ready.shift(); this.going++; const t0 = performance.now();
       k.speak(g.ci, g.from, g.to, () => { if (g.last) { this.free.push(g.ci); this.pump(); } }).then((r) => {
-        this.going--; const now = performance.now(), ms = now - Math.max(t0, this.lastEnd || 0); this.lastEnd = now; const n = r.reduce((a, x) => a + x.length, 0); this.busyMs += ms; this.batches++; r.forEach((x, i) => { this.sec += x.length / 24000; g.items[i].done(x, null, ms * x.length / n); }); this.pump();
+        this.going--; const now = performance.now(); let ms = now - Math.max(t0, this.lastEnd || 0); this.lastEnd = now; if (k.worked) { ms = k.worked - (this.w0 || 0); this.w0 = k.worked; } const n = r.reduce((a, x) => a + x.length, 0); this.busyMs += ms; this.batches++; r.forEach((x, i) => { this.sec += x.length / 24000; g.items[i].done(x, null, ms * x.length / n); }); this.pump();
       }, (e) => { this.going--; for (const it of g.items) it.done(null, e); this.fail(e); });
     }
   }
