@@ -177,7 +177,7 @@ var a=vec4(0.0);for(var k=0u;k<64u;k+=8u){${[...Array(8).keys()].map((i) => `let
 let o=t*2048u+d*1024u+e;a+=vec4(p[o],p[o+256u],p[o+512u],p[o+768u]);let g=1.0/(1.0+exp(-a.xyz));c=g.z*c+g.x*tanh(clamp(a.w,-20.0,20.0));let hh=g.y*tanh(clamp(c,-20.0,20.0));ph[e]=hh;y[t*512u+d*256u+e]=hh;
 workgroupBarrier();if(e<64u){h[e]=vec4(ph[e*4u],ph[e*4u+1u],ph[e*4u+2u],ph[e*4u+3u]);}}}`;
     this.zero(y);
-    this.step("lstm", code, [["p", "f32", pre.b], ["R", "vec4<f32>", R], ["y", "f32", y.b, "w"], ["seg", "vec4<u32>", this.cur.seg]], (n) => [n.N, 2]);
+    this.step("lstm S" + x.S, code, [["p", "f32", pre.b], ["R", "vec4<f32>", R], ["y", "f32", y.b, "w"], ["seg", "vec4<u32>", this.cur.seg]], (n) => [n.N, 2]);
     this.free(pre);
     return y;
   }
