@@ -35,7 +35,8 @@ export class Kokoro {
     const ad = opts.adapter || (await gpu.requestAdapter({ powerPreference: "high-performance" }));
     if (!ad) throw new Error("no gpu");
     const L = ad.limits, want = ["timestamp-query"].filter((x) => opts.profile && ad.features.has(x));
-    k.dev = await ad.requestDevice({ requiredFeatures: want, requiredLimits: { maxStorageBufferBindingSize: L.maxStorageBufferBindingSize, maxBufferSize: L.maxBufferSize, maxStorageBuffersPerShaderStage: Math.min(10, L.maxStorageBuffersPerShaderStage) } });
+    k.dev = await ad.requestDevice({ requiredFeatures: want, requiredLimits: { maxStorageBufferBindingSize: L.maxStorageBufferBindingSize, maxBufferSize: L.maxBufferSize, maxStorageBuffersPerShaderStage: Math.min(10, L.maxStorageBuffersPerShaderStage), maxComputeInvocationsPerWorkgroup: Math.min(1024, L.maxComputeInvocationsPerWorkgroup), maxComputeWorkgroupSizeX: Math.min(1024, L.maxComputeWorkgroupSizeX), maxComputeWorkgroupStorageSize: Math.min(32768, L.maxComputeWorkgroupStorageSize) } });
+    k.inv = k.dev.limits.maxComputeInvocationsPerWorkgroup;
     k.lost = false; k.dev.lost.then((i) => { k.lost = true; k.lostWhy = i.message; });
     k.errs = []; k.dev.onuncapturederror = (e) => { k.errs.push(e.error.message); if (k.errs.length < 4) console.error("gpu:", e.error.message); };
     k.put = (a) => k.put0(a); k.W = W; k.pipes = new Map(); k.pend = []; k.bytes = 0; k.pool = new Map();
@@ -88,35 +89,37 @@ export class Kokoro {
   /** y = conv(x) [+ res] [* scale]; works for linear layers too (K = 1) */
   conv(x, w, bias, { D = 1, res = null, scale = 1, stride = 1, pad = null, out = null } = {}) {
     const { O, I, K } = w, S = x.S, P = pad == null ? ((K - 1) / 2) * D : pad, S2 = S / stride, y = out || this.tmp(S2, O), I4 = r4(I) / 4, O4 = r4(O) / 4;
-    const TB = stride > 1 ? 1 : 8, OB = Math.min(4, O4);
-    let s = this.tl(S2) + `const I4=${I4}u;const O4=${O4}u;\n@compute @workgroup_size(8,${Math.min(8, Math.ceil(O4 / OB))},1) fn main(@builtin(global_invocation_id) g:vec3<u32>){let t0=g.x*${TB}u;let L=LL();let o0=g.y*${OB}u;if(t0>=L||o0>=O4){return;}\n`;
+    // 16 frames (D apart) by 8 channels at once, a window of input rows sliding along the kernel: on his card (RTX 2060)
+    // 1.3 → 2.0 thousand billion sums a second against reading every row again for every step of the kernel
+    const TB = stride > 1 ? 1 : 16, OB = Math.min(2, O4), wy = Math.min(8, Math.ceil(O4 / OB)), DD = stride > 1 ? 1 : D;
+    let s = this.tl(S2) + `const I4=${I4}u;const O4=${O4}u;\n@compute @workgroup_size(8,${wy},1) fn main(@builtin(global_invocation_id) g:vec3<u32>){let t0=(g.x/${DD}u)*${DD * TB}u+g.x%${DD}u;let L=LL();let o0=g.y*${OB}u;if(t0>=L||o0>=O4){return;}\n`;
     for (let t = 0; t < TB; t++) for (let b = 0; b < OB; b++) s += `var a${t}_${b}=bi[min(o0+${b}u,O4-1u)];`;
-    s += `\nfor(var k=0u;k<${K}u;k++){`;
-    for (let t = 0; t < TB; t++) s += `let j${t}=i32((t0+${t}u)*${stride}u+k*${D}u)-${P};let i${t}=u32(max(j${t},0))*I4;`;
-    for (let b = 0; b < OB; b++) s += `let q${b}=((o0+${b}u)*${K}u+k)*I4;`;
-    s += `\nfor(var c=0u;c<I4;c++){`;
-    for (let t = 0; t < TB; t++) s += `let v${t}=x[i${t}+c];`;
-    for (let b = 0; b < OB; b++) { s += `let p${b}=(q${b}+c)*4u;`; for (let r = 0; r < 4; r++) s += `let m${b}_${r}=w[p${b}+${r}u];`; for (let t = 0; t < TB; t++) for (let r = 0; r < 4; r++) s += `a${t}_${b}=fma(vec4(v${t}[${r}]),m${b}_${r},a${t}_${b});`; }
-    s += `}}\n`;
-    for (let t = 0; t < TB; t++) { s += `{let t=t0+${t}u;if(t<L){let f=select(0.0,1.0,sg(t)!=0u);`; for (let b = 0; b < OB; b++) s += `if(o0+${b}u<O4){let i=t*O4+o0+${b}u;y[i]=(a${t}_${b}${res ? "+rs[i]" : ""})*(f*${scale});}`; s += `}}`; }
+    for (let b = 0; b < OB; b++) s += `let q${b}=(o0+${b}u)*${K * I4 * 4}u;`;
+    s += `let base=i32(t0*${stride}u)-${P};\nfor(var c=0u;c<I4;c++){let p=u32(base)*I4+c;`;
+    const sums = (rows) => { let z = ""; for (let b = 0; b < OB; b++) { for (let r = 0; r < 4; r++) z += `let m${b}_${r}=w[q${b}+z+${r}u];`; for (let t = 0; t < TB; t++) for (let r = 0; r < 4; r++) z += `a${t}_${b}=fma(vec4(r${t}[${r}]),m${b}_${r},a${t}_${b});`; } return z; };
+    for (let i = 0; i < TB; i++) s += `var r${i}=x[p+${i * D}u*I4];`;
+    if (K === 1) s += `let z=c*4u;${sums()}`;
+    else { s += `for(var k=0u;k<${K}u;k++){let z=(k*I4+c)*4u;${sums()}`; for (let i = 0; i < TB - 1; i++) s += `r${i}=r${i + 1};`; s += `r${TB - 1}=x[p+(k+${TB}u)*${D}u*I4];}`; }
+    s += `}\n`;
+    for (let t = 0; t < TB; t++) { s += `{let t=t0+${t * DD}u;if(t<L){let f=sg(t)!=0u;`; for (let b = 0; b < OB; b++) s += `if(o0+${b}u<O4){let i=t*O4+o0+${b}u;y[i]=select(vec4(0.0),(a${t}_${b}${res ? "+rs[i]" : ""})*${scale},f);}`; s += `}}`; }
     s += `}`;
-    const len = this.len(S2), gy = Math.ceil(Math.ceil(O4 / OB) / Math.min(8, Math.ceil(O4 / OB)));
-    this.step(`conv${K} ${I}>${O} S${S}`, s, [["x", "vec4<f32>", x.b], ["w", "vec4<f32>", w.b], ["bi", "vec4<f32>", bias], ["y", "vec4<f32>", y.b, "w"], this.so(S2), ...(res ? [["rs", "vec4<f32>", res.b]] : [])], (n) => [Math.ceil(len(n) / (TB * 8)), gy]);
+    const len = this.len(S2), gy = Math.ceil(Math.ceil(O4 / OB) / wy);
+    this.step(`conv${K} ${I}>${O} S${S}`, s, [["x", "vec4<f32>", x.b], ["w", "vec4<f32>", w.b], ["bi", "vec4<f32>", bias], ["y", "vec4<f32>", y.b, "w"], this.so(S2), ...(res ? [["rs", "vec4<f32>", res.b]] : [])], (n) => [Math.ceil(Math.ceil(len(n) / (DD * TB)) * DD / 8), gy]);
     return y;
   }
   lin(x, name, bias, o) { return this.conv(x, this.convW(name, true), this.vec(bias), o); }
 
   /** mean and variance of every channel over each sentence */
-  stats(x) {
-    const C4 = r4(x.C) / 4, WX = Math.min(32, C4), st = this.statBuf(C4);
-    const code = `var<workgroup> m:array<vec4<f32>,${WX * 8}>;var<workgroup> q:array<vec4<f32>,${WX * 8}>;
-@compute @workgroup_size(${WX},8,1) fn main(@builtin(workgroup_id) wg:vec3<u32>,@builtin(local_invocation_id) l:vec3<u32>){let si=wg.x;if(si>=u.N){return;}let c=wg.y*${WX}u+l.x;${this.rng(x.S)}
-let base=x[sb*${C4}u+min(c,${C4 - 1}u)];let n8=(sn+7u)/8u;var a=vec4(0.0);var b=vec4(0.0);if(c<${C4}u){for(var t=l.y*n8;t<min(sn,(l.y+1u)*n8);t++){let v=x[(sb+t)*${C4}u+c]-base;a+=v;b+=v*v;}}
-m[l.y*${WX}u+l.x]=a;q[l.y*${WX}u+l.x]=b;workgroupBarrier();if(l.y==0u&&c<${C4}u){var A=vec4(0.0);var B=vec4(0.0);for(var i=0u;i<8u;i++){A+=m[i*${WX}u+l.x];B+=q[i*${WX}u+l.x];}A=A/f32(sn);y[(si*${C4}u+c)*2u]=A+base;y[(si*${C4}u+c)*2u+1u]=max(B/f32(sn)-A*A,vec4(0.0));}}`;
+  stats(x, own = false) {
+    const C4 = r4(x.C) / 4, WX = Math.min(32, C4), R = Math.min(32, this.inv >> 5), st = this.statBuf(C4 + (own ? 'x' : ''), C4);
+    const code = `var<workgroup> m:array<vec4<f32>,${WX * R}>;var<workgroup> q:array<vec4<f32>,${WX * R}>;
+@compute @workgroup_size(${WX},${R},1) fn main(@builtin(workgroup_id) wg:vec3<u32>,@builtin(local_invocation_id) l:vec3<u32>){let si=wg.x;if(si>=u.N){return;}let c=wg.y*${WX}u+l.x;${this.rng(x.S)}
+let base=x[sb*${C4}u+min(c,${C4 - 1}u)];let n8=(sn+${R - 1}u)/${R}u;var a=vec4(0.0);var b=vec4(0.0);if(c<${C4}u){for(var t=l.y*n8;t<min(sn,(l.y+1u)*n8);t++){let v=x[(sb+t)*${C4}u+c]-base;a+=v;b+=v*v;}}
+m[l.y*${WX}u+l.x]=a;q[l.y*${WX}u+l.x]=b;workgroupBarrier();if(l.y==0u&&c<${C4}u){var A=vec4(0.0);var B=vec4(0.0);for(var i=0u;i<${R}u;i++){A+=m[i*${WX}u+l.x];B+=q[i*${WX}u+l.x];}A=A/f32(sn);y[(si*${C4}u+c)*2u]=A+base;y[(si*${C4}u+c)*2u+1u]=max(B/f32(sn)-A*A,vec4(0.0));}}`;
     this.step(`stats ${x.C} S${x.S}`, code, [["x", "vec4<f32>", x.b], ["y", "vec4<f32>", st, "w"], ["seg", "vec4<u32>", this.cur.seg]], (n) => [n.N, Math.ceil(C4 / WX)]);
     return st;
   }
-  statBuf(C4) { const k = "st" + C4; return this[k] || (this[k] = this.buf(this.opt.segs * C4 * 32)); }
+  statBuf(n, C4) { const k = "st" + n; return this[k] || (this[k] = this.buf(this.opt.segs * C4 * 32)); }
   /** the style layer of that name: where its gains sit in the style table */
   gain(name) { const g = this.gains[name]; if (g === undefined) throw new Error("no style " + name); return g; }
   /** AdaIN by the style, then an activation: "snake" (x + sin²(ax)/a) or a leaky ramp */
@@ -168,7 +171,7 @@ for(var c=0u;c<${C4}u;c++){var v=(x[o+c]-m)*r;${ada ? `let e=(s-1u)*${this.gainN
 @compute @workgroup_size(256) fn main(@builtin(workgroup_id) wg:vec3<u32>,@builtin(local_invocation_id) l:vec3<u32>){let si=wg.x;let d=wg.y;if(si>=u.N){return;}${this.rng(x.S)}let e=l.x;if(e<64u){h[e]=vec4(0.0);}var c=0.0;let n=sn;
 let r0=(d*1024u+e)*64u;let r1=r0+256u*64u;let r2=r1+256u*64u;let r3=r2+256u*64u;
 for(var j=0u;j<n;j++){let t=sb+select(j,n-1u-j,d==1u);workgroupBarrier();
-var a=vec4(0.0);for(var k=0u;k<64u;k++){let q=h[k];a+=vec4(dot(R[r0+k],q),dot(R[r1+k],q),dot(R[r2+k],q),dot(R[r3+k],q));}
+var a=vec4(0.0);for(var k=0u;k<64u;k+=8u){${[...Array(8).keys()].map((i) => `let q${i}=h[k+${i}u];let w${i}=R[r0+k+${i}u];let x${i}=R[r1+k+${i}u];let y${i}=R[r2+k+${i}u];let z${i}=R[r3+k+${i}u];`).join("")}${[...Array(8).keys()].map((i) => `a+=vec4(dot(w${i},q${i}),dot(x${i},q${i}),dot(y${i},q${i}),dot(z${i},q${i}));`).join("")}}
 let o=t*2048u+d*1024u+e;a+=vec4(p[o],p[o+256u],p[o+512u],p[o+768u]);let g=1.0/(1.0+exp(-a.xyz));c=g.z*c+g.x*tanh(clamp(a.w,-20.0,20.0));let hh=g.y*tanh(clamp(c,-20.0,20.0));ph[e]=hh;y[t*512u+d*256u+e]=hh;
 workgroupBarrier();if(e<64u){h[e]=vec4(ph[e*4u],ph[e*4u+1u],ph[e*4u+2u],ph[e*4u+3u]);}}}`;
     this.zero(y);
@@ -190,7 +193,8 @@ workgroupBarrier();if(e<64u){h[e]=vec4(ph[e*4u],ph[e*4u+1u],ph[e*4u+2u],ph[e*4u+
     const O = this.opt, st = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
     // two sets of everything a batch keeps between its two halves, so one batch's words are read while another speaks
     this.ctx = [0, 1].map(() => ({ ub: this.buf(16, st), ub2: this.buf(16, st), seg: this.buf(O.segs * 16), sot: this.buf((O.tokens + 8) * 4), sof: this.buf((O.frames + 8) * 4), tok: this.buf((O.tokens + 8) * 8), al: this.buf((O.frames + 8) * 4), style: this.buf(O.segs * 1024), gainB: this.buf(O.segs * at * 4), steps: [], s1: null, s2: null,
-      dur: this.buf((O.tokens + 8) * 4), durR: this.buf((O.tokens + 8) * 4, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST), outR: this.buf((O.frames + 8) * 2400, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST) }));
+      dur: this.buf((O.tokens + 8) * 4), durR: this.buf((O.tokens + 8) * 4, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST) }));
+    this.outs = [0, 1, 2].map(() => this.buf((O.frames + 8) * 2400, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST));
     const w1 = {}, cw = this.convW.bind(this), vc = this.vec.bind(this);   // weights go to the card once, both sets use them
     this.convW = (n, l) => w1[n] || (w1[n] = cw(n, l)); this.vec = (n, c) => (n ? w1["b:" + n] || (w1["b:" + n] = vc(n, c)) : vc(n, c));
     const put = this.put, puts = [];
@@ -214,8 +218,8 @@ workgroupBarrier();if(e<64u){h[e]=vec4(ph[e*4u],ph[e*4u+1u],ph[e*4u+2u],ph[e*4u+
     for (let i = 0; i < 12; i++) {
       const q = this.lin(h, "onnx::MatMul_6548", al + "attention.query.bias"), k = this.lin(h, "onnx::MatMul_6551", al + "attention.key.bias"), v = this.lin(h, "onnx::MatMul_6554", al + "attention.value.bias"), a = this.tmp(0, 768);
       this.step("attention", this.tl(0) + `var<private> sc:array<f32,512>;@compute @workgroup_size(12,8) fn main(@builtin(global_invocation_id) g:vec3<u32>){let t=g.y;if(t>=u.T){return;}let s=sg(t);let o=t*192u+g.x*16u;if(s==0u){for(var c=0u;c<16u;c++){y[o+c]=vec4(0.0);}return;}
-let sb=seg[s-1u].x;let sn=min(seg[s-1u].y,512u);var z:array<vec4<f32>,16>;for(var c=0u;c<16u;c++){z[c]=q[o+c]*0.125;}var mx=-1e30;for(var j=0u;j<sn;j++){let b=(sb+j)*192u+g.x*16u;var d=0.0;for(var c=0u;c<16u;c++){d+=dot(z[c],k[b+c]);}sc[j]=d;mx=max(mx,d);}
-var sm=0.0;for(var c=0u;c<16u;c++){z[c]=vec4(0.0);}for(var j=0u;j<sn;j++){let p=exp(sc[j]-mx);sm+=p;let b=(sb+j)*192u+g.x*16u;for(var c=0u;c<16u;c++){z[c]+=p*v[b+c];}}for(var c=0u;c<16u;c++){y[o+c]=z[c]/sm;}}`, [["q", "vec4<f32>", q.b], ["k", "vec4<f32>", k.b], ["v", "vec4<f32>", v.b], ["y", "vec4<f32>", a.b, "w"], ["seg", "vec4<u32>", c.seg], this.so(0)], (n) => [1, Math.ceil(n.T / 8)]);
+let sb=seg[s-1u].x;let sn=min(seg[s-1u].y,512u);var z0=q[o+0u]*0.125;var z1=q[o+1u]*0.125;var z2=q[o+2u]*0.125;var z3=q[o+3u]*0.125;var z4=q[o+4u]*0.125;var z5=q[o+5u]*0.125;var z6=q[o+6u]*0.125;var z7=q[o+7u]*0.125;var z8=q[o+8u]*0.125;var z9=q[o+9u]*0.125;var z10=q[o+10u]*0.125;var z11=q[o+11u]*0.125;var z12=q[o+12u]*0.125;var z13=q[o+13u]*0.125;var z14=q[o+14u]*0.125;var z15=q[o+15u]*0.125;var mx=-1e30;for(var j=0u;j<sn;j++){let b=(sb+j)*192u+g.x*16u;let k0=k[b+0u];let k1=k[b+1u];let k2=k[b+2u];let k3=k[b+3u];let k4=k[b+4u];let k5=k[b+5u];let k6=k[b+6u];let k7=k[b+7u];let k8=k[b+8u];let k9=k[b+9u];let k10=k[b+10u];let k11=k[b+11u];let k12=k[b+12u];let k13=k[b+13u];let k14=k[b+14u];let k15=k[b+15u];let d=dot(z0,k0)+dot(z1,k1)+dot(z2,k2)+dot(z3,k3)+dot(z4,k4)+dot(z5,k5)+dot(z6,k6)+dot(z7,k7)+dot(z8,k8)+dot(z9,k9)+dot(z10,k10)+dot(z11,k11)+dot(z12,k12)+dot(z13,k13)+dot(z14,k14)+dot(z15,k15);sc[j]=d;mx=max(mx,d);}
+var sm=0.0;z0=vec4(0.0);z1=vec4(0.0);z2=vec4(0.0);z3=vec4(0.0);z4=vec4(0.0);z5=vec4(0.0);z6=vec4(0.0);z7=vec4(0.0);z8=vec4(0.0);z9=vec4(0.0);z10=vec4(0.0);z11=vec4(0.0);z12=vec4(0.0);z13=vec4(0.0);z14=vec4(0.0);z15=vec4(0.0);for(var j=0u;j<sn;j++){let p=exp(sc[j]-mx);sm+=p;let b=(sb+j)*192u+g.x*16u;let k0=v[b+0u];let k1=v[b+1u];let k2=v[b+2u];let k3=v[b+3u];let k4=v[b+4u];let k5=v[b+5u];let k6=v[b+6u];let k7=v[b+7u];let k8=v[b+8u];let k9=v[b+9u];let k10=v[b+10u];let k11=v[b+11u];let k12=v[b+12u];let k13=v[b+13u];let k14=v[b+14u];let k15=v[b+15u];z0+=p*k0;z1+=p*k1;z2+=p*k2;z3+=p*k3;z4+=p*k4;z5+=p*k5;z6+=p*k6;z7+=p*k7;z8+=p*k8;z9+=p*k9;z10+=p*k10;z11+=p*k11;z12+=p*k12;z13+=p*k13;z14+=p*k14;z15+=p*k15;}y[o+0u]=z0/sm;y[o+1u]=z1/sm;y[o+2u]=z2/sm;y[o+3u]=z3/sm;y[o+4u]=z4/sm;y[o+5u]=z5/sm;y[o+6u]=z6/sm;y[o+7u]=z7/sm;y[o+8u]=z8/sm;y[o+9u]=z9/sm;y[o+10u]=z10/sm;y[o+11u]=z11/sm;y[o+12u]=z12/sm;y[o+13u]=z13/sm;y[o+14u]=z14/sm;y[o+15u]=z15/sm;}`, [["q", "vec4<f32>", q.b], ["k", "vec4<f32>", k.b], ["v", "vec4<f32>", v.b], ["y", "vec4<f32>", a.b, "w"], ["seg", "vec4<u32>", c.seg], this.so(0)], (n) => [1, Math.ceil(n.T / 8)]);
       this.free(q, k, v);
       const d = this.lin(a, "onnx::MatMul_6558", al + "attention.dense.bias", { res: h }); this.free(a, h);
       const n1 = this.layerNorm(d, al + "attention.LayerNorm.weight", al + "attention.LayerNorm.bias", 1e-12); this.free(d);
@@ -268,11 +272,11 @@ var sm=0.0;for(var c=0u;c<16u;c++){z[c]=vec4(0.0);}for(var j=0u;j<sn;j++){let p=
     return b;
   }
   zeros(n) { const k = "z" + r4(n); return this[k] || (this[k] = this.buf(r4(n) * 4)); }
-  resblock(x, wp, bp, K) {
+  resblock(x, wp, bp, st0) {
     let cur = x;
     [1, 3, 5].forEach((D, i) => {
       const w = (j) => this.convW(`${wp}/Mul_${2 + i * 6 + j * 3}_output_0`);
-      let a = this.adain(cur, `${bp}.adain1.${i}`, { alpha: this.vec(`${bp}.alpha1.${i}`) });
+      let a = this.adain(cur, `${bp}.adain1.${i}`, { alpha: this.vec(`${bp}.alpha1.${i}`), st: i ? null : st0 });
       let b = this.conv(a, w(0), this.vec(`${bp}.convs1.${i}.bias`), { D }); this.free(a);
       a = this.adain(b, `${bp}.adain2.${i}`, { alpha: this.vec(`${bp}.alpha2.${i}`) }); this.free(b);
       b = this.conv(a, w(1), this.vec(`${bp}.convs2.${i}.bias`), { res: cur }); this.free(a); if (cur !== x) this.free(cur);
@@ -284,13 +288,25 @@ var sm=0.0;for(var c=0u;c<16u;c++){z[c]=vec4(0.0);}for(var j=0u;j<sn;j++){let p=
   upconv(x, wn, bn, s, { res = null, shift = 0 } = {}) {
     const a = this.W[wn].f(), [I, Ou, K] = this.W[wn].dims, P = s / 2, O4 = r4(Ou) / 4, I4 = r4(I) / 4, r = new Float32Array(K * O4 * I * 4);
     for (let i = 0; i < I; i++) for (let o = 0; o < Ou; o++) for (let k = 0; k < K; k++) r[((k * O4 + (o >> 2)) * I + i) * 4 + (o & 3)] = a[(i * Ou + o) * K + k];
-    const S2 = x.S * s, y = this.tmp(S2, Ou), w = this.put(r), len = this.len(S2);
-    // old frames are leaky-ramped (0.1) as they are read. shift = 1: the last stage has one frame more, a mirror of frame 1 in front
-    const code = this.tl(S2) + `@compute @workgroup_size(${O4},4) fn main(@builtin(global_invocation_id) g:vec3<u32>){let c=g.x;if(c>=${O4}u){return;}for(var jj=0u;jj<4u;jj++){let t=g.y*4u+jj;if(t>=LL()){return;}let i=t*${O4}u+c;let sn=sg(t);if(sn==0u){y[i]=vec4(0.0);continue;}
-${shift ? `let s0=seg[sn-1u].z*${S2}u;let tt=select(t-1u,t+1u,t==s0);` : "let tt=t;"}var a=bi[c];let z=tt+${P}u;let f=z/${s}u;let k=z%${s}u;
-for(var j=0u;j<${I4}u;j++){var v=x[f*${I4}u+j];v=select(v*0.1,v,v>=vec4(0.0));let q=(k*${O4}u+c)*${I}u+j*4u;a+=w[q]*v.x+w[q+1u]*v.y+w[q+2u]*v.z+w[q+3u]*v.w;}
-if(f>0u){for(var j=0u;j<${I4}u;j++){var v=x[(f-1u)*${I4}u+j];v=select(v*0.1,v,v>=vec4(0.0));let q=((k+${s}u)*${O4}u+c)*${I}u+j*4u;a+=w[q]*v.x+w[q+1u]*v.y+w[q+2u]*v.z+w[q+3u]*v.w;}}y[i]=a${res ? "+rs[i]" : ""};}}`;
-    this.step(`upconv ${I}>${Ou} S${x.S}`, code, [["x", "vec4<f32>", x.b], ["w", "vec4<f32>", w], ["bi", "vec4<f32>", this.vec(bn)], ["y", "vec4<f32>", y.b, "w"], this.so(S2), ...(shift ? [["seg", "vec4<u32>", this.cur.seg]] : []), ...(res ? [["rs", "vec4<f32>", res.b]] : [])], (n) => [1, Math.ceil(len(n) / 16)]);
+    const S2 = x.S * s, y = this.tmp(S2, Ou), w = this.put(r);
+    // seen from the old frames: each makes s new ones together with the one before it, so this is a conv of 2 steps with
+    // s × as many channels, and 16 old frames share every weight read. Old frames are leaky-ramped (0.1) as they are
+    // read. shift = 1: the last stage has one frame more, a mirror of its second frame in front
+    const TB = 16, OB = 2, KC = s * O4, wy = 8;
+    let c = `fn sg(t:u32)->u32{let s=so[t/${S2}u];${shift ? `if(s==0u&&t>0u&&t%${S2}u==0u){return so[t/${S2}u-1u];}` : ""}return s;}
+fn put(tt:u32,c:u32,v:vec4<f32>){${shift ? `let n=tt+1u;let me=so[tt/${S2}u];if(me!=0u){y[n*${O4}u+c]=v${res ? `+rs[n*${O4}u+c]` : ""};if(tt==seg[me-1u].z*${S2}u+1u){y[(tt-1u)*${O4}u+c]=v${res ? `+rs[(tt-1u)*${O4}u+c]` : ""};}}else if(sg(n)==0u){y[n*${O4}u+c]=vec4(0.0);}` : `if(sg(tt)!=0u){y[tt*${O4}u+c]=v${res ? `+rs[tt*${O4}u+c]` : ""};}else{y[tt*${O4}u+c]=vec4(0.0);}`}}
+fn lr(v:vec4<f32>)->vec4<f32>{return select(v*0.1,v,v>=vec4(0.0));}
+@compute @workgroup_size(8,${wy},1) fn main(@builtin(global_invocation_id) g:vec3<u32>){let f0=g.x*${TB}u;let L=u.F*${x.S}u;let o0=g.y*${OB}u;if(f0>=L||o0>=${KC}u){return;}let k=o0/${O4}u;let c=o0%${O4}u;
+`;
+    for (let t = 0; t < TB; t++) for (let b = 0; b < OB; b++) c += `var a${t}_${b}=bi[c+${b}u];`;
+    for (let b = 0; b < OB; b++) c += `let q${b}=(o0+${b}u)*${I}u;let e${b}=(o0+${KC + b}u)*${I}u;`;
+    c += `for(var j=0u;j<${I4}u;j++){let p=f0*${I4}u+j;var rm=vec4(0.0);if(f0>0u){rm=lr(x[p-${I4}u]);}`;
+    for (let t = 0; t < TB; t++) c += `let r${t}=lr(x[p+${t * I4}u]);`;
+    for (const [q, row] of [["q", (t) => `r${t}`], ["e", (t) => (t ? `r${t - 1}` : "rm")]]) { c += "{"; for (let b = 0; b < OB; b++) { for (let r = 0; r < 4; r++) c += `let m${b}_${r}=w[${q}${b}+j*4u+${r}u];`; for (let t = 0; t < TB; t++) for (let r = 0; r < 4; r++) c += `a${t}_${b}=fma(vec4(${row(t)}[${r}]),m${b}_${r},a${t}_${b});`; } c += "}"; }
+    c += "}\n";
+    for (let t = 0; t < TB; t++) { c += `if(f0+${t}u<L){let n=(f0+${t}u)*${s}u+k;if(n>=${P}u){`; for (let b = 0; b < OB; b++) c += `put(n-${P}u,c+${b}u,a${t}_${b});`; c += "}}"; }
+    c += "}";
+    this.step(`upconv ${I}>${Ou} S${x.S}`, c, [["x", "vec4<f32>", x.b], ["w", "vec4<f32>", w], ["bi", "vec4<f32>", this.vec(bn)], ["y", "vec4<f32>", y.b, "w"], ["so", "u32", this.cur.sof], ...(shift ? [["seg", "vec4<u32>", this.cur.seg]] : []), ...(res ? [["rs", "vec4<f32>", res.b]] : [])], (n) => [Math.ceil(n.F * x.S / TB / 8), Math.ceil(KC / OB / wy)]);
     return y;
   }
   part2(c) {
@@ -340,11 +356,11 @@ var r:array<f32,24>;for(var k=0u;k<11u;k++){r[k]=sqrt(re[k]*re[k]+im[k]*im[k]);r
     this.free(har);
     // the voice itself
     let src = this.conv(sp, this.convW(gi + "noise_convs.0.weight"), this.vec(gi + "noise_convs.0.bias"), { stride: 6, pad: 3 });
-    let nr = this.resblock(src, G + "noise_res.0", gi + "noise_res.0", 7); this.free(src);
+    let nr = this.resblock(src, G + "noise_res.0", gi + "noise_res.0"); this.free(src);
     b = this.upconv(x, G + "Mul_output_0", gi + "ups.0.bias", 10, { res: nr }); this.free(x, nr); x = b;
     x = this.three(x, [0, 1, 2], G, gi);
     src = this.conv(sp, this.convW(gi + "noise_convs.1.weight"), this.vec(gi + "noise_convs.1.bias")); this.free(sp);
-    nr = this.resblock(src, G + "noise_res.1", gi + "noise_res.1", 11); this.free(src);
+    nr = this.resblock(src, G + "noise_res.1", gi + "noise_res.1"); this.free(src);
     b = this.upconv(x, G + "Mul_1_output_0", gi + "ups.1.bias", 6, { res: nr, shift: 1 }); this.free(x, nr); x = b;
     x = this.three(x, [3, 4, 5], G, gi);
     const lr = this.map(x, this.lrelu(0.01)); this.free(x);
@@ -357,7 +373,7 @@ var z=0.0;for(var j=0u;j<4u;j++){if(p/5u<j){break;}let f=p/5u-j;if(f>sn/5u){cont
     c.s2 = c.steps; c.ub = ub1;
   }
   three(x, ids, G, gi) {
-    const r = ids.map((i) => this.resblock(x, `${G}resblocks.${i}`, `${gi}resblocks.${i}`)); this.free(x);
+    const st = this.stats(x, true), r = ids.map((i) => this.resblock(x, `${G}resblocks.${i}`, `${gi}resblocks.${i}`, st)); this.free(x);   // the three start from the same sound, so its mean is taken once
     const a = this.map(r[0], "v+b[i]", { b: r[1] }); this.free(r[0], r[1]);
     const b = this.map(a, "(v+b[i])*0.33333333333", { b: r[2] }); this.free(a, r[2]);
     return b;
@@ -365,7 +381,9 @@ var z=0.0;for(var j=0u;j<4u;j++){if(p/5u<j){break;}let f=p/5u-j;if(f>sn/5u){cont
 
   // ------------------------------------------------------------ running --
   /** Give the card its steps in a few portions, so the screen and other programs get their turn between them. */
-  async go(steps, n, { portions = 1, rest = 0, tail = null } = {}) {
+  go(steps, n, o) { const r = (this.turn || Promise.resolve()).then(() => this.go0(steps, n, o)); this.turn = r.catch(() => {}); return r; }   // one half at a time: they share scratch memory
+  async go0(steps, n, { portions = 1, rest = 0, tail = null, pre = null } = {}) {
+    if (pre) pre();
     const q = this.dev.queue, per = Math.ceil(steps.length / portions);
     for (let a = 0; a < steps.length; a += per) {
       const e = this.dev.createCommandEncoder(), part = steps.slice(a, a + per);
@@ -392,9 +410,8 @@ var z=0.0;for(var j=0u;j<4u;j++){if(p/5u<j){break;}let f=p/5u-j;if(f>sn/5u){cont
     let t = GAP;
     items.forEach((it, i) => { seg[i * 4] = t; seg[i * 4 + 1] = it.ids.length; it.ids.forEach((v, j) => { tok[(t + j) * 2] = v; tok[(t + j) * 2 + 1] = j; sot[t + j] = i + 1; }); sty.set(it.style, i * 256); t += it.ids.length + GAP; });
     if (t > O.tokens || items.length > O.segs) throw new Error("batch too big");
-    q.writeBuffer(c.tok, 0, tok); q.writeBuffer(c.sot, 0, sot); q.writeBuffer(c.seg, 0, seg); q.writeBuffer(c.style, 0, sty); q.writeBuffer(c.ub, 0, new Uint32Array([t, 0, items.length, 0]));
-    const n = { T: t, F: 0, N: items.length };
-    await this.go(c.s1, n, { ...this.pace, portions: 1, tail: (e) => e.copyBufferToBuffer(c.dur, 0, c.durR, 0, t * 4) });
+    const n = { T: t, F: 0, N: items.length }, pre = () => { q.writeBuffer(c.tok, 0, tok); q.writeBuffer(c.sot, 0, sot); q.writeBuffer(c.seg, 0, seg); q.writeBuffer(c.style, 0, sty); q.writeBuffer(c.ub, 0, new Uint32Array([t, 0, items.length, 0])); };
+    await this.go(c.s1, n, { ...this.pace, portions: 1, pre, tail: (e) => e.copyBufferToBuffer(c.dur, 0, c.durR, 0, t * 4) });
     await c.durR.mapAsync(GPUMapMode.READ, 0, t * 4); const d = new Float32Array(c.durR.getMappedRange(0, t * 4).slice(0)); c.durR.unmap();
     const rnd = (x) => { const f = Math.floor(x), r = x - f; return Math.max(1, r > 0.5 || (r === 0.5 && f % 2) ? f + 1 : f); };
     c.seg0 = seg; c.N = items.length; c.T = t;
@@ -403,17 +420,46 @@ var z=0.0;for(var j=0u;j<4u;j++){if(p/5u<j){break;}let f=p/5u-j;if(f>sn/5u){cont
     return c.durs;
   }
   /** Second half: the sound of every item, as Float32Arrays at 24 kHz. Frames must fit opts.frames (see fits). */
-  async speak(ci, from = 0, to = this.ctx[ci].N) {
+  async speak(ci, from = 0, to = this.ctx[ci].N, onSent = null) {
     const c = this.ctx[ci], O = this.opt, q = this.dev.queue, al = new Uint32Array(O.frames + 8), sof = new Uint32Array(O.frames + 8), seg = new Uint32Array(O.segs * 4);
     let f = GAP; const out = [], N = to - from;
     seg.set(c.seg0);
     for (let i = from; i < to; i++) { const st = f; c.durs[i].forEach((d, j) => { for (let k = 0; k < d; k++) { al[f] = c.seg0[i * 4] + j; sof[f] = i + 1; f++; } }); seg[i * 4 + 2] = st; seg[i * 4 + 3] = f - st; out.push([st * 600, (f - st) * 600]); f += GAP; }
     for (let i = 0; i < c.N; i++) if (i < from || i >= to) { seg[i * 4 + 2] = 0; seg[i * 4 + 3] = 1; }
     if (f > O.frames) throw new Error("too many frames");
-    q.writeBuffer(c.al, 0, al); q.writeBuffer(c.sof, 0, sof); q.writeBuffer(c.seg, 0, seg); q.writeBuffer(c.ub2, 0, new Uint32Array([c.T, f, c.N, 0]));
-    await this.go(c.s2, { T: c.T, F: f, N: c.N }, { portions: 8, ...this.pace, tail: (e) => e.copyBufferToBuffer(c.au.b, 0, c.outR, 0, f * 2400) });
-    await c.outR.mapAsync(GPUMapMode.READ, 0, f * 2400); const a = new Float32Array(c.outR.getMappedRange(0, f * 2400)), r = out.map(([s, n]) => a.slice(s, s + n)); c.outR.unmap();
-    return r;
+    const rb = this.outs.pop(); if (!rb) throw new Error("no read buffer free");
+    const n = { T: c.T, F: f, N: c.N }, pre = () => { q.writeBuffer(c.al, 0, al); q.writeBuffer(c.sof, 0, sof); q.writeBuffer(c.seg, 0, seg); q.writeBuffer(c.ub2, 0, new Uint32Array([c.T, f, c.N, 0])); };
+    const sent = this.go(c.s2, n, { portions: 8, ...this.pace, pre, tail: (e) => e.copyBufferToBuffer(c.au.b, 0, rb, 0, f * 2400) });
+    if (onSent) sent.then(onSent, onSent);
+    try { await sent; await rb.mapAsync(GPUMapMode.READ, 0, f * 2400); const a = new Float32Array(rb.getMappedRange(0, f * 2400)), r = out.map(([s, n]) => a.slice(s, s + n)); rb.unmap(); return r; } finally { this.outs.push(rb); }
   }
   destroy() { this.dev.destroy(); }
+}
+
+/** Keeps the card fed: sentences go in with push(), each one's sound comes back to its own callback. Two batches are
+ *  always on their way, so the card starts the next one the moment it ends one. */
+export class Stream {
+  constructor(k) { this.k = k; this.q = []; this.ready = []; this.free = [0, 1]; this.going = 0; this.reading = false; this.busyMs = 0; this.err = null; this.sec = 0; this.batches = 0; }
+  push(item) { if (this.err) return item.done(null, this.err); this.q.push(item); if (!this.soon) { this.soon = true; queueMicrotask(() => { this.soon = false; this.pump(); }); } }
+  fail(e) { this.err = e; for (const it of this.q.splice(0)) it.done(null, e); for (const g of this.ready.splice(0)) for (const it of g.items) it.done(null, e); }
+  pump() {
+    if (this.err) return;
+    const k = this.k, O = k.opt;
+    if (!this.reading && this.q.length && this.free.length && this.ready.length < 2) {
+      const b = []; let t = GAP; while (this.q.length && b.length < O.segs && t + this.q[0].ids.length + GAP <= O.tokens) { const it = this.q.shift(); b.push(it); t += it.ids.length + GAP; }
+      const ci = this.free.shift(); this.reading = true;
+      k.words(ci, b).then((d) => {
+        this.reading = false; const gs = [];
+        for (let i = 0; i < b.length;) { let j = i, f = GAP; while (j < b.length) { const z = d[j].reduce((x, y) => x + y, 0) + GAP; if (f + z > O.frames) break; f += z; j++; } if (j === i) { b[i].done(null, new Error("sentence too long")); i++; continue; } gs.push({ ci, from: i, to: j, items: b.slice(i, j), f }); i = j; }
+        if (gs.length) gs[gs.length - 1].last = true; else this.free.push(ci);
+        this.ready.push(...gs); this.pump();
+      }, (e) => { this.reading = false; for (const it of b) it.done(null, e); this.fail(e); });
+    }
+    while (this.ready.length && this.going < 2) {
+      const g = this.ready.shift(); this.going++; const t0 = performance.now(), from = Math.max(t0, this.lastEnd || 0);
+      k.speak(g.ci, g.from, g.to, () => { if (g.last) { this.free.push(g.ci); this.pump(); } }).then((r) => {
+        this.going--; this.lastEnd = performance.now(); this.busyMs += this.lastEnd - from; this.batches++; r.forEach((x, i) => { this.sec += x.length / 24000; g.items[i].done(x); }); this.pump();
+      }, (e) => { this.going--; for (const it of g.items) it.done(null, e); this.fail(e); });
+    }
+  }
 }

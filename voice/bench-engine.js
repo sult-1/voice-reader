@@ -1,5 +1,5 @@
 // Times the new engine on real text. Used by hand from a small tab; not part of the factory.
-const { Kokoro, readOnnx, GAP } = await import("./kokoro-gpu.js" + new URL(import.meta.url).search);
+const { Kokoro, Stream, readOnnx, GAP } = await import("./kokoro-gpu.js" + new URL(import.meta.url).search);
 import { wordsOf, voiceOf, styleOf, modelFile } from "./words.js";
 export async function bench(texts, { frames = 2400, tokens = 1600, segs = 48, profile = false, log = () => {} } = {}) {
   const R = {}; let t = performance.now();
@@ -8,21 +8,17 @@ export async function bench(texts, { frames = 2400, tokens = 1600, segs = 48, pr
   const k = globalThis.BK = await Kokoro.load(navigator.gpu, W, { frames, tokens, segs, profile }); R.load = Math.round(performance.now() - t); R.MB = Math.round(k.bytes / 1e6);
   log("loaded " + JSON.stringify(R)); t = performance.now();
   const items = []; for (const x of texts) { const ids = Array.from(await words(x)); items.push({ text: x, ids, style: styleOf(V, ids.length) }); } R.prep = Math.round(performance.now() - t);
-  const run = async (prof) => {
-    const t0 = performance.now(); let ch = 0, sec = 0, tw = 0, ts = 0, n = 0; const out = [];
-    for (let i = 0; i < items.length;) {
-      const b = []; let tk = GAP; while (i < items.length && b.length < segs && tk + items[i].ids.length + GAP <= tokens && b.length * 2 + b.reduce((a, x) => a + x.ids.length * 2.3, 0) < frames * 0.8) { b.push(items[i]); tk += items[i].ids.length + GAP; i++; }
-      if (prof) { k.prof = true; }
-      let a = performance.now(); const d = await k.words(0, b); tw += performance.now() - a; a = performance.now();
-      let from = 0; while (from < b.length) { let to = from, f = GAP; while (to < b.length) { const z = d[to].reduce((x, y) => x + y, 0) + GAP; if (f + z > frames) break; f += z; to++; } const o = await k.speak(0, from, to); for (const x of o) { sec += x.length / 24000; out.push(x); } from = to; n++; }
-      ts += performance.now() - a; ch += b.reduce((x, y) => x + y.text.length, 0); log(`batch ${n}: ${b.length} sentences, ${ch} chars, ${sec.toFixed(0)} s of sound, words ${Math.round(tw)} ms, sound ${Math.round(ts)} ms`);
-      if (prof) break;
-    }
-    const s = (performance.now() - t0) / 1000;
-    return { cps: Math.round(ch / s), x: +(sec / s).toFixed(1), s: +s.toFixed(2), audio: +sec.toFixed(1), chars: ch, words: Math.round(tw), speak: Math.round(ts), batches: n, out };
+  const all = async () => {
+    const st = new Stream(k), t0 = performance.now(), out = [];
+    await Promise.all(items.map((it, i) => new Promise((r) => st.push({ ...it, done: (x, e) => { out[i] = x; if (e) R.err = String(e); r(); } }))));
+    const s = (performance.now() - t0) / 1000, ch = items.reduce((a, x) => a + x.text.length, 0); log(`run ${s.toFixed(1)} s`);
+    return { cps: Math.round(ch / s), x: +(st.sec / s).toFixed(1), s: +s.toFixed(2), audio: Math.round(st.sec), chars: ch, batches: st.batches, out };
   };
-  const a = await run(false); delete a.out; R.warm = a; const b = await run(false); globalThis.BOUT = b.out; delete b.out; R.run = b;
-  if (profile) { await run(true); k.prof = false; R.prof = await k.profRead(); }
+  if (profile) {
+    k.prof = true; const b = []; let t = GAP; for (const it of items) { if (t + it.ids.length + GAP > tokens || b.length >= segs) break; b.push(it); t += it.ids.length + GAP; }
+    const d = await k.words(0, b); let to = 0, f = GAP; while (to < b.length) { const z = d[to].reduce((x, y) => x + y, 0) + GAP; if (f + z > frames) break; f += z; to++; } await k.speak(0, 0, to); k.prof = false; R.prof = await k.profRead(); R.prof.audio = f / 40; R.prof.n = to;
+  }
+  const a = await all(); delete a.out; R.warm = a; const b = await all(); globalThis.BOUT = b.out; delete b.out; R.run = b;
   R.errs = k.errs.slice(0, 3);
   k.destroy();
   return R;
