@@ -495,7 +495,12 @@ export async function rescue(needs, found, book, env) {
 /** Paints a page of the book small and gives its pixels. */
 export const pageLook = (pdf, canvas) => async (p) => {
   const page = await pdf.getPage(p + 1), vp = page.getViewport({ scale: DETECT }), cv = canvas(Math.ceil(vp.width), Math.ceil(vp.height)), ctx = cv.getContext("2d", { willReadFrequently: true });
-  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height); await page.render({ canvasContext: ctx, viewport: vp, intent: "print" }).promise; page.cleanup(); return ctx.getImageData(0, 0, cv.width, cv.height);
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height); await page.render({ canvasContext: ctx, viewport: vp, intent: "print" }).promise; page.cleanup(); const img = ctx.getImageData(0, 0, cv.width, cv.height), d = img.data, seen = new Map();
+  // 3.53: an even light tint over much of the page (the grey boxes of book 59) is paper, not a drawing
+  for (let i = 0; i < d.length; i += 4 * 37) { const k = (d[i] >> 2) << 12 | (d[i + 1] >> 2) << 6 | d[i + 2] >> 2; seen.set(k, (seen.get(k) || 0) + 1); }
+  for (const [k, n] of seen) { if (n * 37 * 4 < 0.08 * d.length) continue; const r = (k >> 12 & 63) * 4 + 2, g = (k >> 6 & 63) * 4 + 2, b = (k & 63) * 4 + 2; if (Math.min(r, g, b) < 200 || Math.min(r, g, b) > 249) continue;
+    for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - r) < 7 && Math.abs(d[i + 1] - g) < 7 && Math.abs(d[i + 2] - b) < 7) d[i] = d[i + 1] = d[i + 2] = 255; }
+  return img;
 };
 
 /** Find every figure on the given pages and cut it out as PNG.
