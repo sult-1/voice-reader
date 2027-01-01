@@ -50,12 +50,13 @@ export class Kokoro {
   put0(f32) { const b = this.buf(f32.byteLength); this.dev.queue.writeBuffer(b, 0, f32); return b; }
 
   // ------------------------------------------------------------ weights --
-  /** [out][in][k] (or a linear layer [in][out]) as [out/4][k][in][4 outs], the order the conv program reads them in */
+  /** [out][in][k] (or a linear layer [in][out]) as [k][in][outs]: neighbours in a work group make neighbouring outs, so
+   *  they read neighbouring weights and the card fetches them in one go (1.3 → 5 thousand billion sums a second on his) */
   convW(name, lin) {
     const t = this.W[name]; if (!t) throw new Error("no weight " + name);
     const a = t.f(), [d0, d1] = t.dims, K = t.dims[2] || 1, O = lin ? d1 : d0, I = lin ? d0 : d1, O4 = r4(O) / 4, I4 = r4(I);
     const r = new Float32Array(O4 * K * I4 * 4);
-    for (let o = 0; o < O; o++) for (let i = 0; i < I; i++) for (let k = 0; k < K; k++) r[(((o >> 2) * K + k) * I4 + i) * 4 + (o & 3)] = lin ? a[i * d1 + o] : a[(o * d1 + i) * K + k];
+    for (let o = 0; o < O; o++) for (let i = 0; i < I; i++) for (let k = 0; k < K; k++) r[(k * I4 + i) * O4 * 4 + o] = lin ? a[i * d1 + o] : a[(o * d1 + i) * K + k];
     return { b: this.put0(r), O, I, K };
   }
   vec(name, n) { const a = name ? this.W[name].f() : new Float32Array(n); const r = new Float32Array(r4(a.length)); r.set(a); return this.put0(r); }
@@ -92,13 +93,12 @@ export class Kokoro {
   conv(x, w, bias, { D = 1, res = null, scale = 1, stride = 1, pad = null, out = null } = {}) {
     const { O, I, K } = w, S = x.S, P = pad == null ? ((K - 1) / 2) * D : pad, S2 = S / stride, y = out || this.tmp(S2, O), I4 = r4(I) / 4, O4 = r4(O) / 4;
     // 16 frames (D apart) by 8 channels at once, a window of input rows sliding along the kernel: on his card (RTX 2060)
-    // 1.3 → 2.0 thousand billion sums a second against reading every row again for every step of the kernel
-    const TB = stride > 1 ? 1 : 16, OB = Math.min(2, O4), wy = Math.min(8, Math.ceil(O4 / OB)), DD = stride > 1 ? 1 : D;
-    let s = this.tl(S2) + `const I4=${I4}u;const O4=${O4}u;\n@compute @workgroup_size(8,${wy},1) fn main(@builtin(global_invocation_id) g:vec3<u32>){let t0=(g.x/${DD}u)*${DD * TB}u+g.x%${DD}u;let L=LL();let o0=g.y*${OB}u;if(t0>=L||o0>=O4){return;}\n`;
+    // far faster than reading every row again for every step of the kernel
+    const TB = stride > 1 ? 1 : 16, OB = Math.min(2, O4), wx = 2, wy = Math.min(16, Math.ceil(O4 / OB)), DD = stride > 1 ? 1 : D;
+    let s = this.tl(S2) + `const I4=${I4}u;const O4=${O4}u;\n@compute @workgroup_size(${wx},${wy},1) fn main(@builtin(global_invocation_id) g:vec3<u32>){let t0=(g.x/${DD}u)*${DD * TB}u+g.x%${DD}u;let L=LL();let o0=g.y*${OB}u;if(t0>=L||o0>=O4){return;}\n`;
     for (let t = 0; t < TB; t++) for (let b = 0; b < OB; b++) s += `var a${t}_${b}=bi[min(o0+${b}u,O4-1u)];`;
-    for (let b = 0; b < OB; b++) s += `let q${b}=(o0+${b}u)*${K * I4 * 4}u;`;
     s += `let base=i32(t0*${stride}u)-${P};\nfor(var c=0u;c<I4;c++){let p=u32(base)*I4+c;`;
-    const sums = (rows) => { let z = ""; for (let b = 0; b < OB; b++) { for (let r = 0; r < 4; r++) z += `let m${b}_${r}=w[q${b}+z+${r}u];`; for (let t = 0; t < TB; t++) for (let r = 0; r < 4; r++) z += `a${t}_${b}=fma(vec4(r${t}[${r}]),m${b}_${r},a${t}_${b});`; } return z; };
+    const sums = (rows) => { let z = ""; for (let b = 0; b < OB; b++) { for (let r = 0; r < 4; r++) z += `let m${b}_${r}=w[(z+${r}u)*O4+o0+${b}u];`; for (let t = 0; t < TB; t++) for (let r = 0; r < 4; r++) z += `a${t}_${b}=fma(vec4(r${t}[${r}]),m${b}_${r},a${t}_${b});`; } return z; };
     for (let i = 0; i < TB; i++) s += `var r${i}=x[p+${i * D}u*I4];`;
     if (K === 1) s += `let z=c*4u;${sums()}`;
     else { s += `for(var k=0u;k<${K}u;k++){let z=(k*I4+c)*4u;${sums()}`; for (let i = 0; i < TB - 1; i++) s += `r${i}=r${i + 1};`; s += `r${TB - 1}=x[p+(k+${TB}u)*${D}u*I4];}`; }
@@ -106,7 +106,7 @@ export class Kokoro {
     for (let t = 0; t < TB; t++) { s += `{let t=t0+${t * DD}u;if(t<L){let f=sg(t)!=0u;`; for (let b = 0; b < OB; b++) s += `if(o0+${b}u<O4){let i=t*O4+o0+${b}u;y[i]=select(vec4(0.0),(a${t}_${b}${res ? "+rs[i]" : ""})*${scale},f);}`; s += `}}`; }
     s += `}`;
     const len = this.len(S2), gy = Math.ceil(Math.ceil(O4 / OB) / wy);
-    this.step(`conv${K} ${I}>${O} S${S}`, s, [["x", "vec4<f32>", x.b], ["w", "vec4<f32>", w.b], ["bi", "vec4<f32>", bias], ["y", "vec4<f32>", y.b, "w"], this.so(S2), ...(res ? [["rs", "vec4<f32>", res.b]] : [])], (n) => [Math.ceil(Math.ceil(len(n) / (DD * TB)) * DD / 8), gy]);
+    this.step(`conv${K} ${I}>${O} S${S}`, s, [["x", "vec4<f32>", x.b], ["w", "vec4<f32>", w.b], ["bi", "vec4<f32>", bias], ["y", "vec4<f32>", y.b, "w"], this.so(S2), ...(res ? [["rs", "vec4<f32>", res.b]] : [])], (n) => [Math.ceil(Math.ceil(len(n) / (DD * TB)) * DD / wx), gy]);
     return y;
   }
   lin(x, name, bias, o) { return this.conv(x, this.convW(name, true), this.vec(bias), o); }
@@ -167,13 +167,13 @@ for(var c=0u;c<${C4}u;c++){var v=(x[o+c]-m)*r;${ada ? `let e=(s-1u)*${this.gainN
     this.W["~" + wn] = { dims: [2048, I], f: () => lw };
     const ba = this.W[bn].f(), b2 = new Float32Array(2048);
     for (let d = 0; d < 2; d++) for (let i = 0; i < 1024; i++) b2[d * 1024 + i] = ba[d * 2048 + i] + ba[d * 2048 + 1024 + i];
-    const pre = this.conv(x, this.convW("~" + wn), this.put(b2)), R = this.put(this.W[rn].f()), y = out || this.tmp(x.S, 512);   // R: [dir][gate iofc × 256][256]
+    const pre = this.conv(x, this.convW("~" + wn), this.put(b2)), R = this.put(this.turned(this.W[rn].f())), y = out || this.tmp(x.S, 512);   // R: [dir][gate iofc][k][cell] of 4 numbers
     delete this.W["~" + wn];
     const code = `var<workgroup> h:array<vec4<f32>,64>;var<workgroup> ph:array<f32,256>;
 @compute @workgroup_size(256) fn main(@builtin(workgroup_id) wg:vec3<u32>,@builtin(local_invocation_id) l:vec3<u32>){let si=wg.x;let d=wg.y;if(si>=u.N){return;}${this.rng(x.S)}let e=l.x;if(e<64u){h[e]=vec4(0.0);}var c=0.0;let n=sn;
-let r0=(d*1024u+e)*64u;let r1=r0+256u*64u;let r2=r1+256u*64u;let r3=r2+256u*64u;
+let r0=d*65536u+e;let r1=r0+16384u;let r2=r1+16384u;let r3=r2+16384u;
 for(var j=0u;j<n;j++){let t=sb+select(j,n-1u-j,d==1u);workgroupBarrier();
-var a=vec4(0.0);for(var k=0u;k<64u;k+=8u){${[...Array(8).keys()].map((i) => `let q${i}=h[k+${i}u];let w${i}=R[r0+k+${i}u];let x${i}=R[r1+k+${i}u];let y${i}=R[r2+k+${i}u];let z${i}=R[r3+k+${i}u];`).join("")}${[...Array(8).keys()].map((i) => `a+=vec4(dot(w${i},q${i}),dot(x${i},q${i}),dot(y${i},q${i}),dot(z${i},q${i}));`).join("")}}
+var a=vec4(0.0);for(var k=0u;k<64u;k+=8u){${[...Array(8).keys()].map((i) => `let q${i}=h[k+${i}u];let w${i}=R[r0+(k+${i}u)*256u];let x${i}=R[r1+(k+${i}u)*256u];let y${i}=R[r2+(k+${i}u)*256u];let z${i}=R[r3+(k+${i}u)*256u];`).join("")}${[...Array(8).keys()].map((i) => `a+=vec4(dot(w${i},q${i}),dot(x${i},q${i}),dot(y${i},q${i}),dot(z${i},q${i}));`).join("")}}
 let o=t*2048u+d*1024u+e;a+=vec4(p[o],p[o+256u],p[o+512u],p[o+768u]);let g=1.0/(1.0+exp(-a.xyz));c=g.z*c+g.x*tanh(clamp(a.w,-20.0,20.0));let hh=g.y*tanh(clamp(c,-20.0,20.0));ph[e]=hh;y[t*512u+d*256u+e]=hh;
 workgroupBarrier();if(e<64u){h[e]=vec4(ph[e*4u],ph[e*4u+1u],ph[e*4u+2u],ph[e*4u+3u]);}}}`;
     this.zero(y);
@@ -181,6 +181,7 @@ workgroupBarrier();if(e<64u){h[e]=vec4(ph[e*4u],ph[e*4u+1u],ph[e*4u+2u],ph[e*4u+
     this.free(pre);
     return y;
   }
+  turned(a) { const r = new Float32Array(a.length); for (let g = 0; g < 8; g++) for (let c = 0; c < 256; c++) for (let k = 0; k < 64; k++) for (let q = 0; q < 4; q++) r[(g * 16384 + k * 256 + c) * 4 + q] = a[(g * 256 + c) * 256 + k * 4 + q]; return r; }
   zero(y) { const C4 = r4(y.C) / 4, len = this.len(y.S); this.step("zero", `@compute @workgroup_size(256) fn main(@builtin(global_invocation_id) q:vec3<u32>){if(q.x<arrayLength(&y)){y[q.x]=vec4(0.0);}}`, [["y", "vec4<f32>", y.b, "w"]], (n) => [Math.ceil(len(n) * C4 / 256)]); }
 
   // ------------------------------------------------------------ the model --
@@ -191,7 +192,8 @@ workgroupBarrier();if(e<64u){h[e]=vec4(ph[e*4u],ph[e*4u+1u],ph[e*4u+2u],ph[e*4u+
     this.gainN = at;
     const gw = new Float32Array(at * 128), gb = new Float32Array(at);
     for (const n of names) { const a = this.W[n].f(), b = this.W[n.replace(/weight$/, "bias")].f(), C = this.W[n].dims[0] / 2, o = this.gains[n.slice(0, -10)]; for (let h = 0; h < 2; h++) { gw.set(a.subarray(h * C * 128, (h + 1) * C * 128), (o + h * r4(C)) * 128); gb.set(b.subarray(h * C, (h + 1) * C), o + h * r4(C)); } }
-    this.gwB = this.put(gw); this.gbB = this.put(gb);
+    const gt = new Float32Array(at * 128); for (let r = 0; r < at; r++) for (let j = 0; j < 128; j++) gt[j * at + r] = gw[r * 128 + j];
+    this.gwB = this.put(gt); this.gbB = this.put(gb);
     const O = this.opt, st = GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST;
     // two sets of everything a batch keeps between its two halves, so one batch's words are read while another speaks
     this.ctx = [0, 1].map(() => ({ ub: this.buf(16, st), ub2: this.buf(16, st), seg: this.buf(O.segs * 16), sot: this.buf((O.tokens + 8) * 4), sof: this.buf((O.frames + 8) * 4), tok: this.buf((O.tokens + 8) * 8), al: this.buf((O.frames + 8) * 4), style: this.buf(O.segs * 1024), gainB: this.buf(O.segs * at * 4), steps: [], s1: null, s2: null,
@@ -207,7 +209,7 @@ workgroupBarrier();if(e<64u){h[e]=vec4(ph[e*4u],ph[e*4u+1u],ph[e*4u+2u],ph[e*4u+
   }
   part1(c) {
     // the style table: rows of 128-number dot products
-    const code = (lo, hi, off) => `@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g:vec3<u32>){let r=${lo}u+g.x*4u;if(r>=${hi}u||g.y>=u.N){return;}var a=gb[r/4u];for(var k=0u;k<4u;k++){var z=0.0;for(var j=0u;j<32u;j++){z+=dot(gw[(r+k)*32u+j],sty[g.y*64u+${off}u+j]);}a[k]+=z;}ga[g.y*${this.gainN / 4}u+r/4u]=a;}`;
+    const code = (lo, hi, off) => `@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g:vec3<u32>){let r=${lo}u+g.x*4u;if(r>=${hi}u||g.y>=u.N){return;}var a=gb[r/4u];for(var j=0u;j<32u;j++){let v=sty[g.y*64u+${off}u+j];${[0, 1, 2, 3].map((q) => `a+=v[${q}]*gw[(j*4u+${q}u)*${this.gainN / 4}u+r/4u];`).join("")}}ga[g.y*${this.gainN / 4}u+r/4u]=a;}`;
     c.steps = []; c.S1ub = c.ub;
     for (const [lo, hi, off] of [[0, this.gainEnc, 32], [this.gainEnc, this.gainN, 0]]) this.step("style", code(lo, hi, off), [["gw", "vec4<f32>", this.gwB], ["gb", "vec4<f32>", this.gbB], ["sty", "vec4<f32>", c.style], ["ga", "vec4<f32>", c.gainB, "w"]], (n) => [Math.ceil((hi - lo) / 256), n.N]);
     const bt = "encoder.bert.", al = bt + "encoder.albert_layer_groups.0.albert_layers.0.";
@@ -219,9 +221,9 @@ workgroupBarrier();if(e<64u){h[e]=vec4(ph[e*4u],ph[e*4u+1u],ph[e*4u+2u],ph[e*4u+
     let h = this.lin(x, "onnx::MatMul_6547", bt + "encoder.embedding_hidden_mapping_in.bias"); this.free(x);
     for (let i = 0; i < 12; i++) {
       const q = this.lin(h, "onnx::MatMul_6548", al + "attention.query.bias"), k = this.lin(h, "onnx::MatMul_6551", al + "attention.key.bias"), v = this.lin(h, "onnx::MatMul_6554", al + "attention.value.bias"), a = this.tmp(0, 768);
-      this.step("attention", this.tl(0) + `var<private> sc:array<f32,512>;@compute @workgroup_size(12,8) fn main(@builtin(global_invocation_id) g:vec3<u32>){let t=g.y;if(t>=u.T){return;}let s=sg(t);let o=t*192u+g.x*16u;if(s==0u){for(var c=0u;c<16u;c++){y[o+c]=vec4(0.0);}return;}
+      this.step("attention", this.tl(0) + `var<private> sc:array<f32,512>;@compute @workgroup_size(32,4) fn main(@builtin(global_invocation_id) gg:vec3<u32>){let g=gg.yx;let t=gg.x;if(t>=u.T){return;}let s=sg(t);let o=t*192u+g.x*16u;if(s==0u){for(var c=0u;c<16u;c++){y[o+c]=vec4(0.0);}return;}
 let sb=seg[s-1u].x;let sn=min(seg[s-1u].y,512u);var z0=q[o+0u]*0.125;var z1=q[o+1u]*0.125;var z2=q[o+2u]*0.125;var z3=q[o+3u]*0.125;var z4=q[o+4u]*0.125;var z5=q[o+5u]*0.125;var z6=q[o+6u]*0.125;var z7=q[o+7u]*0.125;var z8=q[o+8u]*0.125;var z9=q[o+9u]*0.125;var z10=q[o+10u]*0.125;var z11=q[o+11u]*0.125;var z12=q[o+12u]*0.125;var z13=q[o+13u]*0.125;var z14=q[o+14u]*0.125;var z15=q[o+15u]*0.125;var mx=-1e30;for(var j=0u;j<sn;j++){let b=(sb+j)*192u+g.x*16u;let k0=k[b+0u];let k1=k[b+1u];let k2=k[b+2u];let k3=k[b+3u];let k4=k[b+4u];let k5=k[b+5u];let k6=k[b+6u];let k7=k[b+7u];let k8=k[b+8u];let k9=k[b+9u];let k10=k[b+10u];let k11=k[b+11u];let k12=k[b+12u];let k13=k[b+13u];let k14=k[b+14u];let k15=k[b+15u];let d=dot(z0,k0)+dot(z1,k1)+dot(z2,k2)+dot(z3,k3)+dot(z4,k4)+dot(z5,k5)+dot(z6,k6)+dot(z7,k7)+dot(z8,k8)+dot(z9,k9)+dot(z10,k10)+dot(z11,k11)+dot(z12,k12)+dot(z13,k13)+dot(z14,k14)+dot(z15,k15);sc[j]=d;mx=max(mx,d);}
-var sm=0.0;z0=vec4(0.0);z1=vec4(0.0);z2=vec4(0.0);z3=vec4(0.0);z4=vec4(0.0);z5=vec4(0.0);z6=vec4(0.0);z7=vec4(0.0);z8=vec4(0.0);z9=vec4(0.0);z10=vec4(0.0);z11=vec4(0.0);z12=vec4(0.0);z13=vec4(0.0);z14=vec4(0.0);z15=vec4(0.0);for(var j=0u;j<sn;j++){let p=exp(sc[j]-mx);sm+=p;let b=(sb+j)*192u+g.x*16u;let k0=v[b+0u];let k1=v[b+1u];let k2=v[b+2u];let k3=v[b+3u];let k4=v[b+4u];let k5=v[b+5u];let k6=v[b+6u];let k7=v[b+7u];let k8=v[b+8u];let k9=v[b+9u];let k10=v[b+10u];let k11=v[b+11u];let k12=v[b+12u];let k13=v[b+13u];let k14=v[b+14u];let k15=v[b+15u];z0+=p*k0;z1+=p*k1;z2+=p*k2;z3+=p*k3;z4+=p*k4;z5+=p*k5;z6+=p*k6;z7+=p*k7;z8+=p*k8;z9+=p*k9;z10+=p*k10;z11+=p*k11;z12+=p*k12;z13+=p*k13;z14+=p*k14;z15+=p*k15;}y[o+0u]=z0/sm;y[o+1u]=z1/sm;y[o+2u]=z2/sm;y[o+3u]=z3/sm;y[o+4u]=z4/sm;y[o+5u]=z5/sm;y[o+6u]=z6/sm;y[o+7u]=z7/sm;y[o+8u]=z8/sm;y[o+9u]=z9/sm;y[o+10u]=z10/sm;y[o+11u]=z11/sm;y[o+12u]=z12/sm;y[o+13u]=z13/sm;y[o+14u]=z14/sm;y[o+15u]=z15/sm;}`, [["q", "vec4<f32>", q.b], ["k", "vec4<f32>", k.b], ["v", "vec4<f32>", v.b], ["y", "vec4<f32>", a.b, "w"], ["seg", "vec4<u32>", c.seg], this.so(0)], (n) => [1, Math.ceil(n.T / 8)]);
+var sm=0.0;z0=vec4(0.0);z1=vec4(0.0);z2=vec4(0.0);z3=vec4(0.0);z4=vec4(0.0);z5=vec4(0.0);z6=vec4(0.0);z7=vec4(0.0);z8=vec4(0.0);z9=vec4(0.0);z10=vec4(0.0);z11=vec4(0.0);z12=vec4(0.0);z13=vec4(0.0);z14=vec4(0.0);z15=vec4(0.0);for(var j=0u;j<sn;j++){let p=exp(sc[j]-mx);sm+=p;let b=(sb+j)*192u+g.x*16u;let k0=v[b+0u];let k1=v[b+1u];let k2=v[b+2u];let k3=v[b+3u];let k4=v[b+4u];let k5=v[b+5u];let k6=v[b+6u];let k7=v[b+7u];let k8=v[b+8u];let k9=v[b+9u];let k10=v[b+10u];let k11=v[b+11u];let k12=v[b+12u];let k13=v[b+13u];let k14=v[b+14u];let k15=v[b+15u];z0+=p*k0;z1+=p*k1;z2+=p*k2;z3+=p*k3;z4+=p*k4;z5+=p*k5;z6+=p*k6;z7+=p*k7;z8+=p*k8;z9+=p*k9;z10+=p*k10;z11+=p*k11;z12+=p*k12;z13+=p*k13;z14+=p*k14;z15+=p*k15;}y[o+0u]=z0/sm;y[o+1u]=z1/sm;y[o+2u]=z2/sm;y[o+3u]=z3/sm;y[o+4u]=z4/sm;y[o+5u]=z5/sm;y[o+6u]=z6/sm;y[o+7u]=z7/sm;y[o+8u]=z8/sm;y[o+9u]=z9/sm;y[o+10u]=z10/sm;y[o+11u]=z11/sm;y[o+12u]=z12/sm;y[o+13u]=z13/sm;y[o+14u]=z14/sm;y[o+15u]=z15/sm;}`, [["q", "vec4<f32>", q.b], ["k", "vec4<f32>", k.b], ["v", "vec4<f32>", v.b], ["y", "vec4<f32>", a.b, "w"], ["seg", "vec4<u32>", c.seg], this.so(0)], (n) => [Math.ceil(n.T / 32), 3]);
       this.free(q, k, v);
       const d = this.lin(a, "onnx::MatMul_6558", al + "attention.dense.bias", { res: h }); this.free(a, h);
       const n1 = this.layerNorm(d, al + "attention.LayerNorm.weight", al + "attention.LayerNorm.bias", 1e-12); this.free(d);
@@ -289,26 +291,25 @@ var sm=0.0;z0=vec4(0.0);z1=vec4(0.0);z2=vec4(0.0);z3=vec4(0.0);z4=vec4(0.0);z5=v
   /** transposed conv with kernel = 2 × stride: each new frame is made from two old ones; + res */
   upconv(x, wn, bn, s, { res = null, shift = 0 } = {}) {
     const a = this.W[wn].f(), [I, Ou, K] = this.W[wn].dims, P = s / 2, O4 = r4(Ou) / 4, I4 = r4(I) / 4, r = new Float32Array(K * O4 * I * 4);
-    for (let i = 0; i < I; i++) for (let o = 0; o < Ou; o++) for (let k = 0; k < K; k++) r[((k * O4 + (o >> 2)) * I + i) * 4 + (o & 3)] = a[(i * Ou + o) * K + k];
+    for (let i = 0; i < I; i++) for (let o = 0; o < Ou; o++) for (let k = 0; k < K; k++) r[((k >= s ? I : 0) + i) * s * O4 * 4 + (k % s) * O4 * 4 + o] = a[(i * Ou + o) * K + k];
     const S2 = x.S * s, y = this.tmp(S2, Ou), w = this.put(r);
     // seen from the old frames: each makes s new ones together with the one before it, so this is a conv of 2 steps with
     // s × as many channels, and 16 old frames share every weight read. Old frames are leaky-ramped (0.1) as they are
     // read. shift = 1: the last stage has one frame more, a mirror of its second frame in front
-    const TB = 16, OB = 2, KC = s * O4, wy = 8;
+    const TB = 16, OB = 2, KC = s * O4, wx = 2, wy = 16;
     let c = `fn sg(t:u32)->u32{let s=so[t/${S2}u];${shift ? `if(s==0u&&t>0u&&t%${S2}u==0u){return so[t/${S2}u-1u];}` : ""}return s;}
 fn put(tt:u32,c:u32,v:vec4<f32>){${shift ? `let n=tt+1u;let me=so[tt/${S2}u];if(me!=0u){y[n*${O4}u+c]=v${res ? `+rs[n*${O4}u+c]` : ""};if(tt==seg[me-1u].z*${S2}u+1u){y[(tt-1u)*${O4}u+c]=v${res ? `+rs[(tt-1u)*${O4}u+c]` : ""};}}else if(sg(n)==0u){y[n*${O4}u+c]=vec4(0.0);}` : `if(sg(tt)!=0u){y[tt*${O4}u+c]=v${res ? `+rs[tt*${O4}u+c]` : ""};}else{y[tt*${O4}u+c]=vec4(0.0);}`}}
 fn lr(v:vec4<f32>)->vec4<f32>{return select(v*0.1,v,v>=vec4(0.0));}
-@compute @workgroup_size(8,${wy},1) fn main(@builtin(global_invocation_id) g:vec3<u32>){let f0=g.x*${TB}u;let L=u.F*${x.S}u;let o0=g.y*${OB}u;if(f0>=L||o0>=${KC}u){return;}let k=o0/${O4}u;let c=o0%${O4}u;
+@compute @workgroup_size(${wx},${wy},1) fn main(@builtin(global_invocation_id) g:vec3<u32>){let f0=g.x*${TB}u;let L=u.F*${x.S}u;let o0=g.y*${OB}u;if(f0>=L||o0>=${KC}u){return;}let k=o0/${O4}u;let c=o0%${O4}u;
 `;
     for (let t = 0; t < TB; t++) for (let b = 0; b < OB; b++) c += `var a${t}_${b}=bi[c+${b}u];`;
-    for (let b = 0; b < OB; b++) c += `let q${b}=(o0+${b}u)*${I}u;let e${b}=(o0+${KC + b}u)*${I}u;`;
     c += `for(var j=0u;j<${I4}u;j++){let p=f0*${I4}u+j;var rm=vec4(0.0);if(f0>0u){rm=lr(x[p-${I4}u]);}`;
     for (let t = 0; t < TB; t++) c += `let r${t}=lr(x[p+${t * I4}u]);`;
-    for (const [q, row] of [["q", (t) => `r${t}`], ["e", (t) => (t ? `r${t - 1}` : "rm")]]) { c += "{"; for (let b = 0; b < OB; b++) { for (let r = 0; r < 4; r++) c += `let m${b}_${r}=w[${q}${b}+j*4u+${r}u];`; for (let t = 0; t < TB; t++) for (let r = 0; r < 4; r++) c += `a${t}_${b}=fma(vec4(${row(t)}[${r}]),m${b}_${r},a${t}_${b});`; } c += "}"; }
+    for (const [q, row] of [[0, (t) => `r${t}`], [I, (t) => (t ? `r${t - 1}` : "rm")]]) { c += "{"; for (let b = 0; b < OB; b++) { for (let r = 0; r < 4; r++) c += `let m${b}_${r}=w[(j*4u+${q + r}u)*${KC}u+o0+${b}u];`; for (let t = 0; t < TB; t++) for (let r = 0; r < 4; r++) c += `a${t}_${b}=fma(vec4(${row(t)}[${r}]),m${b}_${r},a${t}_${b});`; } c += "}"; }
     c += "}\n";
     for (let t = 0; t < TB; t++) { c += `if(f0+${t}u<L){let n=(f0+${t}u)*${s}u+k;if(n>=${P}u){`; for (let b = 0; b < OB; b++) c += `put(n-${P}u,c+${b}u,a${t}_${b});`; c += "}}"; }
     c += "}";
-    this.step(`upconv ${I}>${Ou} S${x.S}`, c, [["x", "vec4<f32>", x.b], ["w", "vec4<f32>", w], ["bi", "vec4<f32>", this.vec(bn)], ["y", "vec4<f32>", y.b, "w"], ["so", "u32", this.cur.sof], ...(shift ? [["seg", "vec4<u32>", this.cur.seg]] : []), ...(res ? [["rs", "vec4<f32>", res.b]] : [])], (n) => [Math.ceil(n.F * x.S / TB / 8), Math.ceil(KC / OB / wy)]);
+    this.step(`upconv ${I}>${Ou} S${x.S}`, c, [["x", "vec4<f32>", x.b], ["w", "vec4<f32>", w], ["bi", "vec4<f32>", this.vec(bn)], ["y", "vec4<f32>", y.b, "w"], ["so", "u32", this.cur.sof], ...(shift ? [["seg", "vec4<u32>", this.cur.seg]] : []), ...(res ? [["rs", "vec4<f32>", res.b]] : [])], (n) => [Math.ceil(n.F * x.S / TB / wx), Math.ceil(KC / OB / wy)]);
     return y;
   }
   part2(c) {
