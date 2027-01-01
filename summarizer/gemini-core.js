@@ -18,7 +18,7 @@
 */
 var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues, GM_addValueChangeListener, unsafeWindow, BSUM_LOAD) {
   "use strict";
-  const VERSION = "3.8.9";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
+  const VERSION = "3.8.10";   // 3.7.10: keeps its last steps beside the progress; 3.7.9: a temporary chat that will not turn on opens the page again; 3.7.8: a failed upload says what the page looked like; 3.7.7: tries the temporary chat button again by itself; 3.7.6: works on in a tab nobody looks at; 3.7.5: never takes the book finder's own tab; 3.7.4: a book's own check can go before other work ("front")
   // Gemini keeps a hidden frame of its own site inside every tab ("/_/bscframe"), and
   // Tampermonkey runs the tool there too: that copy held a lane and made a real tab
   // look like a third one. The tool runs only in the tab itself.
@@ -1751,7 +1751,7 @@ var bsumCore = function (GM_setValue, GM_getValue, GM_deleteValue, GM_listValues
         const best = store[h ? h.n : s.k];
         const usable = best && HEAD.test(best.text) && (best.words >= (h || part).target * 0.5
           // 3.8.9: whole from its first line to its last, only short, every time: pages of exercises and references have no more to give (book 49, part 109). The check against the pages still follows
-          || n >= MAX_TRIES && TAIL.test(best.text) && best.words >= (h || part).target * 0.35);
+          || n >= MAX_TRIES && TAIL.test(best.text) && best.words >= 300 && best.words >= (h || part).target * 0.15);
         if (n === 1 || (!usable && n < MAX_TRIES)) {
           Object.assign(s, { redo: true, phase: "send" });
           note(what + ": " + j.problems.join("، ") + ". أطلب إعادته");
