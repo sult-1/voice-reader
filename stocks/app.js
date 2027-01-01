@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=6.4";
-import * as S from "./sources.js?v=6.4";
+import * as C from "./calc.js?v=6.5";
+import * as S from "./sources.js?v=6.5";
 
-const VERSION = "6.4", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "6.5", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -111,7 +111,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=6.4")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=6.5")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -423,14 +423,14 @@ function shortPanel(a) {
   const fp = Q.platforms.map((p) => p.float_pct), lo = Math.min(...fp), hi = Math.max(...fp);
   return el("div", { style: "margin-top:8px" },
     el("h3", { textContent: "الشورت (البيع على المكشوف) من أكثر من منصة" }),
-    el("div", { className: "verdict", textContent: iso(`آخر عد رسمي ${O.settle} (نزل ${O.published}): ${m(O.shares)} سهم، ${ch < 0 ? "أقل" : "أكثر"} بـ${Math.abs(ch * 100).toFixed(1)}% من عد ${O.prev_settle}. كل المنصات عندها نفس العد، والنسبة بينها من ${lo}% إلى ${hi}% لأن كل منصة تقسم على عدد أسهم متاحة مختلف. ${live}`) }),
-    el("div", { textContent: iso(`هل هو كبير؟ لا. هذا أقل عدد من 2018 بعد تعديل التقسيم (أقل قبله ${Q.low_before.shares_m} مليون في ${Q.low_before.date})، ووسط 2018 كان ${Q.years_median_m["2018"]} مليون. وبالنسبة: ${Q.peers.map((p) => p[0] + " " + p[1] + "%").join("، ")}. أيام التغطية حوالي 1.6: لو رجعوا كلهم يشترون يكفيهم تقريباً يوم ونص من تداول عادي.`) }),
+    el("div", { className: "verdict", textContent: iso(`آخر عد رسمي ${nbd(O.settle)} (نزل ${nbd(O.published)}): ${m(O.shares)} سهم، ${ch < 0 ? "أقل" : "أكثر"} بـ${Math.abs(ch * 100).toFixed(1)}% من عد ${nbd(O.prev_settle)}. كل المنصات عندها نفس العد، والنسبة بينها من ${lo}% إلى ${hi}% لأن كل منصة تقسم على عدد أسهم متاحة مختلف. ${live}`) }),
+    el("div", { textContent: iso(`هل هو كبير؟ لا. هذا أقل عدد من 2018 بعد تعديل التقسيم (أقل قبله ${Q.low_before.shares_m} مليون في ${nbd(Q.low_before.date)})، ووسط 2018 كان ${Q.years_median_m["2018"]} مليون. وبالنسبة: ${Q.peers.map((p) => p[0] + " " + p[1] + "%").join("، ")}. أيام التغطية حوالي 1.6: لو رجعوا كلهم يشترون يكفيهم تقريباً يوم ونص من تداول عادي.`) }),
     el("div", { className: "muted", textContent: iso(`وش يعني: أسهم انباعت وهي مستلفة وما رجعت، يعني ناس يراهنون على النزول. بالمختبر الأول ${Q.lab.tests} اختبار على الشورت (${Q.lab.src.replace("المختبر الأول: ", "")}): ${Q.lab.failed} فشلت وواحد ضعيف، يعني ما سبق اتجاه تسلا.`) }),
     fold("التفاصيل: كل منصة، والعدود، ونسبة البيع اليومي", false,
       el("div", { className: "scroll" }, pt),
       el("div", { className: "muted", textContent: `العدود من ${Q.history_src}:` }), el("div", { className: "scroll" }, ht),
       el("div", { className: "muted", textContent: Q.years_src + ":" }), el("div", { className: "scroll" }, yt),
-      el("div", { className: "muted", textContent: iso(`نسبة البيع على المكشوف اليومية مو نفس الشورت: هي نسبة صفقات اليوم اللي انسجلت بيع مكشوف خارج البورصة، وأغلبها صناع سوق يقفلونها بسرعة، فعادي تكون 30 إلى 50%. آخرها ${Q.short_volume.rows.map((r) => r[0] + " " + r[1] + "%").join("، ")} (${Q.short_volume.src}).`) }),
+      el("div", { className: "muted", textContent: iso(`نسبة البيع على المكشوف اليومية مو نفس الشورت: هي نسبة صفقات اليوم اللي انسجلت بيع مكشوف خارج البورصة، وأغلبها صناع سوق يقفلونها بسرعة، فعادي تكون 30 إلى 50%. آخرها ${Q.short_volume.rows.map((r) => nbd(r[0]) + " " + r[1] + "%").join("، ")} (${Q.short_volume.src}).`) }),
       el("div", { className: "muted", textContent: `الأقران: ${Q.peers_src}. ${Q.not_checked}. محدّث ${Q.asof}.` })));
 }
 function paintShort(a) { const b = $("shortBox"); if (!b) return; const p = shortPanel(a); b.replaceChildren(...(p ? [p] : [])); }
