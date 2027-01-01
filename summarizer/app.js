@@ -11,26 +11,29 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20270101b";
-import { marked } from "./vendor/marked.esm.js?v=20270101b";
-import * as core from "./core.js?v=20270101b";
-import { readBook, textLines } from "./pdftext.js?v=20270101b";
-import { findFigures, needsOf, sameFig, rescue, pageLook } from "./figures.js?v=20270101b";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20270101b";
-import { svgToPng } from "./mathsvg.js?v=20270101b";
-import * as tts from "./tts.js?v=20270101b";
-import * as web from "./drivesend.js?v=20270101b";
-import * as rev from "./review.js?v=20270101b";
-import * as rep from "./repdf.js?v=20270101b";
-import { paintChain } from "./chain.js?v=20270101b";
-import * as ticks from "./ticks.js?v=20270101b";   // «قريته»: his own green tick
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20270101b";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20270101c";
+import { marked } from "./vendor/marked.esm.js?v=20270101c";
+import * as core from "./core.js?v=20270101c";
+import { readBook, textLines } from "./pdftext.js?v=20270101c";
+import { findFigures, needsOf, sameFig, rescue, pageLook } from "./figures.js?v=20270101c";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20270101c";
+import { svgToPng } from "./mathsvg.js?v=20270101c";
+import * as tts from "./tts.js?v=20270101c";
+import * as web from "./drivesend.js?v=20270101c";
+import * as rev from "./review.js?v=20270101c";
+import * as rep from "./repdf.js?v=20270101c";
+import { paintChain } from "./chain.js?v=20270101c";
+import * as ticks from "./ticks.js?v=20270101c";   // «قريته»: his own green tick
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20270101c";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20270101b";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20270101c";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
+// 3.55 (his ask, Dec 30: a stuck book is passed over): a newer version waits for the PDF being built, and the voice goes on meanwhile. A build that takes
+// longer than that is left and comes back after the others, except while its files are being written.
+let updSoon = 0, saving = false; const UPD_WAIT = 8 * 60000, CUT_KEY = "bsum_cut" + (new URLSearchParams(location.search).has("test") ? "_t" : "");
 let selfUpd = null;   // 3.9: the newer version the page waits to update itself to (see self-update)
 const IN = "الكتب", FINAL = "الكتب النهائية", WORK = "الأجزاء";
 const STATE = "الحالة.json", REPLIES = "ردود جيميناي.txt", REPORT = "تقرير.txt";
@@ -860,14 +863,14 @@ async function build(stem, anyway, only) {
   const isNum = (id) => !/^p\d+-\d+$/.test(id), numbered = report.placed.filter(isNum).length, was = s.report, lostWas = +((/ما عرفت (\d+) علامة/.exec(await readText(dir, REPORT) || "") || [])[1] || 0);
   const before = was && (was.named != null ? was.named : report.unknown.length > lostWas + 10 ? numbered + report.unknown.length - lostWas : 0);   // a report from before 3.42 has no count of its own: more figures not found than last time tells
   if (!anyway && before > 5 && (numbered < 0.7 * before || was.named == null)) throw new Error(`الملخص الجديد فيه ${numbered} صورة مرقمة والقديم ${before}، فخليت القديم`);
-  const name = stem + core.SHORT_SUFFIX + ".pdf";
+  const name = stem + core.SHORT_SUFFIX + ".pdf"; saving = !only;
   if (only) {   // 3.46: the PDF alone; its finished audio stays and only learns where the new pages start
     setLive(stem, "ملف الـPDF بس: أطابق صفحاته مع الصوت الموجود…", 0.97);
     const fin = await sub(root, FINAL), vn = stem + core.SHORT_SUFFIX + ".vrbook", vf = await read(fin, vn), head = await rep.readHead(vf), doc = await openPdf(bytes.slice());
-    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20270101b")); await doc.destroy();
+    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20270101c")); await doc.destroy();
     const said = `كلام الصوت في الملف الجديد ${(m.share * 100).toFixed(1)}%، والجمل تنلقى في صفحاتها ${(f.share * 100).toFixed(1)}% من ${f.all}`;
     if (m.share < 0.97 || f.share < 0.93) throw new Error("الملف الجديد ما يمشي مع صوته، فخليت القديم. " + said + (f.bad.length ? ` [${f.bad.slice(0, 12).join(" ")}]` : ""));
-    await write(fin, name, bytes); await write(fin, vn, await rep.withPages(vf, m.pages));
+    saving = true; await write(fin, name, bytes); await write(fin, vn, await rep.withPages(vf, m.pages));
     await update(stem, (x) => { x.report = { ...x.report, pages: report.pages, figures: figures.length, placed: report.placed.length, named: numbered }; x.repdf = Date.now(); });
     await driveForce(name); await driveForce(vn); syncDrive(); setLive(stem, null); await figNote("pdf");
     return { said: said + `، الصور ${numbered} مرقمة من ${report.placed.length}، وما انلقى ${report.unknown.length}` + (f.bad.length ? ` [${f.bad.slice(0, 12).join(" ")}]` : "") };
@@ -1270,7 +1273,7 @@ function syncDrive() {
 }
 async function driveForce(name) { const f = new Set((await kv("driveForce").catch(() => null)) || []); f.add(name); await kv("driveForce", [...f]); }
 /** What else the factory is doing, for the audio log (3.4): a slow minute of audio can then be read against it. */
-async function doing(tag, p) { tts.stats.doing.add(tag); try { return await p; } finally { tts.stats.doing.delete(tag); } }
+async function doing(tag, p) { tts.stats.doing.add(tag); try { return await p; } finally { tts.stats.doing.delete(tag); if (tag === "pdf") saving = false; } }
 /** 3.23 (his ask, Dec 29): a book's PDF and audio go up together, so a book still being made sends nothing yet. One without audio is «done» when its PDF is. */
 async function making() { return new Set((await queue().catch(() => [])).filter((b) => b.s && b.s.status !== "done").map((b) => b.stem)); }
 /** Finished files that have not arrived, PDF before its audio, in number order. */
@@ -1384,11 +1387,15 @@ async function figLack(b) {
   } finally { await pdf.destroy(); }
 }
 const FIG_V = "3.53";   // goes up when the search for figures gets better: books it stopped, or that still lacked one, get one more try by themselves
+async function figHeld(books) {
+  const held = (books || await queue().catch(() => [])).filter((x) => x.s && x.s.status === "failed" && x.s.failedAt === "hold" && /^ناقصته \d+ صورة/.test(x.s.note || "") && x.s.figTry !== FIG_V).sort((a, b) => (a.s.pages || 0) - (b.s.pages || 0))[0];   // the small ones first
+  if (!held) return false;
+  await update(held.stem, (x) => { Object.assign(x, { status: "replies", note: "", failedAt: null, toBuild: Date.now(), figTry: FIG_V }); }); poke(); return true;
+}
 async function figNext() {
   const seen = (await kv("figBooks").catch(() => null)) || {}, first = (await kv("audioFirst").catch(() => null)) || []; await ticks.load();
   const books = await queue().catch(() => []); if (first.length && books.some((x) => first.includes(x.num) && x.s && !["done", "failed"].includes(x.s.status))) return false;
-  const held = books.find((x) => x.s && x.s.status === "failed" && x.s.failedAt === "hold" && /^ناقصته \d+ صورة/.test(x.s.note || "") && x.s.figTry !== FIG_V);
-  if (held) { await update(held.stem, (x) => { Object.assign(x, { status: "replies", note: "", failedAt: null, toBuild: Date.now(), figTry: FIG_V }); }); poke(); return true; }
+  if (await figHeld(books)) return true;
   for (const k of Object.keys(seen)) if (seen[k].did === "missing" && seen[k].v !== FIG_V) delete seen[k];
   const titles = new Map((((await kv("chainList").catch(() => null)) || {}).rows || []).map((r) => [r.n, r.t]));
   const now = await kv("audio").catch(() => null);   // the book being read out now is left alone; its turn comes when its audio is whole
@@ -1405,12 +1412,16 @@ async function figNext() {
   } catch (e) { console.warn("figNext:", e); setLive(b.stem, null); await note({ did: "missing", out: [], why: String((e && e.message) || e).slice(0, 200) }); }
   poke(); return true;
 }
+let building = null;
 async function buildLane() {
   while (factoryOn) {
-    if (selfUpd) { await nap(5000); continue; }
-    const b = (await queue().catch(() => [])).find((x) => x.s && x.s.status === "replies" && x.s.toBuild);
+    if (selfUpd || updSoon) { await nap(5000); continue; }
+    const wait = (await queue().catch(() => [])).filter((x) => x.s && x.s.status === "replies" && x.s.toBuild), cut = localStorage.getItem(CUT_KEY); let b = wait.find((x) => x.stem !== cut);
+    if (!b && wait.length) { if (await figHeld().catch(() => false)) continue; b = wait[0]; }   // the slow one waits for the small ones that stopped
     if (!b) { if (!await onlyPdf() && !await figNext()) await nap(30000); continue; }
+    building = b.stem;
     try { await doing("pdf", notStuck(b.stem, buildNow(b.stem))); } catch (e) { await fail(b.stem, "build", e); }
+    building = null; if (cut === b.stem) localStorage.removeItem(CUT_KEY);
     poke();
   }
 }
@@ -1670,7 +1681,7 @@ for (const ev of ["pointerdown", "keydown", "wheel"]) addEventListener(ev, () =>
 const updRec = () => { try { return JSON.parse(localStorage.getItem(UPD_KEY) || "null"); } catch (e) { return null; } };
 function updNote(t) { const n = $("updNote"); if (!n) return; n.textContent = t || ""; n.classList.toggle("hide", !t); }
 /** Until nothing is half done (the audio has stopped at a sentence, no file is being written) and he hasn't touched the page for a while. */
-async function calm(quiet) { for (;;) { await sleep(2000); if (!(audioBusy || tts.stats.doing.size || pendingUpd || Date.now() - lastInput < quiet)) return; } }
+async function calm(quiet) { for (;;) { await sleep(2000); if (!(audioBusy || saving || [...tts.stats.doing].some((t) => t !== "pdf" || !updSoon || Date.now() - updSoon < UPD_WAIT) || pendingUpd || Date.now() - lastInput < quiet)) return; } }
 async function lookMyVersion() {
   if (selfUpd) return;
   let v = UPD_TEST;
@@ -1682,14 +1693,16 @@ async function lookMyVersion() {
     if (t.n >= 3) updNote(`النسخة ${v} ما تحمّلت بعد 3 محاولات: حدّث هالصفحة بنفسك لما يناسبك.`);
     return;
   }
+  if (tts.stats.doing.has("pdf") && (!updSoon || Date.now() - updSoon < UPD_WAIT)) { if (!updSoon) { updSoon = Date.now(); setTimeout(lookMyVersion, UPD_WAIT + 5000); } return; }
   selfUpd = v; poke();
   updNote(`فيه نسخة جديدة للمصنع (${v}): أحدّث الصفحة أول ما يخلص اللي شغال عليه الحين، والصوت يكمل من نفس الجملة.`);
   await calm(60000);
   if (root && !TEST) {
-    try { if ((await root.queryPermission({ mode: "readwrite" })) !== "granted") { localStorage.setItem(NOAUTO_KEY, "1"); selfUpd = null; poke(); return updNote(`فيه نسخة جديدة للمصنع (${v}): حدّث هالصفحة بنفسك لما يناسبك.`); } } catch (e) { /* ask nothing now */ }
+    try { if ((await root.queryPermission({ mode: "readwrite" })) !== "granted") { localStorage.setItem(NOAUTO_KEY, "1"); selfUpd = null; updSoon = 0; poke(); return updNote(`فيه نسخة جديدة للمصنع (${v}): حدّث هالصفحة بنفسك لما يناسبك.`); } } catch (e) { /* ask nothing now */ }
   }
   localStorage.setItem(UPD_KEY, JSON.stringify({ from: MY_VER, to: v, n: t && t.to === v ? t.n + 1 : 1, t: Date.now() }));
   if (TEST) sessionStorage.setItem("bsum_t_rl", "1");
+  if (tts.stats.doing.has("pdf") && building) localStorage.setItem(CUT_KEY, building);   // this one goes last next time
   location.reload();
 }
 setInterval(lookMyVersion, (UPD_TEST ? 0.25 : 5) * 60000);
