@@ -286,11 +286,11 @@ var sm=0.0;for(var c=0u;c<16u;c++){z[c]=vec4(0.0);}for(var j=0u;j<sn;j++){let p=
     for (let i = 0; i < I; i++) for (let o = 0; o < Ou; o++) for (let k = 0; k < K; k++) r[((k * O4 + (o >> 2)) * I + i) * 4 + (o & 3)] = a[(i * Ou + o) * K + k];
     const S2 = x.S * s, y = this.tmp(S2, Ou), w = this.put(r), len = this.len(S2);
     // old frames are leaky-ramped (0.1) as they are read. shift = 1: the last stage has one frame more, a mirror of frame 1 in front
-    const code = this.tl(S2) + `@compute @workgroup_size(${O4},4) fn main(@builtin(global_invocation_id) g:vec3<u32>){let c=g.x;let t=g.y;if(t>=LL()||c>=${O4}u){return;}let i=t*${O4}u+c;let sn=sg(t);if(sn==0u){y[i]=vec4(0.0);return;}
+    const code = this.tl(S2) + `@compute @workgroup_size(${O4},4) fn main(@builtin(global_invocation_id) g:vec3<u32>){let c=g.x;if(c>=${O4}u){return;}for(var jj=0u;jj<4u;jj++){let t=g.y*4u+jj;if(t>=LL()){return;}let i=t*${O4}u+c;let sn=sg(t);if(sn==0u){y[i]=vec4(0.0);continue;}
 ${shift ? `let s0=seg[sn-1u].z*${S2}u;let tt=select(t-1u,t+1u,t==s0);` : "let tt=t;"}var a=bi[c];let z=tt+${P}u;let f=z/${s}u;let k=z%${s}u;
 for(var j=0u;j<${I4}u;j++){var v=x[f*${I4}u+j];v=select(v*0.1,v,v>=vec4(0.0));let q=(k*${O4}u+c)*${I}u+j*4u;a+=w[q]*v.x+w[q+1u]*v.y+w[q+2u]*v.z+w[q+3u]*v.w;}
-if(f>0u){for(var j=0u;j<${I4}u;j++){var v=x[(f-1u)*${I4}u+j];v=select(v*0.1,v,v>=vec4(0.0));let q=((k+${s}u)*${O4}u+c)*${I}u+j*4u;a+=w[q]*v.x+w[q+1u]*v.y+w[q+2u]*v.z+w[q+3u]*v.w;}}y[i]=a${res ? "+rs[i]" : ""};}`;
-    this.step(`upconv ${I}>${Ou} S${x.S}`, code, [["x", "vec4<f32>", x.b], ["w", "vec4<f32>", w], ["bi", "vec4<f32>", this.vec(bn)], ["y", "vec4<f32>", y.b, "w"], this.so(S2), ...(shift ? [["seg", "vec4<u32>", this.cur.seg]] : []), ...(res ? [["rs", "vec4<f32>", res.b]] : [])], (n) => [1, Math.ceil(len(n) / 4)]);
+if(f>0u){for(var j=0u;j<${I4}u;j++){var v=x[(f-1u)*${I4}u+j];v=select(v*0.1,v,v>=vec4(0.0));let q=((k+${s}u)*${O4}u+c)*${I}u+j*4u;a+=w[q]*v.x+w[q+1u]*v.y+w[q+2u]*v.z+w[q+3u]*v.w;}}y[i]=a${res ? "+rs[i]" : ""};}}`;
+    this.step(`upconv ${I}>${Ou} S${x.S}`, code, [["x", "vec4<f32>", x.b], ["w", "vec4<f32>", w], ["bi", "vec4<f32>", this.vec(bn)], ["y", "vec4<f32>", y.b, "w"], this.so(S2), ...(shift ? [["seg", "vec4<u32>", this.cur.seg]] : []), ...(res ? [["rs", "vec4<f32>", res.b]] : [])], (n) => [1, Math.ceil(len(n) / 16)]);
     return y;
   }
   part2(c) {
