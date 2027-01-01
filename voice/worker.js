@@ -1,7 +1,8 @@
 // The fast voice engine in a worker of its own: text in, sound out (24 kHz). See kokoro-gpu.js for how it works.
 const V = self.location.search;
-const [{ Kokoro, Stream, readOnnx }, { wordsOf, voiceOf, styleOf, modelFile }] = await Promise.all([import("./kokoro-gpu.js" + V), import("./words.js" + V)]);
-let k, st, words, voice, chain = Promise.resolve();
+// asked for without waiting here: a worker that waits at its top level loses the messages that come meanwhile
+const libs = Promise.all([import("./kokoro-gpu.js" + V), import("./words.js" + V)]);
+let styleOf, k, st, words, voice, chain = Promise.resolve();
 // «Energy is never lost.», as this voice says it: its length and how loud each twentieth of a second is. Every start
 // says it once, and a card or driver that gets anything else is not used (the factory goes back to the old engine)
 const TRY = [0, 156, 86, 56, 85, 46, 147, 51, 16, 102, 68, 16, 56, 156, 86, 64, 85, 16, 54, 156, 76, 61, 62, 4, 0], LEN = 50400;
@@ -9,6 +10,7 @@ const LOUD = [0, 0, 0, 0, 0, 2, 693, 1567, 1479, 1416, 726, 451, 690, 819, 603, 
 const say = (ids) => new Promise((res, rej) => st.push({ ids, style: styleOf(voice, ids.length), done: (x, e) => (x ? res(x) : rej(e)) }));
 const bad = (x) => { let m = 0; for (let i = 0; i < x.length; i += 7) { const v = x[i]; if (!(v > -4 && v < 4)) return true; m = Math.max(m, Math.abs(v)); } return m < 1e-4; };
 async function load(o) {
+  const [{ Kokoro, Stream, readOnnx }, W] = await libs, { wordsOf, voiceOf, modelFile } = W; styleOf = W.styleOf;
   if (!navigator.gpu) throw new Error("no gpu in worker");
   const u8 = new Uint8Array(await (await modelFile("onnx/model.onnx", "transformers-cache", (loaded, total) => postMessage({ type: "progress", loaded, total }))).arrayBuffer());
   [words, voice] = await Promise.all([wordsOf(), voiceOf(o.voice)]);
