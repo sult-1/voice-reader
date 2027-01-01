@@ -409,7 +409,7 @@ export async function rescue(needs, found, book, env) {
   const whole = new Set();   // pages already given whole: never twice
   const caps = (p) => captions(book.boxes[p]).map((c) => c.rect), over = (a, b) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 0;
   /** all pieces that belong with the first one: next to it, no caption or running text between */
-  const chain = (p, list, first, cs) => { let r = first; const rest = [...list, ...(list.small || [])].filter((x) => x !== first); for (let more = true; more;) { more = false; for (const x of rest) { const u = union(r, x); if (contains(r, x) || Math.max(r.y0 - x.y1, x.y0 - r.y1) > 30 || Math.max(r.x0 - x.x1, x.x0 - r.x1) > 60 || cs.some((c) => inter(c, u)) || book.boxes[p].some((b) => b.text.length > 60 && inter(b, u) && !inter(b, r) && !inter(b, x))) continue; r = u; more = true; } } return r; };
+  const chain = (p, list, first, cs) => { let r = first; const rest = [...list, ...(list.small || [])].filter((x) => x !== first); for (let more = true; more;) { more = false; for (const x of rest) { const u = union(r, x); if (contains(r, x) || Math.max(r.y0 - x.y1, x.y0 - r.y1) > (H(r) < 30 ? 80 : 30) || Math.max(r.x0 - x.x1, x.x0 - r.x1) > 60 || cs.some((c) => inter(c, u)) || book.boxes[p].some((b) => b.text.length > 60 && inter(b, u) && !inter(b, r) && !inter(b, x))) continue; r = u; more = true; } } return r; };
   /** What stands right over (or under) a caption, up to the running text, whatever it is made of: thin drawings, tables in letters. null = an empty place. */
   const LICENCE = /©|licen[cs]e|creative\s*commons|rights reserved|fair use|copyright|courtesy of|ocw\.mit/i;
   const strip = async (p, c, up, cs, far = 60) => {
@@ -423,7 +423,7 @@ export async function rescue(needs, found, book, env) {
     const ink = inkRegions(img, pw, ph, book.boxes[p]).filter((x) => ok(x) && W(x) >= 10 && H(x) >= 2 && !(H(x) < 8 && W(x) > 0.6 * pw)), txt = B.filter((b) => ok(b) && !LICENCE.test(b.text));
     // from the caption outward, as long as the pieces follow one another
     const L = [...ink.map((x) => ({ x, i: 1 })), ...txt.map((x) => ({ x, i: 0 }))].sort((a, b) => up ? b.x.y1 - a.x.y1 : a.x.y0 - b.x.y0); let rect = null, e = up ? c.y0 : c.y1, n = 0, k = 0, thin = 0;
-    for (const { x, i } of L) { if ((up ? e - x.y1 : x.y0 - e) > (rect ? 30 : far)) break; const u = { x0: x.x0, y0: x.y0, x1: x.x1, y1: x.y1 }; rect = rect ? union(rect, u) : u; e = up ? Math.min(e, x.y0) : Math.max(e, x.y1); if (!i) n++; else if (H(x) >= 8) k++; else thin++; }
+    for (const { x, i } of L) { if ((up ? e - x.y1 : x.y0 - e) > (rect ? H(rect) < 30 ? 80 : 30 : far)) break; const u = { x0: x.x0, y0: x.y0, x1: x.x1, y1: x.y1 }; rect = rect ? union(rect, u) : u; e = up ? Math.min(e, x.y0) : Math.max(e, x.y1); if (!i) n++; else if (H(x) >= 8) k++; else thin++; }
     return rect && (k || n >= 4 || thin && n >= 2) && H(rect) >= 10 && W(rect) >= 40 ? rect : null;
   };
   /** A table or listing between ruled lines over (or under) the caption, whatever the length of its rows. */
@@ -499,7 +499,11 @@ export const pageLook = (pdf, canvas) => async (p) => {
   // 3.53: an even light tint over much of the page (the grey boxes of book 59) is paper, not a drawing
   for (let i = 0; i < d.length; i += 4 * 37) { const k = (d[i] >> 2) << 12 | (d[i + 1] >> 2) << 6 | d[i + 2] >> 2; seen.set(k, (seen.get(k) || 0) + 1); }
   for (const [k, n] of seen) { if (n * 37 * 4 < 0.08 * d.length) continue; const r = (k >> 12 & 63) * 4 + 2, g = (k >> 6 & 63) * 4 + 2, b = (k & 63) * 4 + 2; if (Math.min(r, g, b) < 200 || Math.min(r, g, b) > 249) continue;
-    for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - r) < 7 && Math.abs(d[i + 1] - g) < 7 && Math.abs(d[i + 2] - b) < 7) d[i] = d[i + 1] = d[i + 2] = 255; }
+    const w = cv.width, h = cv.height, rows = new Uint32Array(h), cols = new Uint32Array(w);
+    for (let i = 0, k = 0; i < d.length; i += 4, k++) if (Math.abs(d[i] - r) < 7 && Math.abs(d[i + 1] - g) < 7 && Math.abs(d[i + 2] - b) < 7) { d[i] = d[i + 1] = d[i + 2] = 255; rows[k / w | 0]++; cols[k % w]++; }
+    // the line around the box goes with it: else the box reads as one big drawing
+    const ends = (a, min) => { const on = []; for (let i = 0; i < a.length; i++) if (a[i] > min) on.push(i); return on.length ? [on[0], on[on.length - 1]] : [0, 0]; }, [y0, y1] = ends(rows, 0.1 * w), [x0, x1] = ends(cols, 0.03 * h), wipe = (x, y) => { if (x < 0 || y < 0 || x >= w || y >= h) return; const i = (y * w + x) * 4; d[i] = d[i + 1] = d[i + 2] = 255; };
+    for (let e = -4; e <= 3; e++) { for (let y = y0 - 4; y <= y1 + 4; y++) { wipe(x0 + e, y); wipe(x1 - e, y); } for (let x = x0 - 4; x <= x1 + 4; x++) { wipe(x, y0 + e); wipe(x, y1 - e); } } }
   return img;
 };
 
