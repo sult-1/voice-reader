@@ -324,7 +324,7 @@ export function needsOf(parts) {
     let g = 0, at = 0; const by = [...plain(p.text || p.clean).matchAll(new RegExp(mk.source + "|^[ \\t]*=== PAGE (\\d+) ===[ \\t]*$", "gim"))].filter((x) => { if (x[2]) g = +x[2]; else x.by = g >= lo && g <= hi ? g : 0; return !x[2]; }).map((x) => x.by);   // Gemini now and then keeps the «=== PAGE 462 ===» lines: they tell the page a marker stands on
     for (const m of said.matchAll(mk)) { const here = by[at++] || 0; for (const raw of splitMarker(m[1])) {
       const pg = /^p(?:age|\.)?\s*(\d+)/i.exec(raw);
-      if (pg) add({ raw, page: +pg[1], lo, hi }); else if (new RegExp("^" + NUM + "$").test(raw.trim())) add({ raw, id: tight(raw), lo, hi, by: here }); else if (coreId(raw)) add({ raw, id: coreId(raw), lo, hi, by: here }); else add({ raw, label: raw.trim(), lo, hi });
+      if (pg) add({ raw, page: +pg[1], lo, hi }); else if (new RegExp("^" + NUM + "$").test(raw.trim())) add({ raw, id: tight(raw), lo, hi, by: here }); else if (coreId(raw)) add({ raw, id: coreId(raw), lo, hi, by: here }); else add({ raw, label: raw.trim(), lo, hi, by: here });
     } }
     for (const m of said.replace(mk, " ").matchAll(new RegExp(`\\b(?:Figures?|Figs?\\.?|FIGURE)\\s*(${NUM})`, "g"))) { const id = tight(m[1]); if (/\./.test(id) && !seen.has(id)) add({ raw: id, id, lo, hi, said: true }); }
   }
@@ -332,6 +332,11 @@ export function needsOf(parts) {
 }
 export const sameFig = (id, k) => { const a = k.split("-")[0]; return a === id || k === id || a === id.replace(/(\d)[A-Ha-h]$/, "$1") || a.startsWith(id) && /^[A-Ha-h]$/.test(a.slice(id.length)); };
 
+/** «1 (Box 1.1)», «1, BOX 2.3», «Box 1.14 Fig. 2», «Box 1.10.1» -> "1@1.1": which figure of which box (book 59). */
+const boxOf = (t) => { const m = /\bbox\s*((?:[A-Z]?\d+)(?:[.-]\d+)*)/i.exec(t); if (!m) return null; let b = m[1].replace(/-/g, ".").split("."), n = (/\d+/.exec(t.slice(0, m.index)) || /\d+/.exec(t.slice(m.index + m[0].length)) || [])[0]; if (!n && b.length > 2) n = b.pop(); return (n || "1") + "@" + b.join("."); };
+const bareLabel = (t) => String(t).replace(new RegExp("^\\s*[\\[(]?\\s*" + FWORD + "\\s*"), "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+/** Is this the caption of a figure known by a label, not a number? */
+const labelled = (label, line) => { const b = boxOf(label); if (b) return new RegExp("^\\s*[\\[(]?\\s*" + FWORD).test(line) && boxOf(line.slice(0, 40)) === b; const a = bareLabel(label.split(",")[0]); return a.length > 4 && bareLabel(line).startsWith(a); };
 /** Where the book writes this figure's caption: [{p (0-based), rect, text}], the part's own pages first. */
 function spots(n, book) {
   const out = [], base = n.id && n.id.replace(/(\d)[A-Ha-h]$/, "$1"), lab = n.label && tight(n.label.split(",")[0]).toLowerCase(), head = new RegExp("^\\s*[\\[(]?\\s*" + FWORD + "\\s*");
@@ -341,7 +346,7 @@ function spots(n, book) {
       const t = L[i].text, m = head.exec(t); if (m) on++;
       let ok = false;
       if (base && m) { const rest = t.slice(m[0].length), at = new RegExp("^" + base.replace(/\./g, "\\s?[.–-]\\s?")).exec(rest), r = at && rest.slice(at[0].length); ok = !!at && !/^(?:\d|[.–-]\d)/.test(r) && !SENTENCE.test(rest.replace(new RegExp("^\\s*" + NUM), "")); }   // 3.53: "4.15. 700 hPa" is 4.15
-      else if (lab && lab.length > 4) ok = tight(t).toLowerCase().startsWith(lab);
+      else if (n.label) ok = labelled(n.label, t);
       if (!ok) continue;
       let rect = { x0: L[i].x0, y0: L[i].y0, x1: L[i].x1, y1: L[i].y1 }, text = t;
       const only = new RegExp("^\\s*" + FWORD + "\\s*" + NUM + "\\s*$").test(t);
@@ -443,9 +448,13 @@ export async function rescue(needs, found, book, env) {
         continue; }
       l.sort((a, b) => W(b) * H(b) - W(a) * H(a)); const r = labels(p, chain(p, l, l[0], [])); out.push({ id: `p${n.page}-1`, page: n.page, rect: r, y: r.y0, caption: "", again: true }); n.state = "again"; continue;
     }
-    const key = n.id || tight(n.label); if (all().some((f) => sameFig(key, f.id))) { n.state = "ok"; continue; }
+    const key = n.id || tight(n.label);
+    if (n.label) { const i = found.findIndex((f) => f.caption && labelled(n.label, f.caption) && f.page >= n.lo && f.page <= n.hi); if (i >= 0) { const f = found.splice(i, 1)[0]; out.push({ ...f, id: key, again: true }); n.state = "ok"; n.at = f.page; continue; } }   // it was found under its bare number
+    if (all().some((f) => sameFig(key, f.id))) { n.state = "ok"; continue; }
     let at = spots(n, book); if (!at.length) at = inLine(n, book); if (!at.length) at = inChapter(n, book); if (!at.length) at = inLine(n, book, true); if (!at.length) {
-      n.state = n.said || n.label ? "none" : "missing"; if (n.state === "none" || !n.id) continue;
+      n.state = n.said || n.label ? "none" : "missing";
+      if (n.label && n.by && n.by <= book.boxes.length) { const q = n.by - 1, im = await look(q), [pw, ph] = book.sizes[q]; if (pictures(im, pw, ph, book.boxes[q], []).length) { n.state = "page"; n.at = n.by; if (whole.has(q)) n.twin = true; else { whole.add(q); out.push({ id: key, page: n.by, rect: wholePage(q), y: 0, caption: "", again: true }); } } }
+      if (n.state !== "missing" || !n.id) continue;
       // its caption can't be read (letters inside the picture): the part's page that names it and holds pictures
       const num = new RegExp("(?:^|[^\\d.])" + n.id.replace(/(\d)[A-Ha-h]$/, "$1").replace(/\./g, "\\s?[.–-]\\s?") + "(?!\\d|[.–-]\\d)"), on = []; for (let q = n.lo - 1; q < Math.min(n.hi, book.boxes.length); q++) { const h = book.boxes[q].filter((b) => num.test(b.text)); if (h.length) on.push({ q, v: Math.min(...h.map((b) => b.text.search(num) + b.text.length / 100)) }); }
       // 3.53: a page whose pictures went to other captions counts too; then the line that begins with the number («Definition 5.3.31»), then the marker's own page
