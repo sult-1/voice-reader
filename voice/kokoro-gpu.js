@@ -459,9 +459,9 @@ export class Stream {
       }, (e) => { this.reading = false; for (const it of b) it.done(null, e); this.fail(e); });
     }
     while (this.ready.length && this.going < 2) {
-      const g = this.ready.shift(); this.going++; const t0 = performance.now(), from = Math.max(t0, this.lastEnd || 0);
+      const g = this.ready.shift(); this.going++; const t0 = performance.now();
       k.speak(g.ci, g.from, g.to, () => { if (g.last) { this.free.push(g.ci); this.pump(); } }).then((r) => {
-        this.going--; this.lastEnd = performance.now(); const ms = this.lastEnd - from, n = r.reduce((a, x) => a + x.length, 0); this.busyMs += ms; this.batches++; r.forEach((x, i) => { this.sec += x.length / 24000; g.items[i].done(x, null, ms * x.length / n); }); this.pump();
+        this.going--; const now = performance.now(), ms = now - Math.max(t0, this.lastEnd || 0); this.lastEnd = now; const n = r.reduce((a, x) => a + x.length, 0); this.busyMs += ms; this.batches++; r.forEach((x, i) => { this.sec += x.length / 24000; g.items[i].done(x, null, ms * x.length / n); }); this.pump();
       }, (e) => { this.going--; for (const it of g.items) it.done(null, e); this.fail(e); });
     }
   }

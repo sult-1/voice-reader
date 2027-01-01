@@ -1,6 +1,6 @@
 // «سير الكتب»: one line per number, from the finder's list (its file in «تحت الشغل») and the
 // factory's own books. It only shows; the round tick beside a number is his own («قريته») and changes only itself.
-import * as ticks from "./ticks.js?v=20270101g";
+import * as ticks from "./ticks.js?v=20270101h";
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const STEPS = ["الملف", "التلخيص", "الصوت", "الدرايف"];
 

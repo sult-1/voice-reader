@@ -5,7 +5,7 @@
 // env = { PDFLib, fontkit, marked, fonts: {regular, bold, italic, bolditalic, mono, sans, sansbold},
 //         renderMath(tex, display, sizePt) -> Promise<{png, w, h, depth} | null> }
 
-import { splitMarker, sameFig, coreId } from "./figures.js?v=20270101g";
+import { splitMarker, sameFig, coreId } from "./figures.js?v=20270101h";
 const MARKER = /\[\s*(?:FIGURE|FIG\.?|الشكل|شكل)\s*[:#]?\s*([^\]\n]{1,90}?)\s*\]/gi;
 const ARABIC = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
 const RTL_CHAR = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
