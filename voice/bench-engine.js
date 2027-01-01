@@ -1,5 +1,5 @@
 // Times the new engine on real text. Used by hand from a small tab; not part of the factory.
-import { Kokoro, readOnnx, GAP } from "./kokoro-gpu.js";
+const { Kokoro, readOnnx, GAP } = await import("./kokoro-gpu.js" + new URL(import.meta.url).search);
 import { wordsOf, voiceOf, styleOf, modelFile } from "./words.js";
 export async function bench(texts, { frames = 2400, tokens = 1600, segs = 48, profile = false, log = () => {} } = {}) {
   const R = {}; let t = performance.now();
