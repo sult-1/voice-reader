@@ -72,7 +72,7 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
 </head>
 <body>
 <div class="top">
-  <h1>لوحة الأسهم <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 6.3</small></h1>
+  <h1>لوحة الأسهم <small style="font-size:12px;font-weight:normal;opacity:.6">نسخة 6.4</small></h1>
   <div class="row" style="margin:0">
     <select id="ticker" aria-label="السهم"></select>
     <button id="refresh" title="يجيب كل شي من جديد الحين">↻ حدّث البيانات</button>
@@ -101,7 +101,7 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="panel" id="hisPanel"><h2>خطتك: أبريل لين ديسمبر 2027</h2><div id="hisPlan"></div></div>
     <div class="panel" id="splitPanel"><h2>حركة اليوم: السوق وتسلا نفسها</h2><div id="split"></div></div>
     <div class="panel" id="planPanel"><h2>خطة المختبر وأرقامها</h2><div id="plan"></div></div>
-    <div class="panel"><details class="fold" id="indFold" open><summary><b>المؤشرات</b> <span class="muted">(الحجم، بيتا، RSI، المتوسطات، العقود وغيرها)</span></summary><div class="grid" id="grid" style="margin-top:6px"></div>
+    <div class="panel"><details class="fold" id="indFold" open><summary><b>المؤشرات</b> <span class="muted">(الحجم، بيتا، RSI، المتوسطات، العقود وغيرها)</span></summary><div class="grid" id="grid" style="margin-top:6px"></div><div id="shortBox"></div>
       <div class="muted" style="margin-top:6px">الكرت الأحمر = رقمه قديم أثناء السوق. الحسابات من بيانات ياهو اليومية والسعر اللحظي.</div></details></div>
     <div class="panel"><h2>السعر سنة <span class="muted legend"><span style="background:var(--acc)"></span>السعر<span style="background:#e08a00"></span>متوسط 50<span style="background:#8a59d6"></span>متوسط 200</span></h2><svg id="chart"></svg></div>
     <div class="panel"><h2>السوق <span id="marketAt" class="muted"></span></h2><div class="market" id="market"></div></div>
@@ -214,6 +214,6 @@ label.f{display:grid;gap:2px;font-size:13px;color:var(--mute)}
     <div class="panel muted">اللوحة تقرأ بس. ما تشتري ولا تبيع ولا تعدّل أي أمر في أي موقع.</div>
   </section>
 </div>
-<script type="module" src="app.js?v=6.3"></script>
+<script type="module" src="app.js?v=6.4"></script>
 </body>
 </html>
