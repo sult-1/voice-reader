@@ -75,6 +75,8 @@ export class Kokoro {
   }
   // scratch buffers, handed out and taken back while the layers are laid out (the layout is the same for every batch)
   tmp(S, C) { const n = (S ? this.opt.frames * S + 8 : this.opt.tokens + 8) * r4(C) * 4, key = Math.ceil(n / 65536), l = this.pool.get(key) || []; const b = l.pop() || this.buf(key * 65536); b.key = key; return { b, S, C }; }
+  /** a buffer of its own, for what a batch keeps between its halves (the other batch's work must not land in it) */
+  keep(S, C) { return { b: this.buf((S ? this.opt.frames * S + 8 : this.opt.tokens + 8) * r4(C) * 4), S, C }; }
   free(...xs) { for (const x of xs) { const l = this.pool.get(x.b.key) || []; l.push(x.b); this.pool.set(x.b.key, l); } }
 
   /** WGSL: L = frames on this timeline; sg(t) = 1 + the sentence frame t belongs to, 0 in a gap. */
@@ -151,21 +153,21 @@ for(var c=0u;c<${C4}u;c++){var v=(x[o+c]-m)*r;${ada ? `let e=(s-1u)*${this.gainN
   }
   vec1(name) { const c = this.vcache || (this.vcache = {}); return c[name] || (c[name] = this.vec(name)); }
   /** x then the style (128 numbers a sentence, from `off` of the voice's 256) after it */
-  catStyle(x) {
-    const C4 = r4(x.C) / 4, y = this.tmp(x.S, x.C + 128), len = this.len(x.S);
+  catStyle(x, out = null) {
+    const C4 = r4(x.C) / 4, y = out || this.tmp(x.S, x.C + 128), len = this.len(x.S);
     this.step("cat style", this.tl(x.S) + `@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) q:vec3<u32>){let t=q.x;if(t>=LL()){return;}let s=sg(t);let o=t*${C4 + 32}u;for(var c=0u;c<${C4}u;c++){y[o+c]=x[t*${C4}u+c];}for(var c=0u;c<32u;c++){if(s==0u){y[o+${C4}u+c]=vec4(0.0);}else{y[o+${C4}u+c]=sty[(s-1u)*64u+32u+c];}}}`,
       [["x", "vec4<f32>", x.b], ["y", "vec4<f32>", y.b, "w"], ["sty", "vec4<f32>", this.cur.style], this.so(x.S)], (n) => [Math.ceil(len(n) / 64)]);
     return y;
   }
   /** Both directions of an LSTM, 256 cells each. Its input part is one matrix product over the whole timeline; the
    *  part that must go word by word runs as one group of 256 per sentence and direction. */
-  lstm(x, [wn, rn, bn]) {
+  lstm(x, [wn, rn, bn], out = null) {
     const w = this.W[wn], I = w.dims[2], a = w.f(), lw = new Float32Array(2048 * I);
     for (let d = 0; d < 2; d++) lw.set(a.subarray(d * 1024 * I, (d + 1) * 1024 * I), d * 1024 * I);
     this.W["~" + wn] = { dims: [2048, I], f: () => lw };
     const ba = this.W[bn].f(), b2 = new Float32Array(2048);
     for (let d = 0; d < 2; d++) for (let i = 0; i < 1024; i++) b2[d * 1024 + i] = ba[d * 2048 + i] + ba[d * 2048 + 1024 + i];
-    const pre = this.conv(x, this.convW("~" + wn), this.put(b2)), R = this.put(this.W[rn].f()), y = this.tmp(x.S, 512);   // R: [dir][gate iofc × 256][256]
+    const pre = this.conv(x, this.convW("~" + wn), this.put(b2)), R = this.put(this.W[rn].f()), y = out || this.tmp(x.S, 512);   // R: [dir][gate iofc × 256][256]
     delete this.W["~" + wn];
     const code = `var<workgroup> h:array<vec4<f32>,64>;var<workgroup> ph:array<f32,256>;
 @compute @workgroup_size(256) fn main(@builtin(workgroup_id) wg:vec3<u32>,@builtin(local_invocation_id) l:vec3<u32>){let si=wg.x;let d=wg.y;if(si>=u.N){return;}${this.rng(x.S)}let e=l.x;if(e<64u){h[e]=vec4(0.0);}var c=0.0;let n=sn;
@@ -231,7 +233,7 @@ var sm=0.0;z0=vec4(0.0);z1=vec4(0.0);z2=vec4(0.0);z3=vec4(0.0);z4=vec4(0.0);z5=v
     // how long each sound lasts
     const P = "encoder.predictor.", L = (w) => ["onnx::LSTM_" + w, "onnx::LSTM_" + (w + 1), "onnx::LSTM_" + (w - 1)];
     let z = this.catStyle(d); this.free(d);
-    for (const [i, w] of [[1, 6749], [3, 6794], [5, 6839]]) { const a = this.lstm(z, L(w)); this.free(z); const b = this.layerNorm(a, null, null, 1e-5, { ada: P + "text_encoder.lstms." + i }); this.free(a); z = this.catStyle(b); this.free(b); }
+    for (const [i, w] of [[1, 6749], [3, 6794], [5, 6839]]) { const a = this.lstm(z, L(w)); this.free(z); const b = this.layerNorm(a, null, null, 1e-5, { ada: P + "text_encoder.lstms." + i }); this.free(a); z = this.catStyle(b, i === 5 ? this.keep(0, 640) : null); this.free(b); }
     c.d = z;                                  // kept: what the melody is made from
     const a = this.lstm(z, L(6884)), du = this.lin(a, "onnx::MatMul_6886", P + "duration_proj.linear_layer.bias"); this.free(a);
     this.step("durations", `@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) q:vec3<u32>){let t=q.x;if(t>=u.T){return;}var s=0.0;for(var c=0u;c<50u;c++){s+=1.0/(1.0+exp(-x[t*52u+c]));}y[t]=s;}`, [["x", "f32", du.b], ["y", "f32", c.dur, "w"]], (n) => [Math.ceil(n.T / 64)]); this.free(du);
@@ -239,7 +241,7 @@ var sm=0.0;z0=vec4(0.0);z1=vec4(0.0);z2=vec4(0.0);z3=vec4(0.0);z4=vec4(0.0);z5=v
     let t = this.tmp(0, 512);
     this.step("embed2", this.tl(0) + `@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) q:vec3<u32>){let t=q.x;if(t>=u.T){return;}let s=sg(t);for(var c=0u;c<128u;c++){if(s==0u){y[t*128u+c]=vec4(0.0);}else{y[t*128u+c]=we[tok[t].x*128u+c];}}}`, [["tok", "vec2<u32>", c.tok], ["we", "vec4<f32>", this.vec1("encoder.text_encoder.embedding.weight")], ["y", "vec4<f32>", t.b, "w"], this.so(0)], (n) => [Math.ceil(n.T / 64)]);
     for (let i = 0; i < 3; i++) { const e = "encoder.text_encoder.cnn." + i, b = this.conv(t, this.convW(`/encoder/text_encoder/cnn.${i}/Mul_output_0`), this.vec(e + ".0.bias")); this.free(t); t = this.layerNorm(b, e + ".1.gamma", e + ".1.beta", 1e-5, { act: 0.2 }); this.free(b); }
-    c.t = this.lstm(t, L(6930)); this.free(t);
+    c.t = this.lstm(t, L(6930), this.keep(0, 512)); this.free(t);
     c.s1 = c.steps;
   }
   bertBias() { const n = Object.keys(this.W).find((k) => /bert_encoder\.bias$/.test(k)); if (!n) throw new Error("no bert_encoder bias"); return n; }
