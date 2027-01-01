@@ -11,23 +11,23 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20270101d";
-import { marked } from "./vendor/marked.esm.js?v=20270101d";
-import * as core from "./core.js?v=20270101d";
-import { readBook, textLines } from "./pdftext.js?v=20270101d";
-import { findFigures, needsOf, sameFig, rescue, pageLook } from "./figures.js?v=20270101d";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20270101d";
-import { svgToPng } from "./mathsvg.js?v=20270101d";
-import * as tts from "./tts.js?v=20270101d";
-import * as web from "./drivesend.js?v=20270101d";
-import * as rev from "./review.js?v=20270101d";
-import * as rep from "./repdf.js?v=20270101d";
-import { paintChain } from "./chain.js?v=20270101d";
-import * as ticks from "./ticks.js?v=20270101d";   // «قريته»: his own green tick
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20270101d";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20270101e";
+import { marked } from "./vendor/marked.esm.js?v=20270101e";
+import * as core from "./core.js?v=20270101e";
+import { readBook, textLines } from "./pdftext.js?v=20270101e";
+import { findFigures, needsOf, sameFig, rescue, pageLook } from "./figures.js?v=20270101e";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20270101e";
+import { svgToPng } from "./mathsvg.js?v=20270101e";
+import * as tts from "./tts.js?v=20270101e";
+import * as web from "./drivesend.js?v=20270101e";
+import * as rev from "./review.js?v=20270101e";
+import * as rep from "./repdf.js?v=20270101e";
+import { paintChain } from "./chain.js?v=20270101e";
+import * as ticks from "./ticks.js?v=20270101e";   // «قريته»: his own green tick
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20270101e";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20270101d";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20270101e";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -868,7 +868,7 @@ async function build(stem, anyway, only) {
   if (only) {   // 3.46: the PDF alone; its finished audio stays and only learns where the new pages start
     setLive(stem, "ملف الـPDF بس: أطابق صفحاته مع الصوت الموجود…", 0.97);
     const fin = await sub(root, FINAL), vn = stem + core.SHORT_SUFFIX + ".vrbook", vf = await read(fin, vn), head = await rep.readHead(vf), doc = await openPdf(bytes.slice());
-    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20270101d")); await doc.destroy();
+    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20270101e")); await doc.destroy();
     const said = `كلام الصوت في الملف الجديد ${(m.share * 100).toFixed(1)}%، والجمل تنلقى في صفحاتها ${(f.share * 100).toFixed(1)}% من ${f.all}`;
     if (m.share < 0.97 || f.share < 0.93) throw new Error("الملف الجديد ما يمشي مع صوته، فخليت القديم. " + said + (f.bad.length ? ` [${f.bad.slice(0, 12).join(" ")}]` : ""));
     saving = true; await write(fin, name, bytes); await write(fin, vn, await rep.withPages(vf, m.pages));
@@ -1148,6 +1148,9 @@ const titleNum = (stem) => (Number.isFinite(numOf(stem)) ? numOf(stem) + ". " : 
 
 // ---------------------------------------------------------------- audio --
 const audioMode = () => (tts.superMode() ? "super" : tts.lightMode() ? "light" + tts.lightPower() : tts.gameMode() ? "game" : "normal");
+// 3.57: a short rest for the audio while a faster engine is timed on his card (a time in localStorage «bsum.holdAudio»,
+// at most 20 minutes ahead, so a forgotten one ends by itself): it stops after its sentence and carries on from there
+const audioHeld = () => { try { const d = +localStorage.getItem("bsum.holdAudio") - Date.now(); return d > 0 && d < 20 * 60000; } catch (e) { return false; } };
 let audioBusy = false;
 async function makeAudio(stem) {
   audioBusy = true;
@@ -1189,7 +1192,7 @@ async function makeAudio0(stem) {
     putPart: async (n, b) => { await kv(partKey(stem, n), b); return (await kv(partKey(stem, n))) || b; },   // the copy read back lives on disk, not in memory
     getPart: (n) => kv(partKey(stem, n)),
     onStatus: (t, f) => setLive(stem, t, f),
-    shouldStop: () => !factoryOn || audioMode() !== mode || !!selfUpd || stale.has(stem) || giveWay === stem,
+    shouldStop: () => !factoryOn || audioHeld() || audioMode() !== mode || !!selfUpd || stale.has(stem) || giveWay === stem,
   });
   if (stale.delete(stem)) { await dropAudio(stem); return setLive(stem, null); }
   if (!blob) { giveWay = ""; return setLive(stem, null); }       // factory stopped, or it gave way; carries on later
@@ -1459,7 +1462,7 @@ let giveWay = "";
 setInterval(async () => { try { const a = audioBusy && await kv("audio"); if (!a) return; const l = (await kv("audioFirst")) || []; if (!l.length) return; const f = (await firstBooks(await queue()))[0], at = l.indexOf(numOf(a.stem)); if (f && f.stem !== a.stem && (at < 0 || l.indexOf(f.num) < at)) giveWay = a.stem; } catch (e) { /* next time */ } }, 30000);
 async function audioLane() {
   while (factoryOn) {
-    if (selfUpd) { await nap(5000); continue; }
+    if (selfUpd || audioHeld()) { await nap(5000); continue; }
     const books = await queue().catch(() => []);
     const saved = await kv("audio").catch(() => null);             // a book whose audio was half done goes first
     // 3.49 (his ask, Dec 31: the ones he reads next are to be ready when he gets to them): kv «audioFirst» = numbers whose audio comes before all others, in that order
