@@ -5,7 +5,7 @@
 // env = { PDFLib, fontkit, marked, fonts: {regular, bold, italic, bolditalic, mono, sans, sansbold},
 //         renderMath(tex, display, sizePt) -> Promise<{png, w, h, depth} | null> }
 
-import { splitMarker, sameFig, coreId } from "./figures.js?v=20270101c";
+import { splitMarker, sameFig, coreId } from "./figures.js?v=20270101d";
 const MARKER = /\[\s*(?:FIGURE|FIG\.?|الشكل|شكل)\s*[:#]?\s*([^\]\n]{1,90}?)\s*\]/gi;
 const ARABIC = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
 const RTL_CHAR = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
@@ -209,7 +209,10 @@ export async function buildPdf(env, doc) {
   const report = { placed: [], unknown: [], mathOk: 0, mathFailed: [] };
   const figMap = new Map(doc.figures.map((f) => [f.id, f]));
   const imgCache = new Map(), drawn = new Map();
-  const embedPng = async (bytes) => { if (!imgCache.has(bytes)) imgCache.set(bytes, await pdf.embedPng(bytes)); return imgCache.get(bytes); };
+  // 3.56: pdf-lib keeps every picture unpacked until the file is saved: 1,326 pictures (book 58) were gigabytes, and the page froze for 20 minutes.
+  // embed() packs it at once; env.tick lets the page breathe and shows it is moving.
+  let packed = 0;
+  const embedPng = async (bytes) => { if (!imgCache.has(bytes)) { const im = await pdf.embedPng(bytes); await im.embed(); imgCache.set(bytes, im); if (env.tick) await env.tick(++packed); } return imgCache.get(bytes); };
 
   const pages = [];
   let page, y;

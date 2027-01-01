@@ -11,23 +11,23 @@
 //   Audio lane: turns each finished PDF into a .vrbook with the voice
 //     reader's own converter (tts.js).
 // Every step is saved, so a reload carries on where it stopped.
-import * as pdfjs from "./vendor/pdf.min.mjs?v=20270101c";
-import { marked } from "./vendor/marked.esm.js?v=20270101c";
-import * as core from "./core.js?v=20270101c";
-import { readBook, textLines } from "./pdftext.js?v=20270101c";
-import { findFigures, needsOf, sameFig, rescue, pageLook } from "./figures.js?v=20270101c";
-import { buildPdf, badEquations } from "./pdfbuild.js?v=20270101c";
-import { svgToPng } from "./mathsvg.js?v=20270101c";
-import * as tts from "./tts.js?v=20270101c";
-import * as web from "./drivesend.js?v=20270101c";
-import * as rev from "./review.js?v=20270101c";
-import * as rep from "./repdf.js?v=20270101c";
-import { paintChain } from "./chain.js?v=20270101c";
-import * as ticks from "./ticks.js?v=20270101c";   // «قريته»: his own green tick
-import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20270101c";   // keep time in the background
+import * as pdfjs from "./vendor/pdf.min.mjs?v=20270101d";
+import { marked } from "./vendor/marked.esm.js?v=20270101d";
+import * as core from "./core.js?v=20270101d";
+import { readBook, textLines } from "./pdftext.js?v=20270101d";
+import { findFigures, needsOf, sameFig, rescue, pageLook } from "./figures.js?v=20270101d";
+import { buildPdf, badEquations } from "./pdfbuild.js?v=20270101d";
+import { svgToPng } from "./mathsvg.js?v=20270101d";
+import * as tts from "./tts.js?v=20270101d";
+import * as web from "./drivesend.js?v=20270101d";
+import * as rev from "./review.js?v=20270101d";
+import * as rep from "./repdf.js?v=20270101d";
+import { paintChain } from "./chain.js?v=20270101d";
+import * as ticks from "./ticks.js?v=20270101d";   // «قريته»: his own green tick
+import { setTimeout, clearTimeout, setInterval, keepAwake } from "./timers.js?v=20270101d";   // keep time in the background
 
 const HERE = new URL("./", import.meta.url).href;
-pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20270101c";
+pdfjs.GlobalWorkerOptions.workerSrc = HERE + "vendor/pdf.worker.min.mjs?v=20270101d";
 const PDF_OPTS = { standardFontDataUrl: HERE + "vendor/standard_fonts/", cMapUrl: HERE + "vendor/cmaps/", cMapPacked: true, verbosity: 0 };
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test"), FAKE = TEST && Q.get("fake"), NO_AUDIO = TEST && Q.get("audio") === "0";
@@ -847,7 +847,8 @@ async function build(stem, anyway, only) {
   const rtl = (all.match(/[\u0600-\u06FF]/g) || []).length > (all.match(/[A-Za-z]/g) || []).length;
   setLive(stem, "أبني الـPDF: أكتب الملف…", 0.9);
   const { bytes, report } = await buildPdf(
-    { PDFLib: window.PDFLib, fontkit: window.fontkit, marked, fonts, renderMath },
+    { PDFLib: window.PDFLib, fontkit: window.fontkit, marked, fonts, renderMath,
+      tick: async (n) => { if (n % 20 === 0) setLive(stem, `أبني الـPDF: أكتب الملف (${n} صورة ومعادلة)`, 0.9 + 0.09 * Math.min(1, n / (figures.length + 1500))); if (n % 4 === 0) await new Promise((r) => setTimeout(r, 0)); } },
     { title: stem + core.SHORT_SUFFIX, parts, figures, edges: core.edgeWords(book), overview, rtl, toc });
   if (report.mathFailed.length && !anyway) {
     setLive(stem, null);
@@ -867,7 +868,7 @@ async function build(stem, anyway, only) {
   if (only) {   // 3.46: the PDF alone; its finished audio stays and only learns where the new pages start
     setLive(stem, "ملف الـPDF بس: أطابق صفحاته مع الصوت الموجود…", 0.97);
     const fin = await sub(root, FINAL), vn = stem + core.SHORT_SUFFIX + ".vrbook", vf = await read(fin, vn), head = await rep.readHead(vf), doc = await openPdf(bytes.slice());
-    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20270101c")); await doc.destroy();
+    const t = await tts.pdfText(doc, titleOf(stem)), m = rep.newPages(head.text, t.text, t.pages), f = await rep.follows(doc, head, m.pages, await import("../follow/map.js?v=20270101d")); await doc.destroy();
     const said = `كلام الصوت في الملف الجديد ${(m.share * 100).toFixed(1)}%، والجمل تنلقى في صفحاتها ${(f.share * 100).toFixed(1)}% من ${f.all}`;
     if (m.share < 0.97 || f.share < 0.93) throw new Error("الملف الجديد ما يمشي مع صوته، فخليت القديم. " + said + (f.bad.length ? ` [${f.bad.slice(0, 12).join(" ")}]` : ""));
     saving = true; await write(fin, name, bytes); await write(fin, vn, await rep.withPages(vf, m.pages));
@@ -1388,9 +1389,12 @@ async function figLack(b) {
 }
 const FIG_V = "3.53";   // goes up when the search for figures gets better: books it stopped, or that still lacked one, get one more try by themselves
 async function figHeld(books) {
-  const held = (books || await queue().catch(() => [])).filter((x) => x.s && x.s.status === "failed" && x.s.failedAt === "hold" && /^ناقصته \d+ صورة/.test(x.s.note || "") && x.s.figTry !== FIG_V).sort((a, b) => (a.s.pages || 0) - (b.s.pages || 0))[0];   // the small ones first
-  if (!held) return false;
-  await update(held.stem, (x) => { Object.assign(x, { status: "replies", note: "", failedAt: null, toBuild: Date.now(), figTry: FIG_V }); }); poke(); return true;
+  const all = (books || await queue().catch(() => [])).filter((x) => x.s && x.s.status === "failed"), small = (l) => l.sort((a, b) => (a.s.pages || 0) - (b.s.pages || 0))[0];   // the small ones first
+  const held = small(all.filter((x) => x.s.failedAt === "hold" && /^ناقصته \d+ صورة/.test(x.s.note || "") && x.s.figTry !== FIG_V));
+  // 3.56: a build that hung (58: its pictures filled the memory) tries once more with the version that fixed it
+  const hung = held ? null : small(all.filter((x) => x.s.failedAt === "build" && /وما عاد يتحرك 20 دقيقة/.test(x.s.note || "") && !x.s.hungTry));
+  const b = held || hung; if (!b) return false;
+  await update(b.stem, (x) => { Object.assign(x, { status: "replies", note: "", failedAt: null, toBuild: Date.now() }, held ? { figTry: FIG_V } : { hungTry: 1 }); }); poke(); return true;
 }
 async function figNext() {
   const seen = (await kv("figBooks").catch(() => null)) || {}, first = (await kv("audioFirst").catch(() => null)) || []; await ticks.load();
