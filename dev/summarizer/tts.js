@@ -75,8 +75,8 @@ export const setSuperMode = (on) => { try { localStorage.setItem("bsum.super", o
 // even() in ../voice/kokoro-gpu.js): short portions with even rests, because what made his games stutter was the card
 // jumping between 30% and 85%, not its average. Two modes are left, this one and super charge: one is always on.
 export const lightMode = () => !superMode();
-/** the card's share at each level */
-export const LIGHT = { low: 0.3, mid: 0.5, high: 0.7 };
+/** the card's share at each level, and how many frames of sound (40 a second) go together: more is faster, in longer portions */
+export const LIGHT = { low: { duty: 0.3, fill: 360 }, mid: { duty: 0.5, fill: 360 }, high: { duty: 0.75, fill: 640 } };
 export const LIGHT_NAME = { low: "خفيف", mid: "وسط", high: "قوي" };
 /** the old engines at that level, for a card the fast one can't run on: how many, and how much of each piece they rest */
 const LIGHT_OLD = { low: [1, 0.3], mid: [1, 0], high: [2, 0.35] };
@@ -251,7 +251,7 @@ let onLoadMsg = () => {};
 // between two cuts of a sentence. If it can't start, or fails three times, the old engines take over where it stopped.
 async function fastEngine(level = null) {
   // for games: one or two sentences at a time and a short timeline, so each portion is short and the game keeps its memory
-  const opts = level ? { voice: VOICE, frames: 800, tokens: 1100, segs: 8, fill: 360, pace: { duty: LIGHT[level], slice: 3 } } : { voice: VOICE };
+  const opts = level ? { voice: VOICE, frames: 800, tokens: 1100, segs: 8, pace: { slice: 3, ...LIGHT[level] } } : { voice: VOICE };
   const me = { busy: 0, jobs: 0, gpuMs: 0, retiring: false }, wait = new Map();
   let w = null, n = 0, alt = null, fails = 0, over = false;
   const begin = () => new Promise((res, rej) => {
@@ -285,7 +285,7 @@ async function fastEngine(level = null) {
     dev: "gpu", pool: true, fast: true, light: !!level, ws: [me], size: 1,
     run: (t) => { me.busy++; me.jobs++; if (alt) return alt.run(t).finally(() => { me.busy--; }); return new Promise((r) => { const id = ++n; wait.set(id, { t, r }); if (w) w.postMessage({ type: "gen", id, text: t }); }); },
     // another level while it runs: the share changes at the next portion, nothing starts over
-    level, setLevel(l) { this.level = l; opts.pace.duty = LIGHT[l]; if (w) w.postMessage({ type: "pace", pace: opts.pace }); },
+    level, setLevel(l) { this.level = l; Object.assign(opts.pace, LIGHT[l]); if (w) w.postMessage({ type: "pace", pace: opts.pace }); },
     setEase: () => {}, add: async () => {}, renew: async () => {}, drop: () => {},
     kill: () => { over = true; if (w) w.terminate(); w = null; if (alt && alt.kill) alt.kill(); },
   };
@@ -412,7 +412,7 @@ function diagRow(eng, ew, q, inflight) {
     // 3.8: the engines' own memory (WebAssembly), and how many engines got the model as layout + data
     wasmMB: ws.some((w) => w.wasm) ? ws.reduce((a, w) => a + (w.wasm || 0), 0) : null,
     splitOn: ws.length ? ws.filter((w) => w.split > 0).length : null,
-    fast: eng.fast ? 1 : 0, share: eng.fast ? (eng.light ? Math.round(LIGHT[eng.level] * 100) : 100) : null, hidden: typeof document !== "undefined" && document.hidden ? 1 : 0, doing: [...stats.doing].join("+") || "-", backoff: stats.backoff,
+    fast: eng.fast ? 1 : 0, share: eng.fast ? (eng.light ? Math.round(LIGHT[eng.level].duty * 100) : 100) : null, hidden: typeof document !== "undefined" && document.hidden ? 1 : 0, doing: [...stats.doing].join("+") || "-", backoff: stats.backoff,
     // 3.12: how much the engines were resting for other programs (%), and engine ms per character by piece length (xN = pieces)
     ease: Math.round((stats.ease || 0) * 100),
     // 3.13: how many times it eased in these 10 seconds, and for how many seconds
