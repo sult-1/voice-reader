@@ -1,0 +1,85 @@
+{
+ "version": "7.0",
+ "asof": "2026-12-30",
+ "usd_m_per_1pct": 64.1,
+ "pct_of_volume_per_1pct": 0.55,
+ "formula": "sum over funds of L*(L-1)*assets*move / 20-day dollar volume",
+ "funds": [
+  {
+   "t": "TSLL",
+   "L": 2.0,
+   "assets_m": 2873.7
+  },
+  {
+   "t": "TSLT",
+   "L": 2.0,
+   "assets_m": 120.1
+  },
+  {
+   "t": "TSLR",
+   "L": 2.0,
+   "assets_m": 58.9
+  },
+  {
+   "t": "TSLG",
+   "L": 2.0,
+   "assets_m": 32.8
+  },
+  {
+   "t": "TSL",
+   "L": 1.25,
+   "assets_m": 9.7
+  },
+  {
+   "t": "TSLW",
+   "L": 1.2,
+   "assets_m": 62.0
+  },
+  {
+   "t": "TSDD",
+   "L": -2.0,
+   "assets_m": 18.9
+  },
+  {
+   "t": "TSLZ",
+   "L": -2.0,
+   "assets_m": 17.7
+  }
+ ],
+ "missing_ar": "TSLQ وTSLS مو في المصدر (117 مليون دولار مع بعض)، فالرقم أقل من الواقع بحوالي 9%",
+ "levels": {
+  "typical_pct": 0.91,
+  "high_pct": 2.35,
+  "max_year_pct": 8.51
+ },
+ "examples": [
+  {
+   "move": 1,
+   "usd_m": 64,
+   "pct": 0.5
+  },
+  {
+   "move": 3,
+   "usd_m": 192,
+   "pct": 1.6
+  },
+  {
+   "move": 5,
+   "usd_m": 320,
+   "pct": 2.7
+  },
+  {
+   "move": 10,
+   "usd_m": 641,
+   "pct": 5.5
+  }
+ ],
+ "meaning_ar": "كم لازم تشتري أو تبيع صناديق الرافعة قبل الإغلاق عشان ترجع لنسبتها. ارتفع السهم تشتري، نزل تبيع.",
+ "not_ar": "ما يعني إن السعر بيكمل مع الاتجاه. في 172 يوم تحرك فيها السهم أكثر من 3% قبل آخر نص ساعة، رجع 0.12% بالمتوسط.",
+ "test": {
+  "push_bp": 2.6,
+  "p": 0.31,
+  "smallest_seen_bp": 10,
+  "days": 493
+ }
+}

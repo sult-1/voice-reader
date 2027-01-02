@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=6.5";
-import * as S from "./sources.js?v=6.5";
+import * as C from "./calc.js?v=6.6";
+import * as S from "./sources.js?v=6.6";
 
-const VERSION = "6.5", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "6.6", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -111,7 +111,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=6.5")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=6.6")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -2274,6 +2274,63 @@ function paintFalls(a) {
   root.append(p1, p2, p3, p4);
 }
 
+// Lab 7 (Jan 2 2027, his ask «كمل مختبر مين يشتري ومين يبيع»): who bought and who sold Tesla, in dollars, with the reason,
+// the lag and whether each figure is seen or estimated; leveraged-fund pressure before the close (live from today's move);
+// what held and what failed in forecasting. Saved figures keep their own dates: the two daily sources need hosts the
+// installed loader doesn't allow, so nothing new is installed. Facts only.
+let L7 = null, L7busy = false;
+async function loadLab7() {
+  if (L7 || L7busy) return L7; L7busy = true;
+  try { const f = (n) => fetch(`lab7/${n}?t=` + Date.now(), { cache: "no-store" }).then((r) => (r.ok ? (n.endsWith(".csv") ? r.text() : r.json()) : null)).catch(() => null);
+    const [who, pressure, methods, hist] = await Promise.all([f("who.json"), f("pressure.json"), f("methods.json"), f("history.csv")]); if (who) L7 = { who, pressure, methods, hist }; } finally { L7busy = false; }
+  return L7;
+}
+const usdM = (x) => (x == null ? "—" : (x > 0 ? "+" : x < 0 ? "‎-" : "") + Math.abs(x).toLocaleString("en-US") + " مليون$");
+function lab7Panel(a) {
+  if (!L7) { if (!L7busy) loadLab7().then((x) => x && paintSmart(analyze())); return el("div", { className: "panel drv" }, el("h2", { textContent: "مين اشترى ومين باع بالدولار" }), el("div", { className: "muted", textContent: "أجيب ملفات المختبر…" })); }
+  const W = L7.who, P = L7.pressure, M = L7.methods;
+  const rd = (g) => { const r = (g.readings || [])[0]; if (g.options) { const o = g.options; return `${o.customer_contracts.toLocaleString("en-US")} عقد (${nbd(o.date)})، الكول ${o.call_share}%`; }
+    if (!r) return "—"; return `${r.ar}: ${r.usd_m != null ? usdM(r.usd_m) : r.change_pct != null ? r.change_pct + "%" : r.shares_m != null ? r.shares_m + " مليون سهم" : ""}${r.level_ar ? " · " + r.level_ar : ""}`; };
+  const t = el("table", { className: "tbl" }, el("tr", {}, ...["المجموعة", "وش سوّت", "السبب", "آخر رقم", "مسجل ولا تقدير", "يتأخر", "المصدر"].map((h) => el("th", { textContent: h }))));
+  for (const g of W.groups) t.append(el("tr", {}, el("td", { textContent: g.ar, style: "text-align:right;white-space:normal" }), el("td", { textContent: g.side_ar }), el("td", { textContent: g.why_ar, style: "white-space:normal;text-align:right" }), el("td", { textContent: iso(rd(g)), style: "white-space:normal" }), el("td", { textContent: g.kind_ar, style: "white-space:normal;text-align:right" }), el("td", { textContent: g.lag_ar }), el("td", { textContent: g.source })));
+  const det = W.groups.filter((g) => g.id === "index" || g.id === "lev").map((g) => {
+    const x = el("table", { className: "tbl" }, el("tr", {}, ...["المدة", "بالدولار", "من حجم التداول", "مقابل سنة (0 إلى 100)", "المستوى"].map((h) => el("th", { textContent: h }))));
+    for (const r of g.readings) x.append(el("tr", {}, el("td", { textContent: r.ar }), el("td", { textContent: usdM(r.usd_m) }), el("td", { textContent: iso(sg(r.pct_of_volume, 2)) }), el("td", { textContent: r.rank_year }), el("td", { textContent: r.level_ar })));
+    return el("div", {}, el("div", { style: "font-weight:700;margin-top:6px", textContent: g.ar }), el("div", { className: "scroll" }, x)); });
+  const og = W.groups.find((g) => g.id === "options"), o = og && og.options;
+  // history chart: running sum of index and leveraged-fund money over the file's 260 days
+  let chart = "";
+  if (L7.hist) { const rows = L7.hist.trim().split("\n").slice(1).map((l) => l.split(",")); let ci = 0, cl = 0; const I = [], Lv = [];
+    for (const r of rows) { ci += +r[1] || 0; cl += +r[2] || 0; I.push(ci); Lv.push(cl); }
+    chart = el("div", { className: "muted" }, el("span", { innerHTML: sparkSvg(I, 160, 34, true) }), ` صناديق المؤشرات ${usdM(Math.round(ci))} · `, el("span", { innerHTML: sparkSvg(Lv, 160, 34, true) }), ` صناديق الرافعة ${usdM(Math.round(cl))} (مجموع ${rows.length} جلسة لين ${nbd(rows[rows.length - 1][0])})`); }
+  // pressure before the close, live from today's move
+  const mv = a && Number.isFinite(a.chg) ? a.chg * 100 : null, usd = mv == null ? null : P.usd_m_per_1pct * mv, share = mv == null ? null : Math.abs(P.pct_of_volume_per_1pct * mv);
+  const lvl = share == null ? "—" : share < P.levels.typical_pct ? "قليل" : share <= P.levels.high_pct ? "عادي" : "كبير";
+  const mt = el("table", { className: "tbl" }, el("tr", {}, ...["الطريقة", "النتيجة", "الرقم"].map((h) => el("th", { textContent: h }))));
+  for (const r of M.rows) mt.append(el("tr", {}, el("td", { textContent: r.ar, style: "text-align:right;white-space:normal" }), el("td", { textContent: r.verdict, className: /^صمد/.test(r.verdict) ? "up" : r.verdict === "فشل" ? "down" : "" }), el("td", { textContent: iso(r.detail), style: "white-space:normal;text-align:right" })));
+  return el("div", { className: "panel drv" },
+    el("h2", { textContent: "مين اشترى ومين باع بالدولار" }),
+    el("div", { className: "verdict", textContent: W.note_ar }),
+    el("div", { className: "muted", textContent: iso(`أرقام محفوظة: الفلوس لين ${nbd(W.asof)}، والعقود ${o ? nbd(o.date) : "—"}. كل سطر بتاريخه وتأخيره. مصدرا الفلوس والعقود اليومية يحتاجان تركيب جديد للجسر، فما تتحدث لحالها: تتحدث لما أحدّث الملفات.`) }),
+    el("div", { className: "scroll" }, t), chart,
+    fold("التفاصيل: صناديق المؤشرات والرافعة، والعقود، واللي ما ينعرف", false, ...det,
+      o ? el("div", { className: "muted", textContent: iso(`عقود العملاء ${nbd(o.date)}: ${o.customer_contracts.toLocaleString("en-US")} (×${o.vs_60d} من متوسط 60 يوم، ترتيبه ${o.rank_year_volume} من 100 بالسنة)، الكول ${o.call_share}% مقابل ${o.call_share_60d}% (ترتيبه ${o.rank_year_call_share}). صناع السوق ${o.mm_contracts.toLocaleString("en-US")}، والشركات ${o.firm_contracts.toLocaleString("en-US")}. العدد حسب نوع الحساب، وما ينعرف منه مين اشترى ومين باع.`) }) : "",
+      el("div", { className: "muted", textContent: "ما ينعرف: " + W.cannot_ar.join(" · ") + "." })),
+    el("h3", { textContent: "ضغط صناديق الرافعة قبل الإغلاق" }),
+    el("div", { className: "row3 grid" },
+      card("حركة اليوم", mv == null ? "—" : iso(sg(mv, 2)), snapNow() ? "من آخر أسعار محفوظة" : "من ياهو"),
+      card("لازم تشتري/تبيع قبل الإغلاق", usd == null ? "—" : usdM(Math.round(usd)), `${P.usd_m_per_1pct} مليون$ لكل 1% (${nbd(P.asof)})`),
+      card("من حجم التداول", share == null ? "—" : share.toFixed(2) + "%", `${lvl} · عادي لين ${P.levels.typical_pct}%، كبير فوق ${P.levels.high_pct}%`)),
+    el("div", { className: "muted", textContent: P.meaning_ar }),
+    el("div", { className: "verdict", textContent: iso(P.not_ar) }),
+    el("div", { className: "muted", textContent: P.missing_ar + "." }),
+    el("h3", { textContent: "وش ينفع للتنبؤ" }),
+    el("div", { className: "verdict", textContent: M.answer_ar }),
+    el("div", { textContent: iso(M.explain_ar) }),
+    fold(`الطرق المختبرة (${M.rows.length})`, false, el("div", { className: "scroll" }, mt),
+      el("div", { className: "muted", textContent: iso(`${M.family_tests} اختبار، ومحاولتين تكرار، وفحصين متأخرين. محدّث ${M.asof}.`) })));
+}
+
 // -------------------------------------------------------------- who buys --
 // «مين يشتري ومين يبيع»: buyers against sellers from what the sources really give. Yahoo shows
 // volume, not who traded, so the buy/sell split is an estimate and says so: minute bars that
@@ -2495,7 +2552,7 @@ function paintSmart(a) {
     el("div", { textContent: x.what }), el("div", { className: "muted", textContent: x.nums }),
     el("div", { className: "next", textContent: "لخطتك: " + x.plan + (liveOf[x.id] ? " · " + liveOf[x.id]() : "") }),
     el("div", { className: "muted" }, ...(x.src || []).flatMap((s, k) => [k ? " · " : "", el("a", { href: s.url, target: "_blank", rel: "noopener", textContent: `${s.t} (${s.date})` })]))));
-  root.append(flowPanel(a), an, ip, fp, ev);
+  root.append(flowPanel(a), lab7Panel(a), an, ip, fp, ev);
 }
 
 // ------------------------------------------------------------------ tabs --
