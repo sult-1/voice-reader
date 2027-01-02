@@ -2,10 +2,10 @@
 // Reads market data through the Tampermonkey bridge (bridge.user.js), works it out here
 // (calc.js), and keeps his own things (stance, predictions, articles) plus one summary line
 // per day in a folder he picks once. It only reads: it never places, changes or cancels an order.
-import * as C from "./calc.js?v=6.6";
-import * as S from "./sources.js?v=6.6";
+import * as C from "./calc.js?v=6.7";
+import * as S from "./sources.js?v=6.7";
 
-const VERSION = "6.6", BRIDGE_V = "1.3", LOADER_V = "2.0";
+const VERSION = "6.7", BRIDGE_V = "1.3", LOADER_V = "2.0";
 const Q = new URLSearchParams(location.search);
 const TEST = Q.has("test");
 const $ = (id) => document.getElementById(id);
@@ -111,7 +111,7 @@ window.addEventListener("message", (e) => {
 });
 let fake = null;
 async function get(url, opt = {}) {
-  if (TEST) { fake = fake || (await import("./fake.js?v=6.6")); return fake.get(url, opt); }
+  if (TEST) { fake = fake || (await import("./fake.js?v=6.7")); return fake.get(url, opt); }
   return new Promise((res) => {
     const id = ++seq;
     const t = setTimeout(() => { waiting.delete(id); res({ status: 0, text: "timeout" }); }, 30000);
@@ -2290,7 +2290,7 @@ function lab7Panel(a) {
   if (!L7) { if (!L7busy) loadLab7().then((x) => x && paintSmart(analyze())); return el("div", { className: "panel drv" }, el("h2", { textContent: "مين اشترى ومين باع بالدولار" }), el("div", { className: "muted", textContent: "أجيب ملفات المختبر…" })); }
   const W = L7.who, P = L7.pressure, M = L7.methods;
   const rd = (g) => { const r = (g.readings || [])[0]; if (g.options) { const o = g.options; return `${o.customer_contracts.toLocaleString("en-US")} عقد (${nbd(o.date)})، الكول ${o.call_share}%`; }
-    if (!r) return "—"; return `${r.ar}: ${r.usd_m != null ? usdM(r.usd_m) : r.change_pct != null ? r.change_pct + "%" : r.shares_m != null ? r.shares_m + " مليون سهم" : ""}${r.level_ar ? " · " + r.level_ar : ""}`; };
+    if (!r) return "—"; const v_ = r.usd_m != null || r.change_pct != null || r.shares_m != null; if (!v_) return r.ar; return `${r.ar}: ${r.usd_m != null ? usdM(r.usd_m) : r.change_pct != null ? r.change_pct + "%" : r.shares_m != null ? r.shares_m + " مليون سهم" : ""}${r.level_ar ? " · " + r.level_ar : ""}`; };
   const t = el("table", { className: "tbl" }, el("tr", {}, ...["المجموعة", "وش سوّت", "السبب", "آخر رقم", "مسجل ولا تقدير", "يتأخر", "المصدر"].map((h) => el("th", { textContent: h }))));
   for (const g of W.groups) t.append(el("tr", {}, el("td", { textContent: g.ar, style: "text-align:right;white-space:normal" }), el("td", { textContent: g.side_ar }), el("td", { textContent: g.why_ar, style: "white-space:normal;text-align:right" }), el("td", { textContent: iso(rd(g)), style: "white-space:normal" }), el("td", { textContent: g.kind_ar, style: "white-space:normal;text-align:right" }), el("td", { textContent: g.lag_ar }), el("td", { textContent: g.source })));
   const det = W.groups.filter((g) => g.id === "index" || g.id === "lev").map((g) => {
